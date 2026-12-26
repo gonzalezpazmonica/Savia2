@@ -1,14 +1,16 @@
 """What a model does not need to read: long outputs reduced, and an honest count of it."""
 
 import json
+import os
 import re
 import sys
+import time
 from uuid import uuid4
 
-from .base import home, line, need, private, utc, write_bytes
+from .base import ROOT, Stop, home, line, need, private, read, save, sha, utc, write_bytes
 
 SHOWN = 1600
-KEPT = 20
+KEPT = 40
 MOST = 32 * 1024 * 1024
 ANSI = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])")
 TROUBLE = re.compile(
@@ -65,20 +67,113 @@ def folder():
 
 
 def report(raw, limit=SHOWN):
-    """The short version for the model. The whole one waits in a private file, the last twenty."""
+    """The short version for the model. The whole one waits in a private file."""
     text = raw.decode("utf-8", "replace")
     shown, cut = condense(text, limit)
     out = {"output": shown}
     if cut:
-        ident = "o-" + uuid4().hex[:8]
-        write_bytes(folder() / (ident + ".log"), "\n".join(clean(text)).encode())
-        old = sorted(folder().glob("o-*.log"), key=lambda p: p.stat().st_mtime_ns)[:-KEPT]
-        for p in old:
-            p.unlink(missing_ok=True)
+        ident = store(clean(text))
         out["whole"] = {"id": ident, "lines": len(clean(text)), "bytes": len(raw)}
         out["more"] = f"./savia brief {ident} --find TEXT, or --start LINE"
     count("output", bytes=len(raw), shown=len(shown.encode()))
     return out
+
+
+def store(rows):
+    """Keep a whole output in the private profile and return its reference."""
+    ident = "o-" + uuid4().hex[:8]
+    write_bytes(folder() / (ident + ".log"), "\n".join(rows).encode())
+    old = sorted(folder().glob("o-*.log"), key=lambda p: p.stat().st_mtime_ns)[:-KEPT]
+    for p in old:
+        p.unlink(missing_ok=True)
+    return ident
+
+
+OWN = re.compile(r"(?:^|[|;&(]\s*)\S*savia\s")
+# What the hook leaves alone: short outputs, and commands whose purpose is to read a text.
+QUIET_FROM = 6000
+QUIET_SHOWN = 3000
+SAME_FROM = 600
+READS = re.compile(
+    r"(?:^|[|;&(]\s*)(?:cat|head|tail|sed|nl|less|bat|diff|git (?:-C \S+ )?(?:diff|show))\b"
+)
+
+
+def seen_by(event):
+    """One list per conversation. A subagent has its own, because it has read other things."""
+    who = f"{event.get('session_id')}/{event.get('agent_id') or ''}"
+    return folder() / f"seen-{sha(who.encode())[:16]}.json"
+
+
+def lighter(event):
+    """The response of Bash with less to read, or nothing if it is fine as it is."""
+    response, command = event.get("tool_response"), event["tool_input"]["command"]
+    if type(response) is not dict or response.get("isImage") or os.getenv("SAVIA2_BRIEF") == "off":
+        return None
+    if OWN.search(command):
+        return None
+    text = response.get("stdout") or ""
+    kept = response.get("persistedOutputPath")
+    if kept:
+        # The client shows only the beginning of what is very long. The end and the errors matter more.
+        with open(kept, "rb") as f:
+            text = f.read(MOST).decode("utf-8", "replace")
+    if response.get("stderr"):
+        text = (text.rstrip("\n") + "\n" + response["stderr"]).lstrip("\n")
+    if len(text) < SAME_FROM:
+        return None
+    path = seen_by(event)
+    try:
+        seen = read(path, {})
+    except Stop:
+        seen = {}
+    key = sha(f"{event.get('cwd')}\0{command}\0{text}".encode())
+    before = seen.get(key)
+    rows = clean(text)
+    if before and (folder() / (before + ".log")).is_file():
+        shown = f"Same output as the last time you ran this. To read it again: {again(before)}"
+    else:
+        shown, cut = condense(text, QUIET_SHOWN)
+        reads = READS.search(command) and not kept
+        long = cut and len(text) >= QUIET_FROM and not reads
+        ident = store(rows)
+        save(path, dict([*seen.items(), (key, ident)][-KEPT:]))
+        if not long:
+            return None
+        shown += (
+            f"\n[{len(rows)} lines, reduced. Whole: {again(ident)} --find TEXT, or --start LINE]"
+        )
+    count("output", bytes=len(text.encode()), shown=len(shown.encode()))
+    rest = {k: v for k, v in response.items() if not k.startswith("persistedOutput")}
+    return {**rest, "stdout": shown, "stderr": ""}
+
+
+def again(ident):
+    return f"{ROOT / 'savia'} brief {ident}"
+
+
+def hook(raw):
+    """Never in the way: if anything goes wrong, the client goes on with the original output."""
+    try:
+        new = lighter(json.loads(raw))
+    except Exception:
+        return
+    if new:
+        said = {"hookEventName": "PostToolUse", "updatedToolOutput": new}
+        print(json.dumps({"hookSpecificOutput": said}))
+
+
+def forget(event):
+    """After compacting or clearing, the model no longer has what it had read."""
+    if event.get("source") in ("compact", "clear"):
+        seen_by(event).unlink(missing_ok=True)
+    limit = time.time() - DAY
+    for p in folder().glob("*"):
+        if p.stat().st_mtime < limit:
+            p.unlink(missing_ok=True)
+
+
+DAY = 86400
 
 
 def piped():
@@ -100,7 +195,7 @@ def piped():
 def look(ident, find=None, start=None):
     need(re.fullmatch(r"o-[0-9a-f]{8}", ident), "Invalid reference.")
     path = folder() / (ident + ".log")
-    need(path.is_file(), "That output is no longer kept. Only the last twenty are.")
+    need(path.is_file(), "That output is no longer kept. Only the last forty are, for a day.")
     rows = path.read_text(encoding="utf-8").split("\n")
     picked = list(enumerate(rows, 1))
     if find is not None:

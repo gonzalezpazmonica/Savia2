@@ -57,15 +57,19 @@ Tools receive a short list of environment variables, so your tokens and keys sta
 
 ## Read less
 
+In Claude Code this happens by itself, before the model reads anything and without spending a token:
+
+- **A long output arrives reduced.** From 6,000 characters, a command leaves in the conversation its errors, its end and its start, up to 3,000 characters, with line numbers and what is missing. A command whose purpose is to read a text, such as `cat` or `git diff`, is not reduced.
+- **The same output is not read twice.** If a command prints exactly what it printed before in the conversation, one line says so.
+- **Nothing is lost.** The whole output waits in your private profile, and the notice says how to read it: `./savia brief o-1a2b3c4d --find checkout`. The last forty are kept, for up to a day.
+
+Claude Code does not let anyone change the output of a command that **fails**. If it may fail with a long one, and in other clients, use a pipe:
+
 ```bash
 npm test 2>&1 | ./savia brief
 ```
 
-What fits in 1,600 characters is shown untouched. Otherwise you see the errors, the end and the start, with their line numbers and what is missing. The whole output waits in your private profile: `./savia brief o-1a2b3c4d --find checkout`. Only the last twenty are kept.
-
-Your client still decides whether `npm test` may run. Savia2 only reads what it prints.
-
-A pipe loses the exit code. If it matters, keep the command as a tool, which reports `passed`, or print it at the end: `{ npm test; echo exit=$?; } 2>&1 | ./savia brief`. Claude Code cannot check that second form and will ask you.
+A pipe loses the exit code. If it matters, keep the command as a tool, which reports `passed`. To turn off the automatic part, set `SAVIA2_BRIEF=off` before opening the client.
 
 ## Check without a reviewer
 
@@ -85,7 +89,7 @@ Before paying a model, `task create` looks for a tool of yours, or a task of the
 
 ## Limits
 
-- The model may ignore the ladder. The instructions ask for it, and only `task create` enforces it.
+- The model may ignore the first steps of the ladder. The last one is enforced: `task create` stops if a tool may do the job, and Claude Code cannot start the agents of Savia2 without that task. Your own agents are not affected.
 - Two equal runs with one sample do not prove that a script is right, only that it is stable there. Read it before you approve it.
 - A read-only tool is declared, not confined. The check looks at the Git state of one repository; a script can still write elsewhere or use the network.
 - Judgement is not a calculation. A tool can say that a text has a date, not that the decision is fair.

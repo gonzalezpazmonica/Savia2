@@ -21,6 +21,18 @@ Before adopting an edition, Savia2 rehearses it with synthetic data and records 
 
 Git only follows `https`, `ssh` and local addresses. The digest covers every file in the code folders, and compiled files are ignored.
 
+## What the client asks you
+
+`.claude/settings.json` holds rules that Claude Code applies by itself when you open it in this folder. They cost nothing and do not depend on the model:
+
+| Rule | For |
+|---|---|
+| It always asks | Pushing, merging, approving or publishing. Deleting folders, branches, repositories or infrastructure. `sudo`, writing on disks, and passing a script to a shell |
+| It refuses | `git push --force`. With `--force-with-lease`, it asks |
+| Left out | `Workflow`, `ScheduleWakeup`, `ReportFindings` and `ListAgents`, tools of the client that Savia2 does not use |
+
+They read the text of the command. They stop a slip, and not someone who wants to get around them: a script can do inside whatever its name does not say. To change a rule, or to bring a tool back, edit that file. A rule in `deny` cannot be undone from another settings file.
+
 ## When it uses the network
 
 - To download or update the catalogue and Cortex, from GitHub and npm.
@@ -31,7 +43,7 @@ There is no telemetry. **Your AI client does send data to its provider**, includ
 
 ## What it stores
 
-The profile in `~/.local/state/savia2/main` has 700 permissions and is **not encrypted**. It can hold the last twenty long outputs you reduced with `brief`, your tools, notes waiting to be saved, task goals, evidence and the last seven daily copies of your Cortex. A folder of Markdown has the permissions you gave it.
+The profile in `~/.local/state/savia2/main` has 700 permissions and is **not encrypted**. It can hold the last forty outputs of commands, for up to a day, your tools, notes waiting to be saved, task goals, evidence and the last seven daily copies of your Cortex. A folder of Markdown has the permissions you gave it.
 
 ## What it does not stop
 

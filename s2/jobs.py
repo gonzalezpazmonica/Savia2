@@ -1,5 +1,6 @@
 """Short mandates, explicit assignment and reviews tied to the exact result."""
 
+import json
 import subprocess
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -413,3 +414,29 @@ def maintenance():
         "review": sorted(affected)[:10],
         "scope": "Receipts of this profile only. Revalidate each delivery with task show.",
     }
+
+
+# An agent of Savia2, the state its task must have and how to get there.
+STAGE = {
+    "s2-executor": ("assigned", "./savia task create, which looks for a tool first, and delegate"),
+    "s2-reviewer": ("delivered", "./savia task deliver, which lets your tools decide first"),
+}
+
+
+def gate(raw):
+    """For the client, before it starts an agent: a model is paid only for a registered assignment."""
+    try:
+        kind = json.loads(raw)["tool_input"]["subagent_type"]
+    except (ValueError, KeyError, TypeError):
+        return
+    if kind not in STAGE:
+        return
+    state, before = STAGE[kind]
+    if any(job["state"] == state for job in every()):
+        return
+    said = {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "deny",
+        "permissionDecisionReason": f"No task is {state}. First: {before}.",
+    }
+    print(json.dumps({"hookSpecificOutput": said}))

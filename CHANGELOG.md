@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.6.0 · 2026-12-26
+
+What depended on the model remembering an instruction is now decided by programs, without tokens. It comes from studying what was worth bringing from [Savia](https://github.com/gonzalezpazmonica/savia); its methods were already in the catalogue.
+
+### Added
+
+- Long outputs of commands arrive reduced in Claude Code, and the same one is not read twice. [How it works](docs/TOOLS.md#read-less).
+- Claude Code asks before pushing, merging, publishing or deleting, and refuses to force a push. [The rules](SECURITY.md#what-the-client-asks-you).
+- `s2-executor` and `s2-reviewer` do not start without their task.
+
+### Changed
+
+- Four tools of Claude Code that Savia2 does not use are left out. Its first request is now smaller with Savia2 than without it.
+- The instructions speak to anyone, whatever their job.
+
+### Fixed
+
+- The newest edition of the catalogue marks the methods that name a tool for their mechanical part, and Savia2 left them out of its searches without a word. **Update if you search the catalogue.** A mark it does not know no longer hides a result.
+
 ## 0.5.1 · 2026-12-26
 
 ### Added

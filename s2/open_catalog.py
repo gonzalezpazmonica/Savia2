@@ -164,10 +164,17 @@ def ranked(cfg, query, limit):
     text = run(cfg, "search", "--brief", "--limit", str(wide), "--", line(query, 300))
     hits = []
     for row in text.splitlines():
-        m = re.match(r"([a-z0-9-]+)(?: \((?:unconfirmed source|tool)\))*: (.+)", row)
-        if m and m[1] in known:
-            kind = {"kind": "tool"} if known[m[1]]["kind"] == "tool" else {}
-            hits.append({"id": m[1], **kind, "origin": origin(known[m[1]]), "description": m[2]})
+        # The first word says which one it is. The marks after it may change with each edition, so
+        # an unknown one never hides a result.
+        head, _, description = row.partition(": ")
+        ident, *marks = head.split(" ")
+        if ident in known and description:
+            hit = {"id": ident, "origin": origin(known[ident]), "description": description}
+            if known[ident]["kind"] == "tool":
+                hit["kind"] = "tool"
+            if "[route]" in marks:
+                hit["route"] = "declares a tool for its mechanical part"
+            hits.append(hit)
     return hits[:limit], "(Weak match." in text
 
 
