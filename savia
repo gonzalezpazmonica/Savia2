@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Arranque desde una descompresión. No altera la configuración global de Claude."""
+"""Runs from an unpacked copy or a clone. Does not change any global configuration."""
 
 import os
 import sys
@@ -7,7 +7,7 @@ import sys
 sys.dont_write_bytecode = True
 os.umask(0o077)
 if sys.version_info < (3, 10):
-    sys.exit("Savia2 requiere Python 3.10 o posterior.")
+    sys.exit("Savia2 needs Python 3.10 or later.")
 from s2.cli import main
 
 if __name__ == "__main__":

@@ -1,0 +1,53 @@
+name: Test
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { python: "3.10", node: "22" }
+          - { python: "3.13", node: "24" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - run: ./savia doctor
+      - run: ./savia demo
+      - run: python -B -m unittest discover -s tests
+  catalogue:
+    # The current edition of the catalogue, to notice when its client or format changes.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: git clone -q --depth 1 https://github.com/gonzalezpazmonica/open-capability-catalog "$RUNNER_TEMP/catalogue"
+      - run: python -B -m unittest tests/test_open_catalog.py -v
+        env:
+          SAVIA2_CATALOG: ${{ runner.temp }}/catalogue
+          PYTHONPATH: tests
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q ruff==0.16.9
+      - run: ruff check . && ruff format --check .

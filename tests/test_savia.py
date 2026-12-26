@@ -1,4 +1,4 @@
-"""Pruebas reproducibles sin proveedor, cuenta, Git ni red."""
+"""Reproducible tests without a provider, an account or a network."""
 
 import os
 import shutil
@@ -14,27 +14,29 @@ from s2 import memory as mem
 from s2 import start
 from s2 import transport as ct
 from s2.base import ROOT, Stop, encode, home, parse, read, save
-from tools.comparar import compare
-from tools.pulso import pulse
+from tools.compare import compare
+from tools.pulse import pulse
 
 
 class Fresh(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory(prefix="savia2 prueba ")
+        tmp = tempfile.TemporaryDirectory(prefix="savia2 test ")
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         env = patch.dict(
-            os.environ, {"SAVIA2_HOME": str(self.root / "estado"), "CORTEX_STATE_DIR": ""}
+            os.environ, {"SAVIA2_HOME": str(self.root / "state"), "CORTEX_STATE_DIR": ""}
         )
         env.start()
         self.addCleanup(env.stop)
         prev = os.umask(0o077)
         self.addCleanup(os.umask, prev)
-        self.dest = self.root / "entrega.md"
-        self.dest.write_text("Prueba en L1.")
+        self.dest = self.root / "delivery.md"
+        self.dest.write_text("Proof on L1.")
 
     def task(self, **kwargs):
-        return j.create("acuerdos-reunion", "Resumir el acta", ["Fecha", "Origen"], **kwargs)["id"]
+        return j.create(
+            "meeting-agreements", "Summarise the minutes", ["Date", "Origin"], **kwargs
+        )["id"]
 
     def cli(self, *args, raw=b"", rc=0):
         proc = subprocess.run(
@@ -45,273 +47,271 @@ class Fresh(unittest.TestCase):
 
 
 class Basics(Fresh):
-    def test_iniciar_sin_datos(self):
-        info = self.cli("inicio")
-        self.assertEqual(info["capacidades"], 6)
-        self.assertEqual(mem.search("taller")["estado"], "nuevo")
+    def test_start_without_data(self):
+        info = self.cli("start")
+        self.assertEqual(info["local_capabilities"], 6)
+        self.assertEqual(mem.search("workshop")["state"], "new")
         self.assertFalse(home().exists())
         self.assertLess(len(encode(info)), 600)
 
-    def test_proyecto_claude(self):
+    def test_claude_project(self):
         self.assertLess((ROOT / "CLAUDE.md").stat().st_size, 3000)
         self.assertTrue((ROOT / ".claude/skills/savia2/SKILL.md").is_file())
         self.assertEqual(len(list((ROOT / ".claude/agents").glob("*.md"))), 2)
         self.assertFalse((ROOT / ".claude/settings.json").exists())
 
-    def test_no_escribe_en_proyecto(self):
-        with patch.dict(os.environ, {"SAVIA2_HOME": str(ROOT / "datos")}):
+    def test_never_writes_in_the_project(self):
+        with patch.dict(os.environ, {"SAVIA2_HOME": str(ROOT / "data")}):
             self.assertRaises(Stop, home)
 
-    def test_permiso_y_enlace(self):
+    def test_state_from_01_is_not_mixed(self):
+        (self.root / "state").mkdir()
+        save(home() / "catalog.json", {"local": {}, "retiradas": {}, "historial": []})
+        self.assertRaises(Stop, cat.registry)
+        (home() / "recibos").mkdir()
+        self.assertRaises(Stop, home)
+
+    def test_permissions_and_links(self):
         d = home()
         d.mkdir()
         d.chmod(0o755)
         self.assertRaises(Stop, home)
         d.chmod(0o700)
-        (d / "tareas").symlink_to(self.root)
+        (d / "tasks").symlink_to(self.root)
         self.assertRaises(Stop, self.task)
 
-    def test_campos_ambiguos(self):
-        for raw in ('{"uno":1,"uno":1}', '{"n":NaN}'):
+    def test_ambiguous_fields(self):
+        for raw in ('{"one":1,"one":1}', '{"n":NaN}'):
             self.assertRaises(Stop, parse, raw)
 
-    def test_calculo_y_error(self):
-        raw = (ROOT / "examples/vista.json").read_bytes()
-        self.assertEqual(self.cli("calcular", raw=raw)["resultado"]["facts"][0]["object"], "base")
-        self.cli("calcular", raw=b'{"as_of":"no"}', rc=2)
+    def test_compute_and_error(self):
+        raw = (ROOT / "examples/view.json").read_bytes()
+        self.assertEqual(self.cli("compute", raw=raw)["result"]["facts"][0]["object"], "basic")
+        self.cli("compute", raw=b'{"as_of":"no"}', rc=2)
 
-    def test_busqueda_con_tildes_y_ausente(self):
-        self.assertEqual(cat.browse("reunion")[0]["id"], "acuerdos-reunion")
+    def test_search_present_and_absent(self):
+        self.assertEqual(cat.browse("Méeting minutes")[0]["id"], "meeting-agreements")
         self.assertEqual(cat.browse("zqxx!!"), [])
-        self.assertRaises(Stop, cat.live, "desconocida")
+        self.assertRaises(Stop, cat.live, "unknown")
 
-    def test_origen_no_habilita(self):
-        inv = (ROOT / "heritage/inventario.jsonl").read_bytes().splitlines()
-        self.assertEqual(len(inv), 2751)
-        self.assertEqual(sum(bool(parse(x).get("anidada")) for x in inv) > 0, True)
-        item = cat.browse("cortex", legacy=True)[0]
-        self.assertNotIn(item["ruta"], cat.index())
-        p = self.root / item["ruta"]
-        p.parent.mkdir(parents=True)
-        p.write_text("contenido diferente")
-        self.assertRaises(Stop, cat.origin, item["ruta"], self.root)
-
-    def test_catalogo_recalculado(self):
+    def test_catalogue_recomputed(self):
         for key, pin in cat.index().items():
             self.assertEqual(cat.compact(cat.live(key)), pin)
 
-    def test_integridad_y_retirada(self):
-        name = "acuerdos-reunion"
+    def test_integrity_and_retirement(self):
+        name = "meeting-agreements"
         with patch.object(cat, "BUILTIN", self.root / "catalog"):
             shutil.copytree(ROOT / "catalog", cat.BUILTIN)
-            (cat.BUILTIN / name / "SKILL.md").write_text("otra guía")
+            (cat.BUILTIN / name / "SKILL.md").write_text("another guide")
             self.assertRaises(Stop, cat.live, name)
-        item = cat.edit("retirar", name, reason="Vencida")
+        item = cat.edit("retire", name, reason="Expired")
         self.assertRaises(Stop, cat.live, name)
-        self.assertRaises(Stop, cat.edit, "reactivar", name, "0" * 64, "revisada")
-        cat.edit("reactivar", name, item["huella"], "revisada")
-        self.assertEqual(cat.live(name)["huella"], item["huella"])
+        self.assertRaises(Stop, cat.edit, "restore", name, "0" * 64, "reviewed")
+        cat.edit("restore", name, item["digest"], "reviewed")
+        self.assertEqual(cat.live(name)["digest"], item["digest"])
 
-    def test_importar_y_actualizar_solo_datos(self):
-        source = cat.BUILTIN / "acuerdos-reunion"
-        pkg = self.root / "ejemplo"
+    def test_import_and_update_data_only(self):
+        source = cat.BUILTIN / "meeting-agreements"
+        pkg = self.root / "sample"
         pkg.mkdir()
         for key in ["SKILL.md", "capability.json"]:
             (pkg / key).write_text(
-                (source / key).read_text().replace("acuerdos-reunion", "ejemplo")
+                (source / key).read_text().replace("meeting-agreements", "sample")
             )
         (pkg / "script.sh").write_text("exit 99")
-        pin = cat.content(pkg)["huella"]
-        self.assertRaises(Stop, cat.edit, "instalar", pkg, "0" * 64)
-        cat.edit("instalar", pkg, pin)
-        self.assertRaises(Stop, cat.edit, "instalar", pkg, pin)
-        self.assertNotIn("programa", cat.live("ejemplo"))
+        pin = cat.content(pkg)["digest"]
+        self.assertRaises(Stop, cat.edit, "install", pkg, "0" * 64)
+        cat.edit("install", pkg, pin)
+        self.assertRaises(Stop, cat.edit, "install", pkg, pin)
+        self.assertNotIn("program", cat.live("sample"))
         f = pkg / "capability.json"
         m = parse(f.read_bytes())
-        m["version"] = "0.2.0"
+        m["version"] = "0.3.0"
         f.write_bytes(encode(m))
-        cat.edit("instalar", pkg, cat.content(pkg)["huella"])
-        cat.export("ejemplo", self.root / "fuera")
-        self.assertFalse((self.root / "fuera/ejemplo/script.sh").exists())
-        m["efectos"].append("publicar")
+        cat.edit("install", pkg, cat.content(pkg)["digest"])
+        cat.export("sample", self.root / "outside")
+        self.assertFalse((self.root / "outside/sample/script.sh").exists())
+        m["effects"].append("publish")
         f.write_bytes(encode(m))
         self.assertRaises(Stop, cat.content, pkg)
 
-    def test_calificador_no_infiere(self):
-        good = parse((ROOT / "tests/decisiones.json").read_bytes())["archivo"]
-        self.assertTrue(cat.grade("archivo", good)["superado"])
-        good["A"]["decision"] = "mantener"
+    def test_grader_does_not_infer(self):
+        good = parse((ROOT / "tests/decisions.json").read_bytes())["archive"]
+        self.assertTrue(cat.grade("archive", good)["passed"])
+        good["A"]["decision"] = "keep"
         self.assertEqual(
-            self.cli("cap", "evaluar", "archivo", raw=encode(good), rc=3)["fallos"], ["A"]
+            self.cli("cap", "grade", "archive", raw=encode(good), rc=3)["failures"], ["A"]
         )
 
-    def test_medida_incompleta(self):
-        data = parse((ROOT / "examples/pares.json").read_bytes())
+    def test_incomplete_measurement(self):
+        data = parse((ROOT / "examples/pairs.json").read_bytes())
         report = compare(data)
-        self.assertEqual(report["regresiones"], 1)
-        self.assertEqual(report["diferencia_B_menos_A"]["tokens_entrada"], 260)
-        self.assertIsNone(report["diferencia_B_menos_A"]["usd"])
+        self.assertEqual(report["regressions"], 1)
+        self.assertEqual(report["difference_B_minus_A"]["input_tokens"], 260)
+        self.assertIsNone(report["difference_B_minus_A"]["usd"])
         self.assertRaises(Stop, compare, data[:-1])
         self.assertIn("?", pulse({}))
         self.assertIn("25%", pulse({"context_window": {"used_percentage": 25}}))
 
 
 class Delegation(Fresh):
-    def test_evidencias_y_cambio(self):
+    def test_evidence_and_change(self):
         ident = self.task()
         first = j.delegate(ident)
         self.assertEqual(first, j.delegate(ident, again=True))
         self.assertRaises(Stop, j.delegate, ident)
         h = j.deliver(ident, self.dest)["sha256"]
-        self.assertRaises(Stop, j.review, ident, h, "s2-ejecutor", ["c1=L1", "c2=L2"])
-        self.assertRaises(Stop, j.review, ident, h, "otra", ["c1=L1"])
-        self.assertRaises(Stop, j.review, ident, "0" * 64, "otra", ["c1=L1", "c2=L2"])
-        self.assertFalse(j.review(ident, h, "otra", ["c1=L1", "c2=L2"])["autoriza_publicacion"])
-        self.dest.write_text("contenido sustituido")
-        self.assertFalse(j.show(ident)["vigente"])
+        self.assertRaises(Stop, j.review, ident, h, "s2-executor", ["c1=L1", "c2=L2"])
+        self.assertRaises(Stop, j.review, ident, h, "other", ["c1=L1"])
+        self.assertRaises(Stop, j.review, ident, "0" * 64, "other", ["c1=L1", "c2=L2"])
+        self.assertFalse(j.review(ident, h, "other", ["c1=L1", "c2=L2"])["authorises_publication"])
+        self.dest.write_text("replaced content")
+        self.assertFalse(j.show(ident)["valid"])
 
-    def test_reintento_con_motivo(self):
+    def test_retry_with_a_reason(self):
         ident = self.task(budget=2)
-        self.assertNotIn("metodo_a_revisar", j.delegate(ident, free=True)["paquete"])
+        self.assertNotIn("method", j.delegate(ident, free=True)["package"])
         h = j.deliver(ident, self.dest)["sha256"]
-        j.review(ident, h, "revision", ["c1=no hay fecha"], "Omite fecha")
+        j.review(ident, h, "checker", ["c1=there is no date"], "Leaves the date out")
         self.assertRaises(Stop, j.delegate, ident)
-        j.delegate(ident, change="Añadir la fecha documentada y su origen")
+        j.delegate(ident, change="Add the documented date and its origin")
         j.deliver(ident, self.dest)
-        j.review(ident, h, "revision", ["c1=no hay fecha"], "Omite fecha")
-        self.assertRaises(Stop, j.delegate, ident, change="Intentar de nuevo")
+        j.review(ident, h, "checker", ["c1=there is no date"], "Leaves the date out")
+        self.assertRaises(Stop, j.delegate, ident, change="Try again")
 
-    def test_caducidad_y_cancelacion(self):
+    def test_expiry_and_cancellation(self):
         ident = self.task()
         job = j.load(ident)
-        job["hasta"] = "2000-01-01T10:00:00+00:00"
+        job["until"] = "2000-01-01T10:00:00+00:00"
         save(j.path(ident), job)
         self.assertRaises(Stop, j.delegate, ident)
-        j.cancel(ident, "Obsoleta")
-        self.assertFalse(j.show(ident)["vigente"])
+        j.cancel(ident, "Obsolete")
+        self.assertFalse(j.show(ident)["valid"])
         self.assertEqual(j.pending(), [])
 
-    def test_datos_distintos(self):
+    def test_changed_inputs(self):
         ident = self.task(inputs=[self.dest])
-        self.dest.write_text("cambio de última hora")
+        self.dest.write_text("last-minute change")
         self.assertRaises(Stop, j.delegate, ident)
 
-    def test_reactivar_no_revalida_mandato(self):
+    def test_restoring_does_not_revalidate_a_mandate(self):
         ident = self.task()
-        name = "acuerdos-reunion"
-        row = cat.edit("retirar", name, reason="cambio")
-        cat.edit("reactivar", name, row["huella"], "vigente")
+        name = "meeting-agreements"
+        row = cat.edit("retire", name, reason="change")
+        cat.edit("restore", name, row["digest"], "still good")
         self.assertRaises(Stop, j.delegate, ident)
 
-    def test_ausencia_de_node(self):
+    def test_without_node(self):
         with patch("s2.transport.shutil.which", return_value=None):
             self.assertIsNone(start.probe())
-            self.assertEqual(start.demo()["vista"], "base")
-            self.assertRaises(Stop, mem.change, [{"texto": "a", "fuente": "b"}])
+            self.assertEqual(start.demo()["view"], "basic")
+            self.assertRaises(Stop, mem.change, [{"text": "a", "source": "b"}])
 
 
-@unittest.skipUnless(start.probe(), "Se necesita Node.js 22.16+ y SQLite FTS5")
+@unittest.skipUnless(start.probe(), "Node.js 22.16+ with SQLite FTS5 is needed")
 class Cortex(Fresh):
     note = [
-        {"texto": "El taller era el martes.", "fuente": "acta:1", "fecha": "2026-12-10T09:00:00Z"}
+        {
+            "text": "The workshop was on Tuesday.",
+            "source": "minutes:1",
+            "date": "2026-12-10T09:00:00Z",
+        }
     ]
 
-    def test_alta_repeticion_y_busqueda(self):
+    def test_add_repeat_and_search(self):
         r = mem.change(self.note)
         key = r["observe"][0]["record_id"]
         self.assertEqual(mem.change(self.note)["observe"], r["observe"])
-        self.assertEqual(mem.search("taller")["referencias"][0]["record_id"], key)
-        self.assertNotIn("texto", str(mem.search("taller", rank=True)))
-        self.assertEqual(mem.view(key, 3, 6)["texto_no_confiable"], "taller")
-        self.assertNotIn(self.note[0]["texto"], str(mem.history()))
+        self.assertEqual(mem.search("workshop")["references"][0]["record_id"], key)
+        self.assertNotIn("Tuesday", str(mem.search("workshop", rank=True)))
+        self.assertEqual(mem.view(key, 4, 8)["untrusted_text"], "workshop")
+        self.assertNotIn(self.note[0]["text"], str(mem.history()))
 
-    def test_sustitucion_y_dependencias(self):
+    def test_replacement_and_dependencies(self):
         key = mem.change(self.note)["observe"][0]["record_id"]
         ident = self.task(refs=[key])
-        self.assertEqual(j.impact(key)["revalidar"][0]["tarea"], ident)
-        new = [{"texto": "El taller es el viernes.", "fuente": "acta:2"}]
-        self.assertRaises(Stop, mem.change, new, key, 4, "versión cambiada")
-        self.assertFalse(mem.search("viernes")["referencias"])
-        changed = mem.change(new, key, 1, "Cambio")
-        self.assertTrue(changed["verificada"])
-        self.assertIn(ident, j.maintenance()["revisar"])
-        self.assertEqual(mem.view(key)["estado"], "retirada")
-        self.assertFalse(j.show(ident)["vigente"])
+        self.assertEqual(j.impact(key)["revalidate"][0]["task"], ident)
+        new = [{"text": "The workshop is on Friday.", "source": "minutes:2"}]
+        self.assertRaises(Stop, mem.change, new, key, 4, "changed version")
+        self.assertFalse(mem.search("friday")["references"])
+        changed = mem.change(new, key, 1, "Change")
+        self.assertTrue(changed["verified"])
+        self.assertIn(ident, j.maintenance()["review"])
+        self.assertEqual(mem.view(key)["state"], "withdrawn")
+        self.assertFalse(j.show(ident)["valid"])
         self.assertRaises(Stop, j.delegate, ident)
         self.assertRaises(Stop, mem.change, self.note)
-        self.assertEqual(mem.change(new, key, 1, "Cambio")["observe"], changed["observe"])
+        self.assertEqual(mem.change(new, key, 1, "Change")["observe"], changed["observe"])
 
-    def test_no_resucitar_ni_lote_parcial(self):
+    def test_no_resurrection_or_partial_batch(self):
         key = mem.change(self.note)["observe"][0]["record_id"]
-        mem.change([], key, 1, "Caducidad")
+        mem.change([], key, 1, "Expiry")
         with self.assertRaisesRegex(Stop, "WITHDRAWN_BEFORE"):
-            mem.change([{"texto": "prueba indivisible", "fuente": "acta:2"}, self.note[0]])
-        self.assertEqual(mem.search("indivisible")["referencias"], [])
-        self.assertEqual(mem.search("martes")["referencias"], [])
+            mem.change([{"text": "indivisible trial", "source": "minutes:2"}, self.note[0]])
+        self.assertEqual(mem.search("indivisible")["references"], [])
+        self.assertEqual(mem.search("tuesday")["references"], [])
 
-    def test_lote_y_copia_sellada(self):
-        received = self.cli("cortex", "lote", raw=(ROOT / "examples/lote.json").read_bytes())
+    def test_batch_and_sealed_backup(self):
+        received = self.cli("cortex", "batch", raw=(ROOT / "examples/batch.json").read_bytes())
         self.assertEqual(len(received["observe"]), 2)
         meta = mem.backup()
-        p = Path(meta["archivo"])
-        self.assertEqual(meta["registros"], 2)
+        p = Path(meta["file"])
+        self.assertEqual(meta["records"], 2)
         self.assertEqual(p.stat().st_mode & 0o777, 0o600)
-        self.assertEqual(read(p)["sha256"], meta["sello"])
+        self.assertEqual(read(p)["sha256"], meta["seal"])
         self.assertEqual(home().stat().st_mode & 0o777, 0o700)
 
-    def test_recuperar_copia_antigua_respetando_retiradas(self):
-        items = self.note + [{"texto": "El acuerdo estable sigue vigente.", "fuente": "ensayo:b"}]
+    def test_restore_old_backup_keeps_withdrawals(self):
+        items = self.note + [{"text": "The stable agreement stands.", "source": "trial:b"}]
         key = mem.change(items)["observe"][0]["record_id"]
         old = mem.backup()
-        mem.change([], key, 1, "Termina su vigencia")
+        mem.change([], key, 1, "No longer valid")
         latest = mem.backup()
         cfg = ct.configuration()
         scope, db = ct.paths(cfg)
-        # Restauración confinada a otra base sintética, con el diario y la marca actuales.
-        target = home() / "recuperacion.sqlite"
+        # Restore into another synthetic database, with the current journal and mark.
+        target = home() / "recovery.sqlite"
         shutil.copyfile(db + ".withdrawn", str(target) + ".withdrawn")
         env = ct.environment(cfg)
         env["CORTEX_WITHDRAWAL_WATERMARK"] = latest["watermark"]
         proc = subprocess.run(
             ct.node() + [str(ct.ENGINE / "src/cli.ts"), "restore", scope, str(target)],
-            input=Path(old["archivo"]).read_bytes(),
+            input=Path(old["file"]).read_bytes(),
             env=env,
             capture_output=True,
             timeout=18,
         )
         self.assertEqual(proc.returncode, 0)
         ct.switch(database=target, scope_file=scope, keys=cfg["keys"])
-        self.assertFalse(mem.search("martes")["referencias"])
-        self.assertEqual(len(mem.search("estable")["referencias"]), 1)
+        self.assertFalse(mem.search("tuesday")["references"])
+        self.assertEqual(len(mem.search("stable")["references"]), 1)
 
-    def test_solo_lectura_y_cambio_ambito(self):
+    def test_read_only_and_changed_scope(self):
         ct.init(ct.configuration())
         d = home() / "cortex"
         ct.switch(directory=d, readonly=True)
         self.assertRaises(Stop, mem.change, self.note)
         self.assertRaises(Stop, mem.backup)
-        save(d / "scope.json", {"principal": "otra", "namespace": "personal"})
+        save(d / "scope.json", {"principal": "other", "namespace": "personal"})
         self.assertRaises(Stop, ct.configuration)
         save(home() / "cortex.json", {})
         self.assertRaises(Stop, ct.configuration)
 
-    def test_ambito_vencido(self):
+    def test_expired_scope(self):
         ct.init(ct.configuration())
         d = home() / "cortex"
-        q = home() / "vencido.json"
-        save(
-            q, {"principal": "gestora", "namespace": "prueba", "expires_at": "2000-01-01T00:00:00Z"}
-        )
+        q = home() / "expired.json"
+        save(q, {"principal": "manager", "namespace": "test", "expires_at": "2000-01-01T00:00:00Z"})
         with self.assertRaisesRegex(Stop, "IDENTITY_EXPIRED"):
             ct.switch(scope_file=q, database=d / "cortex.sqlite")
         self.assertTrue(ct.configuration()["local"])
 
-    def test_prohibido_sustituir_base_perdida(self):
+    def test_never_replaces_a_lost_database(self):
         ct.init(ct.configuration())
         (home() / "cortex/cortex.sqlite").unlink()
         self.assertRaises(Stop, ct.configuration)
 
-    def test_sin_reintento_ciego(self):
+    def test_no_blind_retry(self):
         ct.init(ct.configuration())
         real = ct.invoke
 
@@ -324,19 +324,19 @@ class Cortex(Fresh):
         with patch("s2.transport.invoke", side_effect=uncertain):
             self.assertRaises(subprocess.TimeoutExpired, mem.change, self.note)
         self.assertRaises(Stop, mem.change, self.note)
-        self.assertEqual(j.maintenance()["sin_confirmar"], 1)
+        self.assertEqual(j.maintenance()["unconfirmed"], 1)
         r = mem.change(self.note, reconcile=True)
         self.assertTrue(r["observe"][0]["replayed"])
-        self.assertEqual(len(mem.search("martes")["referencias"]), 1)
+        self.assertEqual(len(mem.search("tuesday")["references"]), 1)
 
-    def test_mala_entrada_no_filtra_texto(self):
+    def test_bad_input_does_not_leak_text(self):
         bad = dict(self.note[0], despite_withdrawal=True)
-        out = self.cli("cortex", "lote", raw=encode([bad]), rc=2)
-        self.assertNotIn("martes", str(out))
+        out = self.cli("cortex", "batch", raw=encode([bad]), rc=2)
+        self.assertNotIn("tuesday", str(out))
         self.assertFalse(home().exists())
 
-    def test_demo_aislada(self):
-        self.assertFalse(start.demo()["datos_reales_usados"])
+    def test_isolated_demo(self):
+        self.assertFalse(start.demo()["real_data_used"])
         self.assertFalse(home().exists())
 
 

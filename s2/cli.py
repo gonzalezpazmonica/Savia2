@@ -1,17 +1,17 @@
-"""CLI pública. Un resultado JSON por llamada. Los errores nunca imprimen el contenido de una nota."""
+"""Public CLI. One JSON result per call. Errors never print the content of a note."""
 
 import argparse
 import subprocess
 import sys
 
-from . import catalog, jobs, memory, start
+from . import catalog, jobs, memory, open_catalog, start
 from . import transport as ct
 from .base import VERSION, Stop, encode, lock, need, parse, stdin
 
 
 class Parser(argparse.ArgumentParser):
     def error(self, message):
-        raise Stop("Argumentos no válidos. Consulta " + self.prog + " --help.")
+        raise Stop("Invalid arguments. See " + self.prog + " --help.")
 
 
 def add(parent, verb, text, fn=None):
@@ -22,31 +22,31 @@ def add(parent, verb, text, fn=None):
 
 
 def sub(parent):
-    return parent.add_subparsers(dest="accion", required=True)
+    return parent.add_subparsers(dest="action", required=True)
 
 
 def limited(p, n=3, top=10):
-    p.add_argument("--limite", type=int, default=n, choices=range(1, top + 1))
+    p.add_argument("--limit", type=int, default=n, choices=range(1, top + 1), metavar=f"1-{top}")
 
 
 def note(a):
     rows = []
-    if a.accion == "lote":
+    if a.action == "batch":
         rows = parse(stdin(262144))
-    elif a.accion != "retirar":
-        rows = [{"texto": stdin().decode(), "fuente": a.fuente, "fecha": a.fecha}]
+    elif a.action != "withdraw":
+        rows = [{"text": stdin().decode(), "source": a.source, "date": a.date}]
     return memory.change(
         rows,
         getattr(a, "id", None),
         getattr(a, "version", None),
-        getattr(a, "motivo", None),
-        a.reconciliar,
+        getattr(a, "reason", None),
+        a.reconcile,
     )
 
 
 def connect(a):
-    need(a.home or a.base, "Indica --home o el par --ambito y --base.")
-    return ct.switch(a.repo, a.home, a.solo_lectura, a.mcp, a.claves, a.ambito, a.base)
+    need(a.home or a.database, "Give --home, or both --scope and --database.")
+    return ct.switch(a.repo, a.home, a.read_only, a.mcp, a.keys, a.scope, a.database)
 
 
 def initialize(_):
@@ -55,182 +55,209 @@ def initialize(_):
 
 
 def cortex(branch):
-    c = sub(add(branch, "cortex", "Consultar, incorporar, corregir y retirar conocimiento."))
+    c = sub(add(branch, "cortex", "Search, add, correct and withdraw knowledge."))
     add(
         c,
-        "estado",
-        "Disponibilidad, modo y capacidad del almacén.",
+        "status",
+        "Availability, mode and capacity of the store.",
         lambda a: ct.status(ct.configuration()),
     )
-    add(c, "iniciar", "Preparar Cortex propio o comprobar el vinculado.", initialize)
-    add(c, "local", "Volver al espacio propio sin borrar el otro.", lambda a: ct.switch())
-    p = add(
-        c,
-        "conectar",
-        "Vincular una base existente y su ámbito. Usa una versión de confianza.",
-        connect,
-    )
-    p.add_argument("--home", help="Directorio con scope.json y cortex.sqlite")
-    p.add_argument("--ambito", help="Ruta a la identidad de Cortex si va por separado")
-    p.add_argument("--base", help="Ruta a la base existente si va por separado")
-    p.add_argument("--repo", help="Repositorio de Cortex que ejecutará el adaptador")
-    p.add_argument("--claves", help="Directorio CORTEX_STATE_DIR original")
+    add(c, "init", "Prepare your own Cortex, or check the connected one.", initialize)
+    add(c, "local", "Go back to your own space without deleting the other.", lambda a: ct.switch())
+    p = add(c, "connect", "Connect an existing database and its scope. Trusted code only.", connect)
+    p.add_argument("--home", help="Folder with scope.json and cortex.sqlite")
+    p.add_argument("--scope", help="Path to the Cortex identity, if it is elsewhere")
+    p.add_argument("--database", help="Path to the existing database, if it is elsewhere")
+    p.add_argument("--repo", help="Cortex repository that will run the adapter")
+    p.add_argument("--keys", help="Original CORTEX_STATE_DIR folder")
     p.add_argument(
-        "--mcp", action="store_true", help="Leer a través del MCP stdio del repositorio completo"
+        "--mcp",
+        action="store_true",
+        help="Read through the stdio MCP server of the full repository",
     )
-    p.add_argument(
-        "--solo-lectura", action="store_true", help="Inhibir escrituras y copias desde Savia2"
-    )
-    for verb, desc in [("buscar", "Búsqueda literal."), ("encontrar", "Búsqueda por relevancia.")]:
-        p = add(
-            c, verb, desc, lambda a: memory.search(a.consulta, a.limite, a.accion == "encontrar")
-        )
-        p.add_argument("consulta")
+    p.add_argument("--read-only", action="store_true", help="Block writes and backups from Savia2")
+    for verb, desc in [("search", "Literal search."), ("find", "Search by relevance.")]:
+        p = add(c, verb, desc, lambda a: memory.search(a.query, a.limit, a.action == "find"))
+        p.add_argument("query")
         limited(p, 3, 5)
     p = add(
         c,
-        "leer",
-        "Mostrar un fragmento, siempre como dato.",
-        lambda a: memory.view(a.id, a.desde, a.longitud),
+        "read",
+        "Show a fragment, always as data.",
+        lambda a: memory.view(a.id, a.start, a.length),
     )
     p.add_argument("id")
-    p.add_argument("--desde", type=int, default=0)
-    p.add_argument("--longitud", type=int, default=1200)
+    p.add_argument("--start", type=int, default=0)
+    p.add_argument("--length", type=int, default=1200)
     for verb, desc in [
-        ("guardar", "Incorporar el texto de la entrada estándar."),
-        ("lote", "Incorporar una lista JSON de hasta diez notas por entrada estándar."),
-        ("corregir", "Sustituir en una transacción. Texto nuevo por entrada estándar."),
-        ("retirar", "Retirar una nota a la versión observada."),
+        ("save", "Add the text from standard input."),
+        ("batch", "Add a JSON list of up to ten notes from standard input."),
+        ("correct", "Replace in one transaction. New text from standard input."),
+        ("withdraw", "Withdraw a note at the version you read."),
     ]:
         p = add(c, verb, desc, note)
-        if verb in ("corregir", "retirar"):
+        if verb in ("correct", "withdraw"):
             p.add_argument("id")
             p.add_argument("--version", required=True, type=int)
-            p.add_argument("--motivo", required=True)
-        if verb in ("guardar", "corregir"):
-            p.add_argument("--fuente", required=True)
-            p.add_argument("--fecha", help="Instante de observación UTC terminado en Z")
+            p.add_argument("--reason", required=True)
+        if verb in ("save", "correct"):
+            p.add_argument("--source", required=True)
+            p.add_argument("--date", help="UTC instant of observation, ending in Z")
         p.add_argument(
-            "--reconciliar",
+            "--reconcile",
             action="store_true",
-            help="Recuperar la misma operación tras un resultado incierto",
+            help="Recover the same operation after an uncertain result",
         )
     limited(
         add(
             c,
-            "historial",
-            "Últimos recibos de Savia2 en este ámbito.",
-            lambda a: memory.history(a.limite),
+            "history",
+            "Latest Savia2 receipts in this scope.",
+            lambda a: memory.history(a.limit),
         ),
         5,
     )
-    add(
-        c, "impacto", "Detectar tareas que emplean una referencia.", lambda a: jobs.impact(a.id)
-    ).add_argument("id")
+    add(c, "impact", "Find tasks that use a reference.", lambda a: jobs.impact(a.id)).add_argument(
+        "id"
+    )
     add(
         c,
-        "mantenimiento",
-        "Cruzar retiradas, tareas y operaciones sin confirmar.",
+        "maintenance",
+        "Cross withdrawals, tasks and unconfirmed operations.",
         lambda a: jobs.maintenance(),
     )
-    add(c, "copia", "Exportar un paquete local privado en claro.", lambda a: memory.backup())
+    add(c, "backup", "Export a private local bundle, unencrypted.", lambda a: memory.backup())
 
 
 def capabilities(branch):
-    c = sub(add(branch, "cap", "Administrar el catálogo y su historial."))
-    add(c, "listar", "Fichas disponibles.", lambda a: catalog.browse(limit=10000))
+    c = sub(add(branch, "cap", "Find, load and manage Capabilities."))
+    add(c, "list", "Local cards.", lambda a: catalog.browse())
     p = add(
-        c, "buscar", "Selección local por términos.", lambda a: catalog.browse(a.consulta, a.limite)
+        c,
+        "search",
+        "Search local methods and the open catalogue.",
+        lambda a: catalog.search(a.query, a.limit),
     )
-    p.add_argument("consulta")
-    limited(p)
-    add(c, "ver", "Cargar una sola guía.", lambda a: catalog.live(a.id)).add_argument("id")
+    p.add_argument("query", help="The task, named as a specialist would, in English")
+    limited(p, 5)
+    p = add(
+        c,
+        "map",
+        "Browse the open catalogue: domains, a domain, a subdomain or one Capability.",
+        lambda a: {"map": open_catalog.show_map(a.where)},
+    )
+    p.add_argument("where", nargs="?", default="")
+    p = add(
+        c,
+        "show",
+        "Load one guide.",
+        lambda a: catalog.show(a.id, a.start, a.length, a.arguments),
+    )
+    p.add_argument("id", help="Identifier, or a Savia command such as /sprint-status")
+    p.add_argument("--arguments", default="", help="Text for a guide that takes arguments")
+    p.add_argument("--start", type=int, default=0)
+    p.add_argument("--length", type=int, default=12000)
     add(
         c,
-        "inspeccionar",
-        "Mostrar la guía y huella de un paquete.",
-        lambda a: catalog.content(a.ruta),
-    ).add_argument("ruta")
+        "inspect",
+        "Show the guide and digest of a package.",
+        lambda a: catalog.content(a.path),
+    ).add_argument("path")
     p = add(
         c,
-        "instalar",
-        "Registrar o actualizar una guía revisada.",
-        lambda a: catalog.edit("instalar", a.ruta, a.huella),
+        "install",
+        "Register or update a reviewed guide.",
+        lambda a: catalog.edit("install", a.path, a.digest),
     )
-    p.add_argument("ruta")
-    p.add_argument("--huella", required=True)
-    for verb in ("retirar", "reactivar"):
+    p.add_argument("path")
+    p.add_argument("--digest", required=True)
+    for verb, desc in [
+        ("retire", "Stop using a Capability here, from any origin."),
+        ("restore", "Allow it again at the same digest."),
+    ]:
         p = add(
             c,
             verb,
-            "Cambiar disponibilidad con motivo.",
-            lambda a: catalog.edit(a.accion, a.id, getattr(a, "huella", None), a.motivo),
+            desc,
+            lambda a: catalog.edit(a.action, a.id, getattr(a, "digest", None), a.reason),
         )
         p.add_argument("id")
-        p.add_argument("--motivo", required=True)
-        if verb == "reactivar":
-            p.add_argument("--huella", required=True)
+        p.add_argument("--reason", required=True)
+        if verb == "restore":
+            p.add_argument("--digest", required=True)
     p = add(
         c,
-        "exportar",
-        "Copiar una guía a un directorio externo.",
-        lambda a: catalog.export(a.id, a.destino),
+        "export",
+        "Copy a local guide to an external folder.",
+        lambda a: catalog.export(a.id, a.destination),
     )
     p.add_argument("id")
-    p.add_argument("destino")
+    p.add_argument("destination")
     limited(
         add(
             c,
-            "historial",
-            "Últimos cambios privados.",
-            lambda a: catalog.registry()["historial"][-a.limite :],
+            "history",
+            "Latest private changes.",
+            lambda a: catalog.registry()["history"][-a.limit :],
         ),
         5,
     )
     p = add(
         c,
-        "evaluar",
-        "Cotejar una respuesta a revisar-premisas por entrada estándar.",
-        lambda a: catalog.grade(a.caso, parse(stdin())),
+        "grade",
+        "Check an answer to review-premises from standard input.",
+        lambda a: catalog.grade(a.case, parse(stdin())),
     )
-    p.add_argument("caso", choices=["archivo", "plan"])
-    o = sub(add(branch, "origen", "Explorar el inventario histórico sin habilitarlo."))
+    p.add_argument("case", choices=["archive", "plan"])
+
+
+def sources(branch):
+    c = sub(add(branch, "catalog", "Connect the Open Capability Catalog."))
+    add(c, "status", "Connection, edition and size.", lambda a: open_catalog.status())
     p = add(
-        o,
-        "buscar",
-        "Buscar referencias del repositorio de Savia.",
-        lambda a: catalog.browse(a.consulta, a.limite, True),
+        c,
+        "connect",
+        "Connect a clone and pin its client. Looks in the usual places by default.",
+        lambda a: open_catalog.connect(a.repo, a.clone, a.offline),
     )
-    p.add_argument("consulta")
-    limited(p)
-    p = add(
-        o,
-        "leer",
-        "Cotejar un archivo de Savia y leer un fragmento.",
-        lambda a: catalog.origin(a.ruta, a.repo, a.desde),
+    p.add_argument("--repo", help="Path to an existing clone")
+    p.add_argument("--clone", action="store_true", help="Download it to ~/open-capability-catalog")
+    p.add_argument(
+        "--offline",
+        action="store_true",
+        help="Hide Capabilities whose text has to be downloaded from other repositories",
     )
-    p.add_argument("ruta")
-    p.add_argument("--repo", required=True)
-    p.add_argument("--desde", type=int, default=0)
+    add(
+        c,
+        "update",
+        "Fast-forward the clone and list the tasks it affects.",
+        lambda a: {**open_catalog.update(), **jobs.outdated()},
+    )
+    add(
+        c,
+        "disconnect",
+        "Forget the connection. Keeps the clone.",
+        lambda a: open_catalog.disconnect(),
+    )
 
 
 def tasks(branch):
-    c = sub(add(branch, "tarea", "Delegar y revisar un entregable con presupuesto."))
+    c = sub(add(branch, "task", "Delegate and review one deliverable with a budget."))
     p = add(
         c,
-        "crear",
-        "Registrar alcance, pruebas y referencias.",
+        "create",
+        "Record scope, checks and references.",
         lambda a: jobs.create(
-            a.capacidad, a.objetivo, a.criterio, a.fuente, a.entrada, a.minutos, a.intentos
+            a.capability, a.goal, a.criterion, a.source, a.input, a.minutes, a.attempts
         ),
     )
-    p.add_argument("capacidad")
-    p.add_argument("objetivo")
-    p.add_argument("--criterio", action="append", required=True)
-    p.add_argument("--fuente", action="append", default=[], help="ID activo de Cortex")
-    p.add_argument("--entrada", action="append", default=[], help="Archivo autorizado")
-    p.add_argument("--minutos", type=int, default=90)
-    p.add_argument("--intentos", type=int, choices=[1, 2], default=1)
+    p.add_argument("capability", help="Local or from the open catalogue")
+    p.add_argument("goal")
+    p.add_argument("--criterion", action="append", required=True)
+    p.add_argument("--source", action="append", default=[], help="Active Cortex record")
+    p.add_argument("--input", action="append", default=[], help="Authorised file")
+    p.add_argument("--minutes", type=int, default=90)
+    p.add_argument("--attempts", type=int, choices=[1, 2], default=1)
 
     def task(verb, desc, fn):
         p = add(c, verb, desc, fn)
@@ -238,39 +265,39 @@ def tasks(branch):
         return p
 
     p = task(
-        "delegar",
-        "Emitir un encargo acotado.",
-        lambda a: jobs.delegate(a.id, a.por, a.cambio, free=a.libre),
+        "delegate",
+        "Issue a bounded assignment.",
+        lambda a: jobs.delegate(a.id, a.to, a.change, free=a.free),
     )
-    p.add_argument("--por", default="s2-ejecutor")
-    p.add_argument("--cambio")
+    p.add_argument("--to", default="s2-executor")
+    p.add_argument("--change")
     p.add_argument(
-        "--libre",
+        "--free",
         action="store_true",
-        help="Omitir la guía y conservar el mandato y la verificación",
+        help="Leave the guide out and keep the mandate and its checks",
     )
     task(
-        "paquete", "Recuperar el mismo encargo en curso.", lambda a: jobs.delegate(a.id, again=True)
+        "package",
+        "Recover the same assignment in progress.",
+        lambda a: jobs.delegate(a.id, again=True),
     )
+    p = task("deliver", "Record a file by digest.", lambda a: jobs.deliver(a.id, a.file))
+    p.add_argument("file")
     p = task(
-        "entregar", "Registrar un fichero por huella.", lambda a: jobs.deliver(a.id, a.archivo)
-    )
-    p.add_argument("archivo")
-    p = task(
-        "revisar",
-        "Asociar pruebas al fichero exacto.",
-        lambda a: jobs.review(a.id, a.sha, a.por, a.prueba, a.fallo),
+        "review",
+        "Tie evidence to the exact file.",
+        lambda a: jobs.review(a.id, a.sha, a.by, a.proof, a.failure),
     )
     p.add_argument("--sha", required=True)
-    p.add_argument("--por", required=True)
-    p.add_argument("--prueba", required=True, action="append", help="c1=localizador y resultado")
-    p.add_argument("--fallo", help="Refutar con motivo en vez de aceptar")
-    p = task("cancelar", "Revocar un mandato.", lambda a: jobs.cancel(a.id, a.motivo))
-    p.add_argument("--motivo", required=True)
-    task("ver", "Revalidar y mostrar el expediente.", lambda a: jobs.show(a.id))
+    p.add_argument("--by", required=True)
+    p.add_argument("--proof", required=True, action="append", help="c1=locator and result")
+    p.add_argument("--failure", help="Refute with a reason instead of accepting")
+    p = task("cancel", "Revoke a mandate.", lambda a: jobs.cancel(a.id, a.reason))
+    p.add_argument("--reason", required=True)
+    task("show", "Revalidate and show the task.", lambda a: jobs.show(a.id))
     limited(
         add(
-            c, "abiertas", "Últimos pendientes sin volcar datos.", lambda a: jobs.pending(a.limite)
+            c, "open", "Latest pending tasks, without their data.", lambda a: jobs.pending(a.limit)
         ),
         5,
     )
@@ -279,41 +306,40 @@ def tasks(branch):
 def main():
     parser = Parser(
         prog="./savia",
-        description="Savia2 · criterio, capacidades y memoria bajo tu dirección.",
+        description="Savia2 · judgement, capabilities and memory under your direction.",
         allow_abbrev=False,
     )
     parser.add_argument("--version", action="version", version=VERSION)
     root = sub(parser)
-    add(root, "inicio", "Resumen mínimo de sesión.", lambda a: start.start())
-    add(root, "doctor", "Diagnóstico local y requisitos.", lambda a: start.doctor())
-    add(root, "demo", "Ensayo aislado con datos ficticios.", lambda a: start.demo())
+    add(root, "start", "Minimal session summary.", lambda a: start.start())
+    add(root, "doctor", "Local diagnosis and requirements.", lambda a: start.doctor())
+    add(root, "demo", "Isolated rehearsal with made-up data.", lambda a: start.demo())
     add(
         root,
-        "calcular",
-        "Vista temporal local desde JSON por entrada estándar.",
+        "compute",
+        "Local dated view from JSON on standard input.",
         lambda a: catalog.compute(stdin(1048576)),
     )
     cortex(root)
     capabilities(root)
+    sources(root)
     tasks(root)
     try:
         args = parser.parse_args()
         result = args.handler(args)
         sys.stdout.buffer.write(encode(result))
         if isinstance(result, dict) and (
-            result.get("superado") is False or result.get("vigente") is False
+            result.get("passed") is False or result.get("valid") is False
         ):
             return 3
         return 0
     except Stop as e:
         error = str(e)
     except (subprocess.TimeoutExpired, KeyboardInterrupt):
-        error = (
-            "Operación interrumpida. Si hubo escritura, consulta el historial antes de reconciliar."
-        )
+        error = "Interrupted. If something was being written, check the history before reconciling."
     except (ValueError, TypeError, KeyError, IndexError, OverflowError, RecursionError):
-        error = "Entrada o respuesta incompatible. Comprueba los campos, los límites y la codificación UTF-8."
+        error = "Incompatible input or answer. Check the fields, the limits and the UTF-8 encoding."
     except OSError:
-        error = "Fallo del entorno local. Revisa rutas, permisos, dependencias y espacio libre."
+        error = "Local environment failure. Check paths, permissions, dependencies and free space."
     sys.stderr.buffer.write(encode({"error": error}))
     return 2

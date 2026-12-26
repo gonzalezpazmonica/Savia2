@@ -1,11 +1,15 @@
-"""Catálogo local. Una ficha describe un método y nunca otorga permiso de ejecución."""
+"""Capabilities: the built-in ones, imported guides and the connected open catalogue.
 
-import json
+A card describes a method and never grants permission to run it.
+"""
+
 import re
+import subprocess
 import sys
 import unicodedata
 from pathlib import Path
 
+from . import open_catalog
 from .base import (
     ROOT,
     Stop,
@@ -23,63 +27,69 @@ from .base import (
 )
 
 BUILTIN = ROOT / "catalog"
-FICHA = "capability.json"
+CARD = "capability.json"
 GUIDE = "SKILL.md"
-BIN = "consultar-vigencia"
+BIN = "view-as-of"
 PROG = "scripts/as_of.py"
+STOPWORDS = set(
+    "a an and are as at be by for from how in is it my of on or that the this to with".split()
+)
 
 
 def registry():
-    return read(home() / "catalog.json", {"local": {}, "retiradas": {}, "historial": []})
+    db = read(home() / "catalog.json", {"local": {}, "retired": {}, "history": []})
+    need(
+        {"local", "retired", "history"} <= set(db),
+        "This registry belongs to Savia2 0.1. Choose a new SAVIA2_HOME.",
+    )
+    return db
 
 
 def content(folder, shipped=False):
-    """Solo interpreta texto y JSON. Se ignoran programas y recursos auxiliares externos."""
+    """Reads text and JSON only. External programs and auxiliary resources are ignored."""
     root = Path(folder).expanduser()
-    need(root.is_dir() and not root.is_symlink(), "Selecciona una carpeta local sin enlaces.")
+    need(root.is_dir() and not root.is_symlink(), "Choose a local folder without links.")
 
     def get(key, limit):
         p = root / key
         need(
             p.is_file() and p.resolve() == root.resolve() / key and p.stat().st_size <= limit,
-            "Falta un recurso, está enlazado o excede el límite.",
+            "A resource is missing, linked or over the limit.",
         )
         return p.read_bytes()
 
-    meta = parse(get(FICHA, 16384))
-    need(type(meta) is dict, "Ficha no válida.")
+    meta = parse(get(CARD, 16384))
+    need(type(meta) is dict, "Invalid card.")
     ident = name(meta["id"])
-    need(re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", ident), "Nombre incompatible.")
+    need(re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", ident), "Incompatible name.")
     need(
         re.fullmatch(r"(?:0|[1-9]\d{0,5})(?:\.(?:0|[1-9]\d{0,5})){2}", meta["version"]),
-        "Se requiere una versión mayor.menor.parche.",
+        "A major.minor.patch version is required.",
     )
-    need(meta["guia"] == GUIDE and meta["estado"] in ("piloto", "activa"), "Edición no elegible.")
-    for k in ("salida", "criterio", "limite"):
+    need(meta["guide"] == GUIDE and meta["state"] in ("pilot", "active"), "Edition not eligible.")
+    for k in ("output", "criterion", "limit"):
         line(meta[k], 1000)
-    need(type(meta["entradas"]) is list and 1 <= len(meta["entradas"]) <= 20, "Entradas inválidas.")
-    for field in meta["entradas"]:
+    need(type(meta["inputs"]) is list and 1 <= len(meta["inputs"]) <= 20, "Invalid inputs.")
+    for field in meta["inputs"]:
         line(field, 100)
     code = shipped and ident == BIN
-    allowed = (
-        ["leer_entrada", "emitir_json"] if code else ["leer_expediente", "proponer_clasificacion"]
-    )
+    allowed = ["read_input", "emit_json"] if code else ["read_case", "propose_assessment"]
     need(
-        meta["efectos"] == allowed and meta["modo"] == ("calculo_local" if code else "criterio"),
-        "Este receptor solo importa guías de análisis sin efectos externos.",
+        meta["effects"] == allowed and meta["mode"] == ("local_compute" if code else "judgement"),
+        "This receiver only imports analysis guides without external effects.",
     )
     md = get(GUIDE, 13000).decode("utf-8").replace("\r\n", "\n")
     head, sep, body = md.partition("\n---\n")
     need(
         sep and head.startswith("---\n") and f"name: {ident}" in head.splitlines() and body.strip(),
-        "SKILL.md sin cabecera, nombre coincidente o procedimiento.",
+        "SKILL.md lacks a header, a matching name or a procedure.",
     )
     desc = re.search(r"^description: (.+)$", head, re.M)
-    need(desc, "Falta description en SKILL.md.")
-    rec = {"ficha": meta, "guia": md, "descripcion": line(desc[1].strip('"'), 1000)}
+    need(desc, "SKILL.md lacks a description.")
+    rec = {"card": meta, "guide": md, "description": line(desc[1].strip('"'), 1000)}
     if code:
-        rec["programa"] = sha(get(PROG, 32000))
-    rec["huella"] = sha(encode(rec))
+        rec["program"] = sha(get(PROG, 32000))
+    rec["digest"] = sha(encode(rec))
     return rec
 
 
@@ -88,167 +98,174 @@ def index():
 
 
 def live(ident, db=None):
+    """A built-in or imported Capability, intact and not retired."""
     name(ident)
     db = registry() if db is None else db
-    need(
-        ident not in db["retiradas"],
-        "Edición retirada. Conserva el motivo y revisa sus dependencias.",
-    )
+    active(ident, db)
     base = index()
     if ident in base:
         rec = content(BUILTIN / ident, True)
         need(
-            rec["huella"] == base[ident]["huella"] and rec["ficha"]["id"] == ident,
-            "Edición integrada modificada. Revisa antes de actualizar la referencia.",
+            rec["digest"] == base[ident]["digest"] and rec["card"]["id"] == ident,
+            "Built-in edition modified. Review it before updating the reference.",
         )
     else:
         rec = db["local"].get(ident)
         need(
             rec
-            and rec["ficha"]["id"] == ident
-            and sha(encode({k: v for k, v in rec.items() if k != "huella"})) == rec["huella"],
-            "Capacidad ausente o incompatible.",
+            and rec["card"]["id"] == ident
+            and sha(encode({k: v for k, v in rec.items() if k != "digest"})) == rec["digest"],
+            "Capability missing or incompatible.",
         )
+    return rec
+
+
+def active(ident, db):
+    need(ident not in db["retired"], "Retired edition. Keep the reason and review what used it.")
+
+
+def resolve(ident, text=False, arguments=""):
+    """Local first, then the open catalogue. The person's retirements apply to both."""
+    db = registry()
+    if ident in db["local"] or ident in index():
+        return {"origin": "local", **live(ident, db)}
+    active(ident, db)
+    if open_catalog.profile() is None:
+        raise Stop("Capability not found here. Connect the open catalogue: ./savia catalog connect")
+    # A former name can lead to a retired identifier, so check it again before loading the text.
+    found = open_catalog.resolve(ident)
+    active(found["card"]["id"], db)
+    return open_catalog.resolve(found["card"]["id"], True, arguments) if text else found
+
+
+def show(ident, start=0, length=12000, arguments=""):
+    need(start >= 0 and 1 <= length <= 60000, "Range out of bounds.")
+    rec = resolve(ident, True, arguments)
+    if rec["origin"] == "local":
+        return rec
+    text = rec.pop("guide")
+    need(start < len(text), "Start is past the end of the guide.")
+    rec["guide_without_authority"] = text[start : start + length]
+    rec["next"] = start + length if len(text) > start + length else None
     return rec
 
 
 def compact(rec):
     return {
-        **{k: rec["ficha"][k] for k in ("id", "version", "modo")},
-        "descripcion": rec["descripcion"],
-        "huella": rec["huella"],
+        **{k: rec["card"][k] for k in ("id", "version", "mode")},
+        "description": rec["description"],
+        "digest": rec["digest"],
     }
 
 
-def normalize(s):
-    return "".join(
-        c for c in unicodedata.normalize("NFKD", s.casefold()) if not unicodedata.combining(c)
-    )
+def words(s):
+    s = unicodedata.normalize("NFKD", s.casefold())
+    s = "".join(c for c in s if not unicodedata.combining(c))
+    return {w[:-1] if len(w) > 4 and w.endswith("s") else w for w in re.findall(r"[a-z0-9]+", s)}
 
 
-def browse(query="", limit=3, legacy=False):
-    terms = set(re.findall(r"\w+", normalize(query).replace("_", " ")))
-    terms -= {
-        "para",
-        "de",
-        "un",
-        "una",
-        "sobre",
-        "la",
-        "el",
-        "que",
-        "las",
-        "con",
-        "los",
-        "en",
-        "mis",
-    }
-
-    def score(head, detail):
-        words = normalize(head + " " + detail)
-        return sum(
-            4
-            if t in normalize(head)
-            else 2
-            if t in words
-            else 1
-            if len(t) >= 5 and t[:5] in words
-            else 0
-            for t in terms
-        )
-
+def browse(query=""):
+    """Local cards. With a query, at least half of its words must appear."""
+    asked = words(query) - STOPWORDS
+    db = registry()
+    cards = index()
+    for ident, rec in db["local"].items():
+        cards.setdefault(ident, compact(rec))
     hits = []
-    if legacy:
-        need(terms, "Indica una búsqueda en el inventario.")
-        with (ROOT / "heritage/inventario.jsonl").open(encoding="utf-8") as f:
-            for row in map(json.loads, f):
-                n = score(Path(row["ruta"]).stem, row["ruta"] + " " + row.get("descripcion", ""))
-                if n:
-                    hits.append((-n, row["ruta"], {k: row[k] for k in ("tipo", "ruta", "blob")}))
-    else:
-        db = registry()
-        cards = index()
-        for ident, rec in db["local"].items():
-            if ident not in cards:
-                cards[ident] = compact(rec)
-        for ident in sorted(set(cards) - set(db["retiradas"])):
-            card = cards[ident]
-            n = score(ident, card["descripcion"])
-            if not terms or n:
-                hits.append(
-                    (-n, ident, {k: card[k] for k in ("id", "version", "modo", "descripcion")})
-                )
-    return [r for _, _, r in sorted(hits)[:limit]]
+    for ident in sorted(set(cards) - set(db["retired"])):
+        head, detail = words(ident), words(cards[ident]["description"])
+        matched = len(asked & (head | detail))
+        if not query or (matched and 2 * matched >= len(asked)):
+            hits.append((-matched - len(asked & head), ident))
+    return [
+        {"id": i, "origin": "local", "description": cards[i]["description"]}
+        for _, i in sorted(hits)
+    ]
+
+
+def search(query, limit=5):
+    """One list, local methods first. Without a connection the answer says what is missing."""
+    query = line(query, 300)
+    out = {"results": browse(query)[: max(1, limit // 2)]}
+    if open_catalog.profile() is None:
+        return {**out, "open_catalog": "not_connected", "next": open_catalog.CONNECT}
+    retired = registry()["retired"]
+    hits, weak = open_catalog.search(query, limit + len(retired))
+    hits = [h for h in hits if h["id"] not in retired]
+    out["results"] += hits[: limit - len(out["results"])]
+    if weak or not hits:
+        out["hint"] = "Weak match. Name the task as a specialist would, in English, or use cap map."
+    return out
 
 
 def edit(op, ident, pin=None, reason=None):
-    rec = content(ident) if op == "instalar" else None
+    rec = content(ident) if op == "install" else None
     if rec:
-        ident = rec["ficha"]["id"]
+        ident = rec["card"]["id"]
+    elif op == "retire":
+        ident = resolve(ident)["card"]["id"]
     name(ident)
     with lock():
         db = registry()
-        retired = db["retiradas"]
-        if op == "instalar":
-            need(rec["huella"] == pin, "La edición no coincide con la revisada.")
-            need(
-                ident not in index() and ident not in retired, "Identificador reservado o retirado."
-            )
+        retired = db["retired"]
+        if op == "install":
+            need(rec["digest"] == pin, "The edition does not match the one reviewed.")
+            need(ident not in index() and ident not in retired, "Identifier reserved or retired.")
             if ident in db["local"]:
-                prev = live(ident, db)["ficha"]["version"]
-                new = rec["ficha"]["version"]
+                prev = live(ident, db)["card"]["version"]
+                new = rec["card"]["version"]
                 need(
                     tuple(map(int, new.split("."))) > tuple(map(int, prev.split("."))),
-                    "La actualización debe tener una versión superior.",
+                    "An update needs a higher version.",
                 )
             db["local"][ident] = rec
-        elif op == "retirar":
-            pin = live(ident, db)["huella"]
-            retired[ident] = {"huella": pin, "motivo": line(reason, 240), "fecha": utc()}
-        elif op == "reactivar":
+        elif op == "retire":
+            pin = resolve(ident)["digest"]
+            retired[ident] = {"digest": pin, "reason": line(reason, 240), "date": utc()}
+        elif op == "restore":
             need(
-                ident in retired and pin == retired[ident]["huella"],
-                "Retirada o huella incorrecta.",
+                ident in retired and pin == retired[ident]["digest"],
+                "Not retired, or wrong digest.",
             )
             del retired[ident]
-            need(live(ident, db)["huella"] == pin, "Edición cambiada.")
             line(reason, 240)
+            here = ident in db["local"] or ident in index()
+            current = live(ident, db) if here else open_catalog.resolve(ident)
+            need(current["digest"] == pin, "The edition has changed.")
         else:
-            raise Stop("Acción desconocida.")
-        event = {"fecha": utc(), "id": ident, "accion": op, "huella": pin, "motivo": reason}
-        db["historial"].append(event)
+            raise Stop("Unknown action.")
+        event = {"date": utc(), "id": ident, "action": op, "digest": pin, "reason": reason}
+        db["history"].append(event)
         save(home() / "catalog.json", db)
         return event
 
 
 def generation(ident):
-    return sum(e["id"] == ident for e in registry()["historial"])
+    return sum(e["id"] == ident for e in registry()["history"])
 
 
 def export(ident, destination):
     rec = live(ident)
-    need(ident != BIN, "Para el cálculo copia su carpeta integrada completa con la licencia.")
+    need(ident != BIN, "For the calculation, copy its whole built-in folder with the licence.")
     path = Path(destination).expanduser().resolve() / ident
     need(
         not path.is_relative_to(ROOT) and not path.is_relative_to(home()) and not path.exists(),
-        "Exporta fuera del proyecto y del estado, a una carpeta nueva.",
+        "Export outside the project and the state, to a new folder.",
     )
     path.mkdir(parents=True, mode=0o700)
-    for k, data in [(GUIDE, rec["guia"].encode()), (FICHA, encode(rec["ficha"]))]:
+    for k, data in [(GUIDE, rec["guide"].encode()), (CARD, encode(rec["card"]))]:
         with (path / k).open("xb") as f:
             f.write(data)
     if ident in index():
         (path / "LICENSE").write_bytes((ROOT / "LICENSE").read_bytes())
-    return {"id": ident, "huella": rec["huella"], "exportado": True, "publicado": False}
+    return {"id": ident, "digest": rec["digest"], "exported": True, "published": False}
 
 
 def compute(raw):
-    """Único cálculo instalado. Nunca se ejecuta código de un paquete importado."""
+    """The only installed calculation. Code from an imported package never runs."""
     rec = live(BIN)
     code = (BUILTIN / BIN / PROG).read_bytes()
-    need(sha(code) == rec["programa"], "El código cambió desde su revisión.")
-    import subprocess
-
+    need(sha(code) == rec["program"], "The code has changed since it was reviewed.")
     run = subprocess.run(
         [sys.executable, "-I", "-S", "-B", "-c", code.decode("utf-8")],
         input=raw,
@@ -256,50 +273,21 @@ def compute(raw):
         timeout=5,
         cwd=ROOT,
     )
-    need(run.returncode == 0, "Vista temporal no válida. Revisa fechas y cadena de correcciones.")
+    need(run.returncode == 0, "Invalid dated view. Check the dates and the chain of corrections.")
     return {
-        "capacidad": BIN,
-        "huella": rec["huella"],
-        "estado": "calculado",
-        "resultado": parse(run.stdout),
-        "llamadas_modelo": 0,
-    }
-
-
-def origin(key, repository, offset=0):
-    """Lectura de una sola pieza desde el árbol de trabajo de Savia, fijada por el índice."""
-    import hashlib
-
-    root = Path(repository).expanduser().resolve()
-    with (ROOT / "heritage/inventario.jsonl").open(encoding="utf-8") as f:
-        row = next((x for x in map(parse, f) if x["ruta"] == key), None)
-    need(row is not None, "Elige una ruta exacta del inventario de Savia.")
-    p = root / key
-    need(
-        p.resolve() == p and p.is_relative_to(root) and p.is_file() and p.stat().st_size <= 524288,
-        "Falta el fichero original, está enlazado o excede 512 KiB.",
-    )
-    data = p.read_bytes()
-    blob = hashlib.sha1(
-        b"blob " + str(len(data)).encode() + b"\x00" + data, usedforsecurity=False
-    ).hexdigest()
-    need(blob == row["blob"], "Edición diferente del inventario. Revisa el cambio en origen.")
-    text = data.decode()
-    need(0 <= offset < len(text), "Desplazamiento fuera del recurso.")
-    return {
-        "ruta": key,
-        "tipo": row["tipo"],
-        "blob": blob,
-        "datos_sin_autoridad": text[offset : offset + 1600],
-        "siguiente": offset + 1600 if len(text) > offset + 1600 else None,
+        "capability": BIN,
+        "digest": rec["digest"],
+        "state": "computed",
+        "result": parse(run.stdout),
+        "model_calls": 0,
     }
 
 
 def grade(case, answer):
-    """Caso de control sintético. Separa el juicio del modelo del cotejo mecánico."""
-    rec = live("revisar-premisas")
-    expected = parse((ROOT / "tests/decisiones.json").read_bytes())[case]
-    need(type(answer) is dict, "Se espera una respuesta JSON.")
+    """Synthetic control case. Keeps the model's judgement apart from the mechanical check."""
+    rec = live("review-premises")
+    expected = parse((ROOT / "tests/decisions.json").read_bytes())[case]
+    need(type(answer) is dict, "A JSON answer is expected.")
     errors = []
     for k, item in expected.items():
         a = answer.get(k, {})
@@ -307,17 +295,33 @@ def grade(case, answer):
             type(a) is not dict
             or set(a) != set(item)
             or a["decision"] != item["decision"]
-            or type(a["fuentes"]) is not list
-            or sorted(a["fuentes"]) != sorted(item["fuentes"])
+            or type(a["sources"]) is not list
+            or sorted(a["sources"]) != sorted(item["sources"])
         ):
             errors.append(k)
     if set(answer) != set(expected):
-        errors.append("estructura")
+        errors.append("structure")
     return {
-        "caso": case,
-        "huella": rec["huella"],
-        "respuesta": sha(encode(answer)),
-        "superado": not errors,
-        "fallos": errors,
-        "califica_modelo": False,
+        "case": case,
+        "digest": rec["digest"],
+        "answer": sha(encode(answer)),
+        "passed": not errors,
+        "failures": errors,
+        "qualifies_model": False,
     }
+
+
+if __name__ == "__main__":
+    # Maintenance only, after reviewing by hand the diff of the built-in catalogue.
+    if sys.argv[1:] != ["--reviewed"]:
+        sys.exit("Review the Capabilities and their tests before using --reviewed.")
+    rows = {}
+    for folder in sorted(p for p in BUILTIN.iterdir() if p.is_dir()):
+        row = compact(content(folder, True))
+        if row["id"] != folder.name:
+            sys.exit("Unexpected folder.")
+        rows[folder.name] = row
+    import json
+
+    (BUILTIN / "index.json").write_text(json.dumps(rows, indent=2) + "\n", encoding="utf-8")
+    print(len(rows), "built-in cards. Review the diff of index.json.")

@@ -1,4 +1,4 @@
-"""Inicio sin llamadas al modelo y ensayo aislado de extremo a extremo."""
+"""Session start without model calls, and an isolated end-to-end rehearsal."""
 
 import os
 import shutil
@@ -6,7 +6,7 @@ import subprocess
 import sys
 import tempfile
 
-from . import catalog, jobs, memory
+from . import catalog, jobs, memory, open_catalog
 from . import transport as ct
 from .base import ROOT, VERSION, Stop, home, need
 
@@ -40,26 +40,24 @@ def start():
     try:
         cfg = ct.configuration()
         brief = ct.status(cfg)
-        brief.pop("capacidad", None)
-        if brief["estado"] == "nuevo" and probe() is None:
-            brief["dependencia"] = "Instala Node.js 22.16+ con SQLite FTS5."
+        brief.pop("capacity", None)
+        if brief["state"] == "new" and probe() is None:
+            brief["dependency"] = "Install Node.js 22.16+ with SQLite FTS5."
     except (Stop, OSError, ValueError, subprocess.TimeoutExpired, KeyError) as e:
         brief = {
-            "estado": "bloqueado",
-            "motivo": str(e) if isinstance(e, Stop) else "Revisa la conexión.",
+            "state": "blocked",
+            "reason": str(e) if isinstance(e, Stop) else "Check the connection.",
         }
-    db = catalog.registry()
     info = {
         "savia2": VERSION,
         "cortex": brief,
-        "capacidades": len((set(catalog.index()) | set(db["local"])) - set(db["retiradas"])),
-        "abiertas_sin_revalidar": jobs.pending(),
-        "modelo_invocado": False,
+        "local_capabilities": len(catalog.browse()),
+        "open_catalog": open_catalog.status(),
+        "open_tasks_not_revalidated": jobs.pending(),
+        "model_called": False,
     }
     if os.getenv("ANTHROPIC_API_KEY"):
-        info["aviso"] = (
-            "Hay ANTHROPIC_API_KEY en el entorno. Comprueba la facturación de tu cliente."
-        )
+        info["warning"] = "ANTHROPIC_API_KEY is set. Check how your client bills."
     return info
 
 
@@ -67,67 +65,68 @@ def doctor():
     node = probe()
     status = start()
     db = catalog.registry()
-    for ident in (set(catalog.index()) | set(db["local"])) - set(db["retiradas"]):
-        catalog.live(ident, db)
+    for item in catalog.browse():
+        catalog.live(item["id"], db)
     ct.signature(ct.ENGINE)
     return {
         **status,
         "python": sys.version.split()[0],
-        "node_con_fts5": node,
-        "claude_en_path": bool(shutil.which("claude")),
-        "estado_privado": str(home()),
-        "instrucciones_bytes": (ROOT / "CLAUDE.md").stat().st_size,
-        "revisadas_huellas": True,
-        "cortex_listo": bool(node and status["cortex"]["estado"] != "bloqueado"),
+        "node_with_fts5": node,
+        "claude_in_path": bool(shutil.which("claude")),
+        "private_state": str(home()),
+        "instruction_bytes": (ROOT / "CLAUDE.md").stat().st_size,
+        "digests_checked": True,
+        "cortex_ready": bool(node and status["cortex"]["state"] != "blocked"),
     }
 
 
 def demo():
-    """Un destino efímero. Nunca lee el perfil normal ni envía el contenido a un cliente."""
+    """A throwaway destination. Never reads the usual profile or sends content to a client."""
     previous = os.environ.get("SAVIA2_HOME")
     try:
         with tempfile.TemporaryDirectory(prefix="savia2-") as directory:
             os.environ["SAVIA2_HOME"] = directory
-            res = catalog.compute((ROOT / "examples/vista.json").read_bytes())
-            proof = res["resultado"]["facts"][0]["object"]
-            need(proof == "base", "Prueba de fecha fallida.")
-            report = {"vista": proof, "modelo_invocado": False, "estado_temporal": True}
+            res = catalog.compute((ROOT / "examples/view.json").read_bytes())
+            proof = res["result"]["facts"][0]["object"]
+            need(proof == "basic", "The dated check failed.")
+            report = {"view": proof, "model_called": False, "temporary_state": True}
             if not probe():
-                return dict(report, cortex="omitido, se necesita Node.js 22.16+ y FTS5")
-            first = [{"texto": "El taller será el martes.", "fuente": "ensayo:acta-a"}]
+                return dict(report, cortex="skipped, Node.js 22.16+ with FTS5 is needed")
+            first = [{"text": "The workshop will be on Tuesday.", "source": "trial:minutes-a"}]
             note = memory.change(first)["observe"][0]["record_id"]
-            need(memory.change(first)["ya_registrada"], "Fallo de idempotencia.")
-            need(
-                memory.search("taller")["referencias"][0]["record_id"] == note, "Fallo de consulta."
-            )
+            need(memory.change(first)["already_recorded"], "Idempotency failed.")
+            need(memory.search("workshop")["references"][0]["record_id"] == note, "Search failed.")
             job = jobs.create(
-                "acuerdos-reunion", "Preparar acta del taller", ["Indica fecha y origen."], [note]
+                "meeting-agreements",
+                "Prepare the workshop minutes",
+                ["State date and origin."],
+                [note],
             )["id"]
             jobs.delegate(job)
-            dest = home() / "acta.md"
-            dest.write_text("El taller será el martes. Fuente de ensayo A.\n", encoding="utf-8")
+            dest = home() / "minutes.md"
+            dest.write_text("The workshop will be on Tuesday. Trial source A.\n", encoding="utf-8")
             digest = jobs.deliver(job, dest)["sha256"]
-            jobs.review(job, digest, "s2-revisora", ["c1=La línea 1 recoge martes y acta A."])
-            need(jobs.show(job)["vigente"], "El ensayo de revisión falló.")
+            jobs.review(job, digest, "s2-reviewer", ["c1=Line 1 has Tuesday and minutes A."])
+            need(jobs.show(job)["valid"], "The review rehearsal failed.")
             updated = memory.change(
-                [{"texto": "El taller será el jueves.", "fuente": "ensayo:acta-b"}],
+                [{"text": "The workshop will be on Thursday.", "source": "trial:minutes-b"}],
                 note,
                 1,
-                "Nueva convocatoria",
+                "New invitation",
             )
             new = updated["observe"][0]["record_id"]
             need(
-                not jobs.show(job)["vigente"] and memory.view(note)["estado"] == "retirada",
-                "Una conclusión siguió vigente después de perder la fuente.",
+                not jobs.show(job)["valid"] and memory.view(note)["state"] == "withdrawn",
+                "A conclusion stayed valid after losing its source.",
             )
-            need("jueves" in memory.view(new)["texto_no_confiable"], "Falló la corrección.")
-            memory.change([], new, 1, "Fin del ensayo")
-            need(not memory.search("taller")["referencias"], "La retirada no llegó a la búsqueda.")
+            need("Thursday" in memory.view(new)["untrusted_text"], "The correction failed.")
+            memory.change([], new, 1, "End of the trial")
+            need(not memory.search("workshop")["references"], "Search kept a withdrawn note.")
             return dict(
                 report,
-                cortex="alta, consulta, deduplicación, corrección y retirada verificadas",
-                revision="simulada, invalidada al retirar la fuente",
-                datos_reales_usados=False,
+                cortex="add, search, deduplicate, correct and withdraw verified",
+                review="simulated, invalidated when its source was withdrawn",
+                real_data_used=False,
             )
     finally:
         if previous is None:

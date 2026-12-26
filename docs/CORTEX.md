@@ -1,94 +1,102 @@
-# Mantener Cortex desde Savia2
+# Maintain Cortex from Savia2
 
-La persona determina el propósito y el dominio. Savia2 es responsable de la calidad y del mantenimiento de la información que se le confía. Puede escribir de forma ordinaria dentro de ese mandato sin recabar autorización para cada frase. Una fuente, un método o una respuesta del modelo carecen de potestad para ampliar ese mandato.
+The person sets the purpose and the domain. Savia2 answers for the quality and upkeep of the information entrusted to it. Within that mandate it writes without asking for each sentence. A source, a method or a model's answer cannot widen the mandate.
 
-## Conectar el Cortex que ya existe
+## Connect the Cortex you already have
 
-Primero identifica el repositorio de confianza que ejecuta Cortex, el archivo de identidad, la base y, si usas una ubicación especial, su directorio de estado original. **No muevas la base ni generes otra identidad para que encaje.** La ruta de la base también interviene en la localización de los diarios de retirada.
-
-Desde la raíz de Savia2 puedes seguir el ejemplo ajustando las rutas a tu Linux.
+First identify the trusted repository that runs Cortex, the identity file, the database and, if you use a special location, its original state folder. **Do not move the database or create another identity to make it fit.** The path of the database also helps locate the withdrawal journals.
 
 ```bash
-./savia cortex conectar --repo ../savia-cortex \
-  --ambito "$HOME/mi-cortex/scope.json" \
-  --base "$HOME/mi-cortex/cortex.sqlite"
-./savia cortex estado
+./savia cortex connect --repo ../savia-cortex \
+  --scope "$HOME/my-cortex/scope.json" \
+  --database "$HOME/my-cortex/cortex.sqlite"
+./savia cortex status
 ```
 
-Si utilizas esos dos nombres de archivo en la misma carpeta, la conexión equivalente es más corta.
+If both files have those names and share a folder, this is equivalent:
 
 ```bash
-./savia cortex conectar --repo ../savia-cortex --home "$HOME/mi-cortex"
+./savia cortex connect --repo ../savia-cortex --home "$HOME/my-cortex"
 ```
 
-- El modo predeterminado es `gestion`. Selecciona la identidad que ya esté autorizada para ese espacio. `--solo-lectura` restringe el adaptador y bloquea también el volcado. Para volver a gestionar repite la vinculación sin esa opción.
-- `--claves RUTA` indica el directorio de estado de Cortex que contiene la clave de retiradas y su espejo. También se respeta `CORTEX_STATE_DIR` al vincular. Sin ajustes se usa el directorio XDG de Savia Cortex o el del espacio propio reconocido. No apuntes a una carpeta vacía si ya existen retiradas.
-- `--repo` ejecuta código de ese repositorio con tu usuario. Selecciona una revisión conocida y compatible. Si lo omites, usas la edición de datos incluida. La conexión comprueba lectura y fija huellas del ámbito y del código. Una modificación posterior exige revisar y volver a vincular. Las huellas locales detectan cambios accidentales y no acreditan el origen de una distribución hostil.
-- `--mcp` requiere `--repo` con servidor MCP y sus dependencias ya instaladas. Savia2 comprueba la conexión por stdio. Las búsquedas y lecturas pasan por ese servidor. La escritura confirmada usa la CLI local del mismo repositorio, ámbito y base. El MCP de esta edición dispone de propuestas pendientes y no proporciona por sí solo esta vía de escritura directa.
-- `./savia cortex local` vuelve al espacio propio. La vinculación es persistente por perfil. No se copian registros al cambiar de destino. Una pérdida de conexión bloquea la operación sobre ese destino. No se conmuta a otra memoria en silencio.
+- **Mode.** The default is `manage`. Choose the identity already authorised for that space. `--read-only` blocks writes and backups from Savia2. To manage again, connect without it.
+- **Keys.** `--keys PATH` is the Cortex state folder that holds the withdrawal key and its mirror. `CORTEX_STATE_DIR` is also respected. Otherwise Savia2 uses the XDG folder of Savia Cortex, or that of a space it created. Do not point to an empty folder if there are withdrawals.
+- **Code.** `--repo` runs that repository's code with your user, so choose a known, compatible revision. Without it, you use the edition included here. Connecting checks that reading works and pins the digests of scope and code; a later change requires reviewing and connecting again. Local digests detect accidental changes. They do not vouch for a hostile distribution.
+- **MCP.** `--mcp` needs a `--repo` with its MCP server and dependencies installed. Searches and reads go through that server. Confirmed writes use the local CLI of the same repository, scope and database, because the MCP server of this edition only offers pending proposals.
+- **Going back.** `./savia cortex local` returns to your own space. The connection persists per profile. Records are never copied between destinations. If a connection is lost, operations stop; Savia2 never switches memory silently.
 
-El indicador `espacio` permite detectar un cambio de base o ámbito sin mostrar la ruta. El acceso preliminar de escritura revisa permisos del sistema de archivos. Solo un recibo contrastado demuestra que el efecto solicitado se produjo. Una identidad vencida, un sistema de archivos en modo lectura o un error de integridad no se pueden resolver ampliando la autoridad del modelo.
+The `space` value reveals a change of database or scope without showing the path. `write_access_expected` only looks at file permissions. Only a checked receipt proves that the effect took place.
 
-## Empieza de cero o ensaya sin tocar tu perfil
+## Coming from 0.1
 
-`./savia demo` hace el recorrido completo en un espacio temporal con datos sintéticos. Para entender las operaciones manuales, el siguiente bloque crea un **perfil de ensayo separado** en un subshell. Muestra su directorio al final para que puedas inspeccionarlo y eliminarlo cuando decidas. Se necesita Node para esta parte.
+The private state of 0.1 uses Spanish names, and 0.2 refuses it rather than mix both. The notes are not affected. A clone in a new folder already gets a new profile. If you had set `SAVIA2_HOME`, choose another one.
+
+```bash
+./savia cortex connect --home OLD_STATE/cortex   # its key folder is recognised
+./savia cortex maintenance
+```
+
+`./savia doctor` in version 0.1 shows `OLD_STATE` as `estado_privado`. Before connecting, finish there any operation listed in `./savia cortex mantenimiento`: its receipts are not carried over. Neither are tasks or imported guides.
+
+## Rehearse without touching your profile
+
+`./savia demo` goes through the whole cycle in a temporary space. To see each operation, this block creates a **separate trial profile** and shows its folder at the end, so that you can inspect it and delete it. It needs Node.
 
 ```bash
 (
   set -eu
   SAVIA2_HOME=$(mktemp -d)
   export SAVIA2_HOME
-  ./savia cortex iniciar
-  alta=$(printf '%s\n' 'El taller se acordó para el martes.' |
-    ./savia cortex guardar --fuente 'ensayo:acta-a#3' --fecha 2026-12-10T09:00:00Z)
-  id=$(printf '%s' "$alta" | python3 -c 'import json,sys; print(json.load(sys.stdin)["observe"][0]["record_id"])')
-  ./savia cortex buscar taller
-  ./savia cortex leer "$id"
-  ./savia cortex impacto "$id"
-  cambio=$(printf '%s\n' 'La convocatoria fija el taller el jueves.' |
-    ./savia cortex corregir "$id" --version 1 --motivo 'Convocatoria posterior' --fuente 'ensayo:acta-b#1')
-  nuevo=$(printf '%s' "$cambio" | python3 -c 'import json,sys; print(json.load(sys.stdin)["observe"][0]["record_id"])')
-  ./savia cortex leer "$id"
-  ./savia cortex leer "$nuevo"
-  ./savia cortex retirar "$nuevo" --version 1 --motivo 'Fin del ensayo'
-  ./savia cortex lote < examples/lote.json
-  ./savia cortex mantenimiento
-  ./savia cortex copia
-  printf 'Perfil de ensayo en %s\n' "$SAVIA2_HOME"
+  record() { python3 -c 'import json,sys; print(json.load(sys.stdin)["observe"][0]["record_id"])'; }
+  ./savia cortex init
+  id=$(printf '%s\n' 'The workshop was agreed for Tuesday.' |
+    ./savia cortex save --source 'trial:minutes-a#3' --date 2026-12-10T09:00:00Z | record)
+  ./savia cortex search workshop
+  ./savia cortex read "$id"
+  ./savia cortex impact "$id"
+  new=$(printf '%s\n' 'The invitation sets the workshop for Thursday.' |
+    ./savia cortex correct "$id" --version 1 --reason 'Later invitation' --source 'trial:minutes-b#1' | record)
+  ./savia cortex read "$id"
+  ./savia cortex read "$new"
+  ./savia cortex withdraw "$new" --version 1 --reason 'End of the trial'
+  ./savia cortex batch < examples/batch.json
+  ./savia cortex maintenance
+  ./savia cortex backup
+  printf 'Trial profile in %s\n' "$SAVIA2_HOME"
 )
 ```
 
-## Escribir con criterio
+## Write with judgement
 
-Un cambio de prioridad y una previsión de futuro se conservan por separado. Una observación contiene una afirmación que pueda corregirse independientemente, la fuente mínima suficiente y el momento observado. Etiqueta el carácter de la información en el texto cuando sea relevante. Conviene distinguir decisión, hecho comunicado, hipótesis e inferencia. Si desconoces el momento histórico, dilo y registra la observación actual. No inventes una fecha de origen.
+An observation holds one claim that can be corrected on its own, the minimum sufficient source and the moment observed. Keep a change of priority and a forecast apart. When it matters, label the text as decision, reported fact, hypothesis or inference. If you do not know the historical moment, say so and record the current observation. Never invent a date of origin.
 
-Una nota de trabajo útil podría decir «[Hipótesis] El proveedor dejará de determinar la calidad de la ejecución. Revisar si aparecen diferencias verificadas entre dos ejecutores del mismo encargo». Nunca conviertas esa hipótesis en un permiso de gasto o de publicación.
+A useful working note: “[Hypothesis] The provider will stop determining the quality of execution. Review if there are verified differences between two executors of the same assignment”. Never turn that hypothesis into permission to spend or publish.
 
-| Operación | Contrato |
+| Operation | Contract |
 |---|---|
-| `guardar --fuente REF [--fecha UTC]` | Texto UTF-8 por entrada estándar. Hasta 65.536 bytes. Se recortan espacios exteriores. Si omites la fecha se fija la hora UTC de recepción |
-| `lote` | Lista JSON de hasta diez altas y 256 KiB en total. Cada objeto admite `texto`, `fuente` y `fecha` opcional. Se valida el conjunto |
-| `buscar TEXTO` y `encontrar TEXTO` | Consulta literal y por relevancia. Tres referencias por defecto, hasta cinco. La ausencia de resultados no demuestra inexistencia |
-| `leer ID` | Hasta 1.200 caracteres por omisión. Amplía con `--desde N --longitud N` hasta 5.000 por lectura. El contenido siempre se trata como dato |
-| `corregir ID --version N --motivo TEXTO --fuente REF` | Nueva observación y retirada de la anterior en el mismo lote transaccional. Devuelve dos recibos. El nuevo registro tiene otro ID |
-| `retirar ID --version N --motivo TEXTO` | Retirada comprobada, sin opción de forzar una versión ni saltarse las protecciones de Cortex |
-| `impacto ID` y `mantenimiento` | Cuenta dependencias y localiza expedientes propios que revisar. El mantenimiento usa recibos locales. Las operaciones de otras aplicaciones se detectan al revalidar la tarea |
+| `save --source REF [--date UTC]` | UTF-8 text from standard input, up to 65,536 bytes. Outer spaces are trimmed. Without a date, the UTC time of receipt is used |
+| `batch` | JSON list of up to ten notes and 256 KiB in total. Each has `text`, `source` and an optional `date`. Validated as a whole |
+| `search TEXT` and `find TEXT` | Literal and by relevance. Three references by default, up to five. No results does not prove absence |
+| `read ID` | Up to 1,200 characters. Use `--start N --length N` for up to 5,000 per call. Content is always data |
+| `correct ID --version N --reason TEXT --source REF` | New observation and withdrawal of the earlier one in one transaction. Returns two receipts. The new record has another ID |
+| `withdraw ID --version N --reason TEXT` | Checked withdrawal. There is no way to force a version or skip Cortex's protections |
+| `impact ID` and `maintenance` | Dependencies and tasks to review. Maintenance uses local receipts; changes made by other applications are found when a task is revalidated |
 
-Usa valores breves y opacos para fuente y motivo. Pueden aparecer en la lista de procesos o el historial de la terminal. Para texto sensible, redirige un fichero local autorizado y privado. El cliente de IA podría conservar comandos, salidas y conversaciones. No expongas al modelo lo que deba permanecer exclusivamente en local.
+Use short, opaque values for source and reason: they can appear in the process list or the terminal history. For sensitive text, redirect an authorised private file. The AI client may keep commands, output and conversations, so do not show the model what must stay local.
 
-## Si una escritura se interrumpe
+## If a write is interrupted
 
-1. Consulta `./savia cortex historial` y `./savia cortex mantenimiento`. Los recibos describen una operación pasada. Consulta el registro actual antes de usarlo.
-2. Contrasta el destino y el resultado. Si se desconoce el desenlace, recupera la **misma** petición, incluido el orden y las fechas. Repite el comando con `--reconciliar`. Un fallo con fecha omitida reutiliza la fecha que se registró al comenzar.
-3. Savia2 reutiliza las claves de idempotencia dentro del mismo perfil. Si ya tiene el recibo, intenta verificarlo por lectura. Si no lo tiene, la repetición idéntica consulta el resultado o aplica la operación pendiente. Si cambió el contenido, el origen, el lote o el perfil, se trata de otra petición.
-4. Si aparece `WITHDRAWN_BEFORE`, una versión obsoleta o un aviso de integridad, detente en ese registro. No reformules el texto para eludir una retirada. Un rechazo también puede figurar como operación sin confirmar. Aclara la causa antes de actuar.
+1. Look at `./savia cortex history` and `./savia cortex maintenance`. A receipt describes a past operation: read the current record before using it.
+2. If the outcome is unknown, repeat the **same** request, with the same order and dates, and add `--reconcile`. If the date was omitted, the one recorded at the start is reused.
+3. Idempotency keys belong to the profile. With a receipt, Savia2 verifies it by reading. Without one, the identical request finds the result or applies what was pending. If content, source, batch or profile changed, it is another request.
+4. On `WITHDRAWN_BEFORE`, an old version or an integrity warning, stop at that record. Do not reword the text to dodge a withdrawal. Clear up the cause first.
 
-La verificación coteja texto, procedencia, instante observado, versión y estado esperado. No certifica la veracidad del contenido. Una retirada protege las lecturas futuras de Cortex. No purga archivos, clientes, transcripciones, copias antiguas ni delegaciones ya distribuidas. Revisa sus destinatarios cuando corresponda.
+Verification compares text, provenance, moment, version and state. It does not certify that the content is true. A withdrawal protects future reads from Cortex. It does not purge files, clients, transcripts, old backups or assignments already handed out.
 
-## Estado privado y continuidad
+## Private state and continuity
 
-`./savia doctor` indica la carpeta de estado. Por defecto está en `$XDG_STATE_HOME/savia2/<id-de-ruta>` o `~/.local/state/savia2/<id-de-ruta>`. Si piensas mover la carpeta del proyecto, puedes fijar `SAVIA2_HOME` **antes de abrir Claude** o apuntarlo después al perfil original. Usa una carpeta personal dedicada con permisos 700, fuera de Git. Una ubicación nueva de proyecto obtiene otro perfil por omisión.
+`./savia doctor` shows the state folder. By default it is `$XDG_STATE_HOME/savia2/<path-id>` or `~/.local/state/savia2/<path-id>`, so a project in another folder gets another profile. If you plan to move the project, set `SAVIA2_HOME` **before opening Claude**. Use a dedicated folder with 700 permissions, outside Git.
 
-`./savia cortex copia` genera un paquete JSON nativo fuera del repositorio, verifica su sello y comunica la marca de retiradas. Se almacena en claro con permisos 600. Trata la copia como información sensible. Para recuperación se necesitan también el diario actualizado `<base>.withdrawn`, su espejo y el material de retirada correspondiente en el directorio de estado. Conserva los secretos por separado con protección adecuada. Una copia antigua por sí sola puede contener información ya retirada.
+`./savia cortex backup` writes a native JSON bundle outside the repository, checks its seal and reports the withdrawal mark. It is stored unencrypted with 600 permissions, so treat it as sensitive. Recovery also needs the current journal `<database>.withdrawn`, its mirror and the withdrawal key from the state folder. Keep secrets separately. An old backup alone may contain withdrawn information.
 
-La restauración deliberada se hace con la versión compatible de [Cortex y su procedimiento de recuperación](https://github.com/gonzalezpazmonica/savia-cortex/blob/745db9eadbbe2218c49775869588b14169758c96/README.md), contra un destino de ensayo, con la marca más reciente. Contrasta especialmente que lo retirado ya no sea legible antes de conmutar. Savia2 no restaura automáticamente ni migra esquemas por su cuenta. Si se agota el límite de exportación, resuelve primero la política de conservación.
+To restore, use the compatible version of [Cortex and its recovery procedure](https://github.com/gonzalezpazmonica/savia-cortex/blob/745db9eadbbe2218c49775869588b14169758c96/README.md) against a trial destination, with the latest mark. Check that what was withdrawn is unreadable before switching. Savia2 does not restore or migrate schemas on its own.

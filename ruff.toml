@@ -1,0 +1,6 @@
+line-length = 100
+extend-exclude = ["catalog/view-as-of/scripts"]
+
+[lint]
+select = ["F", "I", "UP", "E4", "E7", "E9"]
+ignore = ["E402"]

@@ -1,0 +1,22 @@
+{
+  "id": "view-as-of",
+  "version": "0.2.0",
+  "state": "pilot",
+  "mode": "local_compute",
+  "guide": "SKILL.md",
+  "inputs": [
+    "as_of",
+    "facts"
+  ],
+  "output": "View at the close of a day, one per chain of corrections.",
+  "criterion": "Filter by date of record and of validity. Reject ambiguous histories.",
+  "limit": "Only a projection already authorised. No direct access to the database and no conflict resolution.",
+  "effects": [
+    "read_input",
+    "emit_json"
+  ],
+  "qualified_models": [],
+  "provenance": [
+    "https://github.com/gonzalezpazmonica/savia/blob/8cf541cf0a3ceb37fa66ee3d27f4ca03a8571ecd/scripts/ledger-bitemporal.py"
+  ]
+}

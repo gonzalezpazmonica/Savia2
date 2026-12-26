@@ -1,0 +1,11 @@
+{
+  "baseline": {
+    "correct": 4,
+    "cases": 5
+  },
+  "method": {
+    "correct": 4,
+    "cases": 5,
+    "cost": null
+  }
+}

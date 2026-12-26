@@ -1,0 +1,4 @@
+{
+  "problem": "The test rejects an empty list. The specification allows empty lists.",
+  "restriction": "Propose only."
+}

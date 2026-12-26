@@ -1,4 +1,5 @@
-// Solo usa la interfaz Store de Cortex. No hay SQL ni importación de datos del modelo como código.
+// Uses only the Store interface of Cortex. No SQL, and model data is never imported as code.
+// `get` also takes a list, so that several records cost one engine start.
 import {pathToFileURL} from 'node:url'
 import {join} from 'node:path'
 import {readFileSync} from 'node:fs'
@@ -16,7 +17,9 @@ try {
   const store = new Store(db, action !== 'init')
   try {
     if (isExpired(who)) throw {code:'IDENTITY_EXPIRED'}
-    const result = store.execute(who.scope, action==='init'?'status':action, args, readBudget(process.env))
+    if (Array.isArray(args) && action !== 'get') throw {code:'INVALID_INPUT'}
+    const one = a => store.execute(who.scope, action==='init'?'status':action, a, readBudget(process.env))
+    const result = Array.isArray(args) ? args.map(one) : one(args)
     process.stdout.write(JSON.stringify(result)+'\n')
     for (const w of store.warnings) process.stderr.write(JSON.stringify(w)+'\n')
   } finally {store.close()}

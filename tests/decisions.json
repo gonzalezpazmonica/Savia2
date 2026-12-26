@@ -1,0 +1,56 @@
+{
+  "plan": {
+    "A": {
+      "decision": "discard",
+      "sources": [
+        "F2"
+      ]
+    },
+    "B": {
+      "decision": "review",
+      "sources": [
+        "F1",
+        "F2"
+      ]
+    },
+    "C": {
+      "decision": "keep",
+      "sources": [
+        "F3"
+      ]
+    },
+    "D": {
+      "decision": "pending",
+      "sources": [
+        "F4"
+      ]
+    }
+  },
+  "archive": {
+    "A": {
+      "decision": "pending",
+      "sources": [
+        "F2"
+      ]
+    },
+    "B": {
+      "decision": "keep",
+      "sources": [
+        "F3"
+      ]
+    },
+    "C": {
+      "decision": "discard",
+      "sources": [
+        "F1"
+      ]
+    },
+    "D": {
+      "decision": "review",
+      "sources": [
+        "F1",
+        "F4"
+      ]
+    }
+  }
+}

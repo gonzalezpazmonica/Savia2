@@ -1,4 +1,4 @@
-"""Ficheros privados, validación de entradas y errores públicos de Savia2."""
+"""Private files, input validation and public errors for Savia2."""
 
 import fcntl
 import hashlib
@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 
 def sha(blob):
@@ -26,7 +26,7 @@ def home_path():
 
 
 class Stop(Exception):
-    """Denegación o dependencia ausente. El detalle nunca contiene la entrada."""
+    """A refusal or a missing dependency. The detail never contains the input."""
 
 
 def need(condition, why):
@@ -36,8 +36,8 @@ def need(condition, why):
 
 def name(value):
     need(
-        type(value) is str and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}[a-z0-9]|[a-z0-9]", value),
-        "Identificador inválido. Usa minúsculas, cifras y guiones.",
+        type(value) is str and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,98}[a-z0-9]|[a-z0-9]", value),
+        "Invalid identifier. Use lowercase letters, digits and hyphens.",
     )
     return value
 
@@ -47,19 +47,19 @@ def line(s, limit=500):
         isinstance(s, str)
         and 0 < len(s.strip()) <= limit
         and all(c.isprintable() or c in "\t\n\r" for c in s),
-        "Texto vacío, demasiado largo o con controles.",
+        "Text is empty, too long or has control characters.",
     )
     return s.strip()
 
 
 def unique(items):
     d = dict(items)
-    need(len(d) == len(items), "JSON con claves duplicadas.")
+    need(len(d) == len(items), "JSON has duplicate keys.")
     return d
 
 
 def invalid(n):
-    raise Stop("Número JSON no finito.")
+    raise Stop("JSON number is not finite.")
 
 
 def parse(raw):
@@ -67,9 +67,9 @@ def parse(raw):
 
 
 def stdin(max_bytes=65536):
-    need(not sys.stdin.isatty(), "Se requiere entrada por tubería o redirección.")
+    need(not sys.stdin.isatty(), "Input must come from a pipe or a redirection.")
     b = sys.stdin.buffer.read(max_bytes + 1)
-    need(0 < len(b) <= max_bytes, "Entrada vacía o demasiado larga.")
+    need(0 < len(b) <= max_bytes, "Input is empty or too long.")
     return b
 
 
@@ -88,13 +88,18 @@ def home():
     d = home_path()
     need(
         not d.is_relative_to(ROOT) and not ROOT.is_relative_to(d),
-        "El estado debe estar fuera del proyecto en una carpeta dedicada.",
+        "State must live outside the project, in a dedicated folder.",
     )
     if d.exists():
         st = d.stat()
         need(
             d.is_dir() and st.st_uid == os.getuid() and st.st_mode & 0o077 == 0,
-            "Usa un directorio personal dedicado con permisos 700 en SAVIA2_HOME.",
+            "Use a dedicated personal directory with 700 permissions for SAVIA2_HOME.",
+        )
+        # Savia2 0.1 kept the same files under Spanish names. Mixing both would lose deduplication keys.
+        need(
+            not any((d / old).exists() for old in ("tareas", "recibos")),
+            "This state belongs to Savia2 0.1. Choose a new SAVIA2_HOME and see docs/CORTEX.md#coming-from-01.",
         )
     return d
 
@@ -103,7 +108,7 @@ def private(path):
     d = home()
     need(
         path == d or (path.is_relative_to(d) and path.resolve() == path),
-        "Ruta privada inesperada o enlace simbólico.",
+        "Unexpected private path or symbolic link.",
     )
     return path
 
@@ -149,6 +154,6 @@ def artifact(path):
     p = Path(path).expanduser()
     need(
         not p.is_symlink() and p.is_file() and p.stat().st_size <= 32_000_000,
-        "Entrega no disponible, enlazada o mayor de 32 MB.",
+        "File is missing, linked or larger than 32 MB.",
     )
     return sha(p.read_bytes())

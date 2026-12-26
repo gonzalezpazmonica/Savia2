@@ -11,8 +11,6 @@ __pycache__/
 *.log
 *.db*
 *.sqlite*
-*.jsonl
-!heritage/inventario.jsonl
 .claude/*
 !.claude/agents/
 !.claude/skills/
@@ -30,3 +28,4 @@ tmp/
 *.bundle
 *.tar*
 node_modules/
+*.jsonl

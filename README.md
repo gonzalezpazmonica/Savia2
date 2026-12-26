@@ -1,68 +1,74 @@
 # Savia2
 
-**Una operadora, un cerebro digital que puedes conservar y ejecutores que puedes cambiar.** Savia2 dirige el trabajo, mantiene Cortex y administra el catálogo de capacidades. El cliente que abras aporta el modelo. El objetivo es que cada decisión importante pueda explicarse, comprobarse y corregirse aunque cambies de proveedor.
+**One operator, a digital brain you keep, and executors you can change.** Savia2 directs the work, maintains your memory in Cortex and finds the right method among more than 4,000 Capabilities. The client you open brings the model. Every important decision should remain explainable, checkable and correctable even if you change provider.
 
-## Empieza en Linux
+[Quick start](#quick-start) · [Memory](docs/CORTEX.md) · [Catalogue](docs/CATALOG.md) · [Delegation](docs/DELEGATION.md) · [Verification](docs/VERIFICATION.md)
 
-Con Claude Code instalado y autenticado, descomprime el paquete en su ubicación de trabajo.
+## Quick start
+
+You need Linux, **Python 3.10+** and, for memory, **Node.js 22.16+ with SQLite FTS5**. There is nothing else to install.
 
 ```bash
-unzip Savia2_0.1.0.zip
+git clone https://github.com/gonzalezpazmonica/Savia2 savia2
 cd savia2
+./savia demo                      # isolated rehearsal with made-up data
+./savia catalog connect --clone   # downloads the open catalogue, about 120 MB
 claude
 ```
 
-Dentro de Claude escribe `/savia2` o háblale directamente. Un buen primer encargo es el siguiente.
+If you already have a clone of the catalogue, use `./savia catalog connect --repo PATH`. Without options, it looks next to this folder and in your home.
 
-> /savia2 Prueba el ciclo de memoria con datos ficticios. Dime qué se invalida cuando cambia una fuente y qué necesitas para conectar mi Cortex habitual.
+Inside Claude, type `/savia2` or just talk to it. A good first request:
 
-`CLAUDE.md` define su comportamiento. El comando de inicio es opcional. Si el cliente pide confianza en la carpeta, revisa su contenido. No hay un instalador, un hook de arranque, una clave de API empaquetada ni cambios en tu configuración global. Los permisos del cliente y del sistema operativo siguen vigentes.
+> /savia2 Rehearse the memory cycle with made-up data. Tell me what is invalidated when a source changes, and what you need to connect my usual Cortex.
 
-Necesitas **Python 3.10+** para la CLI y **Node.js 22.16+ con SQLite FTS5** para Cortex. Basta la biblioteca estándar de ambos para el motor integrado. Si tu instalación de Claude no aporta un comando `node` en la terminal, compruébalo con `./savia doctor`. Si el descompresor perdió los permisos usa `chmod +x savia` o `python3 savia inicio`.
+Savia2 has no installer, start-up hook or bundled API key, and does not touch your global configuration. The permissions of your client and your system still apply. Other clients read [AGENTS.md](AGENTS.md).
 
-## Tu primera decisión es el destino de la memoria
+## Decide first where memory lives
 
-| Qué quieres hacer | Acción |
+| What you want | Do this |
 |---|---|
-| Probar sin tocar datos reales | `./savia demo` usa un directorio temporal que se elimina al salir |
-| Crear tu propio espacio local | `./savia cortex iniciar` o la primera alta crean una base nueva fuera del proyecto |
-| Trabajar sobre tu Cortex actual | [Conecta su ámbito y su base](docs/CORTEX.md#conectar-el-cortex-que-ya-existe) antes de guardar nada |
-| Revisar la memoria en Claude | `/cortex` muestra incidencias y dependencias sin volcar notas |
-| Seguir trabajando en Cortex | `/cortex` seguido de una petición de investigación, mantenimiento o desarrollo |
+| Try it without touching real data | `./savia demo` uses a temporary folder that is deleted on exit |
+| Create your own local space | `./savia cortex init`, or the first note, creates a new database outside the project |
+| Work on your current Cortex | [Connect its scope and database](docs/CORTEX.md#connect-the-cortex-you-already-have) before saving anything |
+| Review memory in Claude | `/cortex` shows incidents and dependencies without dumping notes |
 
-**Savia2 tiene escritura directa** en el espacio propio y en los destinos vinculados en modo gestión, con la identidad y los permisos efectivos del entorno. Puede introducir información, corregirla en una transacción, retirar contenidos y verificar cada resultado. `--solo-lectura` es opcional. El ZIP no lleva tu memoria, llavero ni conexiones privadas. La base local empieza vacía. Conectar otra base nunca las mezcla.
+**Savia2 writes directly** to its own space and to connected destinations in manage mode, with the identity and permissions of your environment. `--read-only` is optional. This repository carries no memory, keys or private connections.
 
-## Qué hace en una sesión
+## How it works
 
-Ante una consulta sencilla responde con el contexto disponible. Para una decisión duradera busca las fuentes pertinentes. Si necesita una capacidad, elige una ficha. Para trabajo sustantivo prepara un encargo acotado, deja al ejecutor elegir el método y verifica lo recibido. Una revisión pierde vigencia cuando cambia su fundamento.
-
-| Prueba desde la terminal | Qué debes observar |
-|---|---|
-| `./savia inicio` | Destino, modo, capacidades y tareas abiertas sin leer el corpus |
-| `./savia demo` | El taller pasa de martes a jueves y el acta anterior pierde vigencia. Sin Node se omite Cortex y se declara |
-| `./savia calcular < examples/vista.json` | La versión aplicable al cierre es «base» |
-| `./savia cap buscar "reunión"` | Un procedimiento para elaborar el acta |
-| `./savia origen buscar "cortex"` | Hasta tres referencias de la Savia anterior |
-| `./savia cortex mantenimiento` | Capacidad del almacén, operaciones por aclarar y tareas afectadas por retiradas locales |
-| `python3 -B -m unittest discover -s tests -v` | Pruebas sin proveedor de IA, en espacios temporales |
-
-La CLI no llama a modelos ni arranca sesiones de pago. La conversación y los agentes que uses en Claude sí consumen recursos del cliente. El contador opcional y el comparador se explican en [Economía](docs/ECONOMIA.md).
-
-## Qué se puede separar
-
-- **[Cortex](docs/CORTEX.md)** conserva el conocimiento. Se incluye el núcleo de datos de Savia Cortex con licencia MIT y procedencia fijada. Puedes conectarte a una instalación independiente.
-- **[Catálogo](catalog/README.md)** contiene seis capacidades piloto y permite importar, actualizar, retirar, reactivar o exportar métodos. El índice histórico reúne 2.751 recursos de Savia. La revisión de cada método precede a su habilitación.
-- **[Metaorquestación](docs/DELEGAR.md)** conserva el mandato y la evidencia en ficheros privados. La ejecución se realiza en el cliente elegido. El relevo funciona sin una conversación anterior.
-- **[Principios y decisiones de diseño](docs/CRITERIO.md)** explican qué conservar si el cliente ya resuelve la coordinación, cómo ejercer el criterio estoico y dónde invertir el siguiente ciclo.
-- **[Verificación](docs/VERIFICACION.md)** distingue lo ejecutado, lo simulado y los límites de esta edición.
-
-## Antes de subir a GitHub
-
-La carpeta es la raíz del futuro repositorio `savia2`. El paquete se entrega sin historial Git ni remoto. Conserva los archivos ocultos de `.claude/`. Examina qué quedaría versionado en tu copia local.
-
-```bash
-git init -b main
-git add --dry-run .
+```mermaid
+flowchart LR
+  P([You]) -->|purpose and limits| S[Savia2]
+  S <-->|decisions, sources, withdrawals| C[(Cortex)]
+  S -->|search and load one method| O[Open Capability Catalog]
+  S -->|mandate with a pinned method| E[Executor]
+  E -->|exact file| R[Reviewer]
+  R -->|evidence per criterion| S
 ```
 
-El estado de Savia2 se guarda fuera del repositorio. Usa `work/` para borradores prescindibles y evita registrar datos de proyectos reales, volcados, llaveros y transcripciones. Comprueba los permisos y destinos de tu cliente antes de tratar información privada. La licencia de partida es [MIT](LICENSE), con [atribuciones](NOTICE.md). No se ha publicado nada.
+A simple question gets an answer from the context available. For a lasting decision, Savia2 looks up the relevant sources. If a method helps, it loads one. For substantive work, it prepares a bounded assignment, lets the executor work and verifies the delivery. A review stops being valid when its source, its method or its file changes.
+
+| Try it in the terminal | What you should see |
+|---|---|
+| `./savia start` | Memory, catalogue and open tasks, without reading their content |
+| `./savia cap search "debug intermittent error"` | Up to five methods, local ones first |
+| `./savia cap show debug-root-cause` | One method, as text without authority |
+| `./savia cap show /sprint-status` | A command from the earlier Savia, by its usual name |
+| `./savia compute < examples/view.json` | The version in force at the close of the day is `basic` |
+| `./savia cortex maintenance` | Store capacity, unconfirmed operations and tasks affected by withdrawals |
+
+The CLI does not call models or start paid sessions. Your conversations and agents do use your client's resources; see [Economy](docs/ECONOMY.md).
+
+## Parts you can separate
+
+- **[Cortex](docs/CORTEX.md)** keeps the knowledge. The data core of Savia Cortex is included, and you can connect an independent installation.
+- **[Catalogue](docs/CATALOG.md)** connects the [Open Capability Catalog](https://github.com/gonzalezpazmonica/open-capability-catalog). [Six local methods](catalog/README.md) work without it.
+- **[Delegation](docs/DELEGATION.md)** keeps the mandate and the evidence in private files. Work can be resumed without the earlier conversation.
+- **[Judgement](docs/JUDGEMENT.md)** explains what should survive this version and where to invest next.
+
+## Status
+
+Version 0.2.0, experimental. [Verification](docs/VERIFICATION.md) separates what was run, what was simulated and what is still untested, including behaviour with real models. Coming from 0.1? See [how to keep your memory](docs/CORTEX.md#coming-from-01) and the [changelog](CHANGELOG.md).
+
+[MIT](LICENSE), with [attributions](NOTICE.md). State lives outside the repository. Use `work/` for disposable drafts, and never commit real project data, dumps, keys or transcripts.

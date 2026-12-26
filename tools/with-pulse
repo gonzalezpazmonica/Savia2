@@ -1,0 +1,28 @@
+#!/usr/bin/env python3
+"""Opens an interactive session with a temporary status line. Run it from the terminal."""
+
+import json
+import os
+import shlex
+import shutil
+import sys
+from pathlib import Path
+
+root = Path(__file__).resolve().parents[1]
+if len(sys.argv) > 1:
+    sys.exit("Usage from the project terminal: ./tools/with-pulse")
+if os.environ.get("CLAUDECODE"):
+    sys.exit("Open the client from another terminal, outside a Claude session.")
+cli = shutil.which("claude")
+if not cli:
+    sys.exit("Claude Code is not in PATH.")
+settings = {
+    "statusLine": {
+        "type": "command",
+        "command": shlex.join(
+            [sys.executable, "-I", "-B", str(root / "tools/pulse.py")]
+        ),
+    }
+}
+os.chdir(root)
+os.execv(cli, [cli, "--settings", json.dumps(settings)])

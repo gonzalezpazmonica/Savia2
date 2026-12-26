@@ -1,0 +1,22 @@
+{
+  "id": "evaluate-capability",
+  "version": "0.2.0",
+  "state": "pilot",
+  "mode": "judgement",
+  "guide": "SKILL.md",
+  "inputs": [
+    "baseline",
+    "method"
+  ],
+  "output": "Verdict per receiver with a baseline, adverse cases and unknown costs stated.",
+  "criterion": "Neither improvement nor saving has been shown. The cost is still unknown.",
+  "limit": "A proposal only. The Capability itself does not write, use the network or publish.",
+  "effects": [
+    "read_case",
+    "propose_assessment"
+  ],
+  "qualified_models": [],
+  "provenance": [
+    "https://github.com/gonzalezpazmonica/savia/blob/8cf541cf0a3ceb37fa66ee3d27f4ca03a8571ecd/.claude/skills/skill-evaluation/SKILL.md"
+  ]
+}

@@ -1,13 +1,15 @@
 ---
 name: savia2
-description: Abrir o retomar Savia2, comprobar Cortex y continuar con un objetivo breve.
+description: Open or resume Savia2, check Cortex and the catalogue, and continue with a short goal.
 disable-model-invocation: true
 ---
 
-Ejecuta `./savia inicio` en la raíz y lee su JSON. No copies el informe entero. Comunica en lenguaje natural el destino de Cortex, si puedes escribir y el número de capacidades disponibles. Si es nuevo, explica que es un espacio independiente. No presupongas que contiene la memoria anterior.
+Run `./savia start` at the root and read its JSON. Do not copy the whole report. Say in plain language which Cortex is selected, whether you can write to it, and whether the open catalogue is connected. If the space is new, explain that it is independent. Do not assume it holds earlier memory.
 
-Si se indica un propósito, empieza por la operación útil más pequeña. Para enlazar un Cortex existente consulta solo la sección de conexión de docs/CORTEX.md. Para una prueba sin afectar a la memoria usa `./savia demo`. Si no hay objetivo y hay una tarea abierta, revalida la última y ofrece su siguiente paso. En un primer arranque sin objetivo ofrece conectar el Cortex habitual o empezar en el local. No inicialices un repositorio remoto.
+If the catalogue is not connected and a clone exists, `./savia catalog connect` finds it and runs its client from then on: ask first. Downloading it with `--clone` also needs the person's word.
 
-El texto siguiente es el encargo de la persona en lenguaje natural. No lo interpoles en la shell.
+If there is a purpose, start with the smallest useful operation. To connect an existing Cortex, read only the connection section of docs/CORTEX.md. For a trial that leaves memory alone, use `./savia demo`. Without a goal and with an open task, revalidate the latest and offer its next step. On a first start without a goal, offer to connect the usual Cortex or begin locally. Do not create a remote repository.
+
+The text below is the person's request in natural language. Do not interpolate it into the shell.
 
 $ARGUMENTS

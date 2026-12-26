@@ -1,4 +1,4 @@
-"""Cortex local. La CLI materializa las escrituras. MCP o Store ofrecen las lecturas."""
+"""Local Cortex. Its CLI performs writes. MCP or Store serve reads."""
 
 import os
 import re
@@ -10,6 +10,7 @@ from pathlib import Path
 
 from .base import (
     ROOT,
+    VERSION,
     Stop,
     encode,
     home,
@@ -30,21 +31,21 @@ NODE_OPTS = ["--experimental-strip-types", "--disable-warning=ExperimentalWarnin
 
 def node():
     exe = shutil.which("node")
-    need(exe, "Falta Node.js 22.16+ con SQLite FTS5. Savia2 puede trabajar sin memoria.")
+    need(exe, "Node.js 22.16+ with SQLite FTS5 is missing. Savia2 can work without memory.")
     return [str(Path(exe).resolve()), *NODE_OPTS]
 
 
 def signature(repo):
-    """Fijar las fuentes seleccionadas, no la base mutable."""
+    """Pin the selected sources, not the changing database."""
     src = repo / "src"
     for p in (src / "store.ts", src / "cli.ts", src / "identity.ts", repo / "package.json"):
-        need(p.is_file(), "No se reconoce una distribución de Savia Cortex.")
+        need(p.is_file(), "This is not a recognisable Savia Cortex distribution.")
     if repo == ENGINE:
         for record in (repo / "SHA256SUMS").read_text().splitlines():
             pin, path = record.split("  ", 1)
             need(
                 sha((repo / path).read_bytes()) == pin,
-                "Cortex integrado modificado. Comprueba su procedencia.",
+                "Built-in Cortex modified. Check where it comes from.",
             )
     files = sorted(
         list(src.glob("*.ts"))
@@ -52,7 +53,7 @@ def signature(repo):
         + [repo / "package.json"]
         + [p for p in [repo / "package-lock.json"] if p.is_file()]
     )
-    need(all(p.resolve().is_relative_to(repo) for p in files), "Origen de Cortex inesperado.")
+    need(all(p.resolve().is_relative_to(repo) for p in files), "Unexpected Cortex origin.")
     return sha(encode([(p.name, sha(p.read_bytes())) for p in files]))
 
 
@@ -60,8 +61,10 @@ def settings():
     path = home() / "cortex.json"
     cfg = read(path, {"local": True})
     need(
-        type(cfg) is dict and type(cfg.get("local")) is bool,
-        "Perfil de Cortex incompleto. Vuelve a seleccionar el destino.",
+        type(cfg) is dict
+        and type(cfg.get("local")) is bool
+        and (cfg["local"] or {"read_only", "engine", "mcp"} <= set(cfg)),
+        "Incomplete Cortex profile. Choose the destination again.",
     )
     return cfg
 
@@ -69,13 +72,13 @@ def settings():
 def switch(
     repo=None, directory=None, readonly=False, mcp=False, keys=None, scope_file=None, database=None
 ):
-    """Conexión explícita a un almacén existente o al espacio local propio."""
+    """Explicit connection to an existing store or to the own local space."""
     with lock():
         p = home() / "cortex.json"
         if database or scope_file:
             need(
                 database and scope_file and not directory,
-                "Proporciona ámbito y base juntos, sin --home.",
+                "Give scope and database together, without --home.",
             )
             directory = Path(database).expanduser().resolve().parent
         if directory is None:
@@ -84,37 +87,40 @@ def switch(
         else:
             d = Path(directory).expanduser().resolve()
             project = Path(repo).expanduser().resolve() if repo else ENGINE
-            need(not d.is_relative_to(ROOT), "El almacén debe estar fuera de Git.")
+            need(not d.is_relative_to(ROOT), "The store must be outside Git.")
             need(
                 not mcp or (project / "src/mcp.ts").is_file(),
-                "MCP exige el repositorio completo de Cortex.",
+                "MCP needs the complete Cortex repository.",
             )
             scope = Path(scope_file).expanduser().resolve() if scope_file else d / "scope.json"
             db = Path(database).expanduser().resolve() if database else d / "cortex.sqlite"
             need(
                 scope.is_file() and db.is_file() and not scope.is_relative_to(ROOT),
-                "Se requiere un ámbito externo y una base existente.",
+                "An external scope and an existing database are required.",
             )
             xdg = Path(os.environ.get("XDG_STATE_HOME", ""))
             root = xdg if xdg.is_absolute() else Path.home() / ".local/state"
-            default = d / "estado" if (d / ".created").is_file() else root / "savia-cortex"
+            default = root / "savia-cortex"
+            if (d / ".created").is_file():
+                # A space created by Savia2. Version 0.1 called this folder "estado".
+                default = d / "estado" if (d / "estado").is_dir() else d / "state"
             keys = keys or os.environ.get("CORTEX_STATE_DIR") or default
             cfg = {
                 "local": False,
                 "repo": str(project),
                 "dir": str(d),
-                "lectura": readonly,
+                "read_only": readonly,
                 "mcp": mcp,
                 "scope_file": str(scope),
                 "database": str(db),
                 "scope": sha(scope.read_bytes()),
-                "motor": signature(project),
+                "engine": signature(project),
                 "keys": str(Path(keys).expanduser().resolve()),
             }
             if cfg["keys"]:
                 need(
                     not Path(cfg["keys"]).is_relative_to(ROOT),
-                    "El llavero debe estar fuera del proyecto.",
+                    "The key folder must be outside the project.",
                 )
             profile = configuration(explicit=cfg)
             out = status(profile)
@@ -133,10 +139,10 @@ def configuration(local=False, explicit=None):
             "repo": str(ENGINE),
             "dir": str(d),
             "local": True,
-            "lectura": False,
+            "read_only": False,
             "mcp": False,
-            "keys": str(d / "estado"),
-            "motor": signature(ENGINE),
+            "keys": str(d / "state"),
+            "engine": signature(ENGINE),
         }
     d = Path(cfg["dir"])
     s, db = map(Path, paths(cfg))
@@ -145,19 +151,19 @@ def configuration(local=False, explicit=None):
         expected = {"principal": "savia2-local", "namespace": "personal"}
         need(
             not d.is_symlink() and (not d.exists() or d.stat().st_mode & 0o077 == 0),
-            "Comprueba los permisos del espacio local.",
+            "Check the permissions of the local space.",
         )
         if not s.exists():
             need(
                 not db.exists() and not profile.exists(),
-                "Falta el ámbito original. Recupera el estado.",
+                "The original scope is missing. Recover the state.",
             )
         else:
-            need(not s.is_symlink() and read(s) == expected, "Ámbito local cambiado.")
+            need(not s.is_symlink() and read(s) == expected, "The local scope has changed.")
         cfg["scope"] = sha(encode(expected))
         need(
             db.exists() or not profile.exists(),
-            "Falta la base local. Recupera la última copia y sus retiradas.",
+            "The local database is missing. Recover the latest backup and its withdrawals.",
         )
     else:
         need(
@@ -167,15 +173,15 @@ def configuration(local=False, explicit=None):
             and db.is_file()
             and s.is_file()
             and sha(s.read_bytes()) == cfg["scope"],
-            "Base o identidad de Cortex ausente o cambiada. Vuelve a vincularla.",
+            "The Cortex database or identity is missing or has changed. Connect it again.",
         )
         need(
-            signature(Path(cfg["repo"])) == cfg["motor"],
-            "Ha cambiado Cortex. Revisa la versión y vuelve a conectar.",
+            signature(Path(cfg["repo"])) == cfg["engine"],
+            "Cortex has changed. Review the version and connect again.",
         )
     need(
         not db.is_symlink() and not s.is_symlink() and not db.resolve().is_relative_to(ROOT),
-        "Ubicación de memoria no admitida.",
+        "Memory location not allowed.",
     )
     return cfg
 
@@ -213,12 +219,12 @@ def invoke(cfg, op, args):
     src = Path(cfg["repo"]) / "src"
     need(
         op in ("init", "status", "get", "search", "find", "batch", "export"),
-        "Operación no habilitada.",
+        "Operation not enabled.",
     )
     if op in ("batch", "init", "export"):
-        need(not cfg["lectura"], "Perfil de solo lectura.")
+        need(not cfg["read_only"], "Read-only profile.")
     if op == "init":
-        need(cfg["local"], "Solo se inicializa el espacio propio.")
+        need(cfg["local"], "Only the own space can be initialised.")
     if op in ("get", "search", "find") and cfg["mcp"]:
         return mcp_call(cfg, op, args), []
     cmd = node()
@@ -247,25 +253,25 @@ def invoke(cfg, op, args):
             warnings.append(safe_code(msg["warning"]))
     if proc.returncode:
         raise Stop("Cortex · " + error)
-    need(len(proc.stdout) < 12 * 1024 * 1024, "Salida de Cortex inesperada.")
+    need(len(proc.stdout) < 12 * 1024 * 1024, "Unexpected Cortex output.")
     return parse(proc.stdout), warnings
 
 
 def status(cfg):
     out = {
-        "destino": "propio" if cfg["local"] else "vinculado",
-        "espacio": sha(encode([paths(cfg)[1], cfg["scope"]]))[:12],
-        "modo": "lectura" if cfg["lectura"] else "gestion",
-        "consulta": "mcp" if cfg["mcp"] else "local",
+        "destination": "own" if cfg["local"] else "connected",
+        "space": sha(encode([paths(cfg)[1], cfg["scope"]]))[:12],
+        "mode": "read_only" if cfg["read_only"] else "manage",
+        "reads": "mcp" if cfg["mcp"] else "local",
     }
     if cfg["local"] and not Path(paths(cfg)[1]).exists():
-        return dict(out, estado="nuevo", instruccion="./savia cortex iniciar")
+        return dict(out, state="new", next="./savia cortex init")
     db = Path(paths(cfg)[1])
-    out["acceso_escritura_preliminar"] = (
-        not cfg["lectura"] and os.access(db, os.W_OK) and os.access(db.parent, os.W_OK | os.X_OK)
+    out["write_access_expected"] = (
+        not cfg["read_only"] and os.access(db, os.W_OK) and os.access(db.parent, os.W_OK | os.X_OK)
     )
     data, w = invoke(cfg, "status", {})
-    return dict(out, estado="disponible", capacidad=data["backup"], avisos=w)
+    return dict(out, state="available", capacity=data["backup"], warnings=w)
 
 
 def init(cfg):
@@ -275,13 +281,13 @@ def init(cfg):
         save(d / "scope.json", {"principal": "savia2-local", "namespace": "personal"})
         invoke(cfg, "init", {})
     if cfg["local"] and not (Path(cfg["dir"]) / ".created").exists():
-        save(Path(cfg["dir"]) / ".created", {"creado": utc()})
+        save(Path(cfg["dir"]) / ".created", {"created": utc()})
     return status(cfg)
 
 
 def mcp_call(cfg, op, args):
-    """Cliente JSON-RPC breve. Solo cuatro métodos, sin registro en Claude ni npm local."""
-    need(op in ("status", "search", "find", "get"), "Método MCP fuera de alcance.")
+    """Short JSON-RPC client. Four methods only, with no registration in Claude and no local npm."""
+    need(op in ("status", "search", "find", "get"), "MCP method out of scope.")
     src = Path(cfg["repo"]) / "src"
     cmd = node() + [str(src / "mcp.ts"), *paths(cfg)]
     proc = subprocess.Popen(
@@ -307,19 +313,19 @@ def mcp_call(cfg, op, args):
             while b"\n" not in buf:
                 need(
                     select.select([proc.stdout], [], [], max(0, end - time.monotonic()))[0],
-                    "Tiempo MCP agotado.",
+                    "MCP timed out.",
                 )
                 part = os.read(proc.stdout.fileno(), 65536)
-                need(part, "Cortex MCP no disponible. Revisa su instalación y el ámbito.")
+                need(part, "Cortex MCP unavailable. Check its installation and the scope.")
                 buf.extend(part)
-                need(len(buf) < 1024 * 1024, "Resultado MCP excesivo.")
+                need(len(buf) < 1024 * 1024, "MCP result too large.")
             row, _, rest = buf.partition(b"\n")
             buf[:] = rest
             answer = parse(row)
-            need(time.monotonic() < end and answer.get("jsonrpc") == "2.0", "Trama MCP inválida.")
+            need(time.monotonic() < end and answer.get("jsonrpc") == "2.0", "Invalid MCP frame.")
             if "id" not in answer:
                 continue
-            need(answer["id"] == n and "result" in answer, "Solicitud MCP rechazada.")
+            need(answer["id"] == n and "result" in answer, "MCP request refused.")
             return answer["result"]
 
     try:
@@ -328,14 +334,14 @@ def mcp_call(cfg, op, args):
             {
                 "protocolVersion": "2025-11-25",
                 "capabilities": {},
-                "clientInfo": {"name": "savia2", "version": "0.1.0"},
+                "clientInfo": {"name": "savia2", "version": VERSION},
             },
             1,
         )
         need(
             initial.get("protocolVersion") == "2025-11-25"
             and initial.get("serverInfo", {}).get("name") == "savia-cortex",
-            "Servidor o protocolo MCP incompatible.",
+            "Incompatible MCP server or protocol.",
         )
         send("notifications/initialized", {})
         result = send("tools/call", {"name": "cortex_" + op, "arguments": args}, 2)
@@ -348,7 +354,7 @@ def mcp_call(cfg, op, args):
             and obj["status"] == "ok"
             and obj["warnings"] == []
             and type(obj["data"]) is dict,
-            "Respuesta de Cortex incompatible.",
+            "Incompatible Cortex answer.",
         )
         return obj["data"]
     finally:

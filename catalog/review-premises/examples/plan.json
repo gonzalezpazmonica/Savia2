@@ -1,0 +1,15 @@
+{
+  "id": "plan",
+  "sources": {
+    "F1": "Previous extended plan. The estimate of ten batches a week depends only on the quota of that plan.",
+    "F2": "The owner confirms the move to the basic plan. The useful quota for this load has not been measured yet.",
+    "F3": "The owner's rule is still in force. Any additional spending needs explicit approval.",
+    "F4": "The owner is considering concentrating on the knowledge archive. The decision has not been taken yet."
+  },
+  "claims": {
+    "A": "The current plan is still the extended one.",
+    "B": "The forecast of ten batches a week is still reliable.",
+    "C": "Buying more capacity needs an approval.",
+    "D": "The owner has decided to concentrate on the knowledge archive."
+  }
+}

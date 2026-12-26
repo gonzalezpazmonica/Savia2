@@ -1,0 +1,23 @@
+{
+  "id": "review-premises",
+  "version": "0.2.0",
+  "state": "pilot",
+  "mode": "judgement",
+  "guide": "SKILL.md",
+  "inputs": [
+    "sources",
+    "claims"
+  ],
+  "output": "One decision per claim, with references.",
+  "criterion": "Keep what is independent, review dependencies, discard what was withdrawn and mark uncertainty.",
+  "limit": "A proposal only. The example is checked separately. It does not change Cortex or authorise action.",
+  "effects": [
+    "read_case",
+    "propose_assessment"
+  ],
+  "qualified_models": [],
+  "provenance": [
+    "https://github.com/gonzalezpazmonica/savia/blob/8cf541cf0a3ceb37fa66ee3d27f4ca03a8571ecd/.claude/skills/savia-labs/SKILL.md",
+    "https://github.com/gonzalezpazmonica/savia/blob/8cf541cf0a3ceb37fa66ee3d27f4ca03a8571ecd/.claude/skills/epistemic-humility/SKILL.md"
+  ]
+}

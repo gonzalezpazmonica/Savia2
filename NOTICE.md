@@ -1,31 +1,21 @@
-# Procedencia y licencias
+# Provenance and licences
 
-Savia2 0.1.0, edición inicial para Linux. Se aplica la licencia [MIT](LICENSE) a las contribuciones de Savia2. Los recursos de terceros conservan sus avisos. Revisa licencias y permisos antes de publicar material de otro origen.
+The [MIT](LICENSE) licence applies to the contributions of Savia2. Third-party resources keep their notices. Review licences and permissions before publishing material from another origin.
 
 ## Savia
 
-La colección histórica procede de [Savia en la revisión 8cf541c](https://github.com/gonzalezpazmonica/savia/tree/8cf541cf0a3ceb37fa66ee3d27f4ca03a8571ecd), bajo su licencia MIT. Se conserva el aviso de PM Workspace Contributors. El índice incluye rutas, identificadores Git de contenido y metadatos seleccionados. Resume una revisión determinada. No garantiza que los recursos sigan disponibles ni acredita su calidad.
+The built-in Capabilities adapt methods from [Savia at revision 8cf541c](https://github.com/gonzalezpazmonica/savia/tree/8cf541cf0a3ceb37fa66ee3d27f4ca03a8571ecd), under its MIT licence. The notice of PM Workspace Contributors is kept. Each `capability.json` links to its origin. The dated calculation is adapted from Savia's SE-366. The format of the built-in packages is experimental.
 
-| Tipo de recurso | Cantidad |
-|---|---:|
-| Scripts | 1.261 |
-| Comandos | 557 |
-| Reglas | 354 |
-| Skills | 157 |
-| Hooks | 146 |
-| Plugins | 95 |
-| Agentes OpenCode | 83 |
-| Agentes Claude | 75 |
-| Contratos | 19 |
-| Recursos del entorno de ejecución | 4 |
-| **Total** | **2.751** |
+Version 0.1.0 also carried an index of 2,751 Savia resources. It was removed in 0.2.0: 2,695 of them are in the Open Capability Catalog with identical content, taken from the same revision. The index remains in the Git history.
 
-Las fichas de catálogo conservan enlaces de procedencia en `capability.json`. El cálculo temporal se adapta del procedimiento SE-366 de Savia. La revisión de premisas y la consulta de vigencia continúan el piloto de transferencia de capacidades. El formato de paquete es experimental y abierto a revisión.
+## Open Capability Catalog
+
+[Open Capability Catalog](https://github.com/gonzalezpazmonica/open-capability-catalog) is not included. Savia2 connects to a clone of yours. Each Capability keeps its own licence, shown in the catalogue. Texts from external repositories are downloaded by the catalogue's client when they are loaded.
 
 ## Savia Cortex
 
-El núcleo de datos procede de [Savia Cortex en la revisión 745db9e](https://github.com/gonzalezpazmonica/savia-cortex/tree/745db9eadbbe2218c49775869588b14169758c96). Se distribuye con su [licencia MIT](vendor/cortex/LICENSE), [nota de alcance](vendor/cortex/ORIGEN.md) y manifiesto de huellas. Los archivos fuente TypeScript se conservan sin cambios. El paquete ESM reducido evita pedir dependencias del servidor que no están incluidas. Savia2 desarrolla por separado su adaptador de lectura y mantenimiento.
+The data core comes from [Savia Cortex at revision 745db9e](https://github.com/gonzalezpazmonica/savia-cortex/tree/745db9eadbbe2218c49775869588b14169758c96). It is distributed with its [MIT licence](vendor/cortex/LICENSE), a [scope note](vendor/cortex/ORIGIN.md) and a digest list. The TypeScript sources are unchanged. Savia2 develops its read and maintenance adapter separately.
 
-## Referentes
+## References
 
-[Microsoft Freehand](https://github.com/microsoft/FreeHand) inspira la minimización del contexto, la libertad de método y la visibilidad de recursos. Se ha estudiado su diseño sin incorporar su código. Claude Code, Python, Node.js y el servidor externo MCP se obtienen por separado. El ZIP no contiene binarios de proveedores.
+[Microsoft Freehand](https://github.com/microsoft/FreeHand) inspired the small context, the freedom of method and the visibility of resources. Its design was studied; none of its code is included. Claude Code, Python, Node.js and the external MCP server are obtained separately.

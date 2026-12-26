@@ -1,0 +1,6 @@
+[
+  {"case":"synthetic-1","model":"demo","conditions":"same-1","variant":"A","verified":true,"input_tokens":700,"retries":0},
+  {"case":"synthetic-1","model":"demo","conditions":"same-1","variant":"B","verified":true,"input_tokens":510,"retries":0},
+  {"case":"synthetic-2","model":"demo","conditions":"same-2","variant":"A","verified":true,"input_tokens":600,"retries":0},
+  {"case":"synthetic-2","model":"demo","conditions":"same-2","variant":"B","verified":false,"input_tokens":400,"retries":1}
+]

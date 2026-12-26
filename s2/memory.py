@@ -1,4 +1,4 @@
-"""Mantenimiento de Cortex por su contrato nativo. No guarda una segunda copia de las notas."""
+"""Cortex maintenance through its native contract. Keeps no second copy of the notes."""
 
 import hmac
 import json
@@ -26,9 +26,7 @@ from .base import (
 
 
 def rid(value):
-    need(
-        type(value) is str and re.fullmatch(r"[a-z0-9A-Z._-]{1,128}", value), "Referencia inválida."
-    )
+    need(type(value) is str and re.fullmatch(r"[a-z0-9A-Z._-]{1,128}", value), "Invalid reference.")
     return value
 
 
@@ -39,7 +37,7 @@ def instant(raw=None):
         need(
             isinstance(raw, str)
             and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,3})?Z", raw),
-            "Indica fecha y hora UTC con Z, por ejemplo 2026-12-25T12:00:00Z.",
+            "Give a UTC date and time with Z, for example 2026-12-25T12:00:00Z.",
         )
         dt = datetime.fromisoformat(raw[:-1] + "+00:00")
     return dt.isoformat(timespec="milliseconds").replace("+00:00", "Z")
@@ -49,107 +47,124 @@ def space(cfg):
     return sha(encode([ct.paths(cfg)[1], cfg["scope"]]))
 
 
+def get_all(cfg, idents):
+    """Read several records in one engine start. MCP reads stay one by one."""
+    ids = [rid(i) for i in idents]
+    if cfg["mcp"]:
+        rows, w = [], []
+        for ident in ids:
+            row, more = ct.invoke(cfg, "get", {"record_id": ident})
+            rows.append(row)
+            w += more
+    else:
+        rows, w = ct.invoke(cfg, "get", [{"record_id": i} for i in ids])
+    need(len(rows) == len(ids), "Cortex returned another number of records.")
+    for ident, row in zip(ids, rows):
+        need(
+            row["record_id"] == ident and type(row["version"]) is int,
+            "Cortex returned another reference.",
+        )
+        if row["withdrawn_at"] is not None:
+            row["text"] = None
+    return rows, w
+
+
 def get(cfg, ident):
-    row, w = ct.invoke(cfg, "get", {"record_id": rid(ident)})
-    need(
-        row["record_id"] == ident and type(row["version"]) is int,
-        "Cortex devolvió otra referencia.",
-    )
-    if row["withdrawn_at"] is not None or row["text"] is None:
-        row["text"] = None
-    return row, w
+    rows, w = get_all(cfg, [ident])
+    return rows[0], w
 
 
 def references(ids):
-    """El expediente guarda solo referencias. Se revalidan en cada transición."""
+    """A task stores references only. They are revalidated at every transition."""
     if not ids:
         return []
-    need(
-        len(ids) <= 3 and len(set(ids)) == len(ids), "Selecciona hasta tres referencias distintas."
-    )
+    need(len(ids) <= 3 and len(set(ids)) == len(ids), "Choose up to three different references.")
     cfg = ct.configuration()
     refs = []
-    for ident in ids:
-        row, w = get(cfg, ident)
-        need(row["text"] is not None and not w, "Fuente retirada o con avisos. Replantea la tarea.")
+    rows, w = get_all(cfg, ids)
+    for ident, row in zip(ids, rows):
+        need(
+            row["text"] is not None and not w,
+            "Source withdrawn or with warnings. Rethink the task.",
+        )
         refs.append(
             {
                 "id": ident,
-                "ambito": space(cfg),
+                "scope": space(cfg),
                 "version": row["version"],
-                "huella": sha(encode([space(cfg), row])),
+                "digest": sha(encode([space(cfg), row])),
             }
         )
     return refs
 
 
 def view(ident, offset=0, limit=1200):
-    need(0 <= offset <= 65536 and 1 <= limit <= 5000, "Intervalo fuera de límites.")
+    need(0 <= offset <= 65536 and 1 <= limit <= 5000, "Range out of bounds.")
     row, w = get(ct.configuration(), ident)
     if row["text"] is None:
-        return {"id": ident, "version": row["version"], "estado": "retirada", "avisos": w}
+        return {"id": ident, "version": row["version"], "state": "withdrawn", "warnings": w}
     text = row.pop("text")
-    need(offset <= len(text), "El inicio excede el texto.")
+    need(offset <= len(text), "Start is past the end of the text.")
     return {
-        "datos": row,
-        "texto_no_confiable": text[offset : offset + limit],
-        "avisos": w,
-        "siguiente": offset + limit if len(text) > offset + limit else None,
+        "data": row,
+        "untrusted_text": text[offset : offset + limit],
+        "warnings": w,
+        "next": offset + limit if len(text) > offset + limit else None,
     }
 
 
 def search(query, limit=3, rank=False):
-    need(1 <= limit <= 5, "Pide entre uno y cinco resultados.")
+    need(1 <= limit <= 5, "Ask for one to five results.")
     cfg = ct.configuration()
     query = line(query, 300)
     if cfg["local"] and not Path(ct.paths(cfg)[1]).exists():
-        return {"estado": "nuevo", "referencias": [], "truncado": False, "avisos": []}
+        return {"state": "new", "references": [], "truncated": False, "warnings": []}
     info, w = ct.invoke(
         cfg,
         "find" if rank else "search",
         {"query": query, "limit": limit},
     )
     return {
-        "referencias": [
+        "references": [
             {k: item[k] for k in ("record_id", "version", "source_ref", "observed_at")}
             for item in info["hits"][:limit]
         ],
-        "truncado": info.get("truncated"),
-        "avisos": w,
+        "truncated": info.get("truncated"),
+        "warnings": w,
     }
 
 
 def text_field(s, limit):
     s = line(s, limit)
-    need(len(s.encode()) <= limit, "Superado el límite de bytes de Cortex.")
+    need(len(s.encode()) <= limit, "Over the byte limit of Cortex.")
     return s
 
 
 def normalize(notes):
-    need(type(notes) is list and len(notes) <= 10, "Se admiten hasta diez notas por lote.")
+    need(type(notes) is list and len(notes) <= 10, "A batch takes up to ten notes.")
     result = []
     for item in notes:
         need(
-            type(item) is dict and {"texto", "fuente"} <= set(item) <= {"texto", "fuente", "fecha"},
-            "Cada elemento requiere texto y fuente. La fecha es opcional.",
+            type(item) is dict and {"text", "source"} <= set(item) <= {"text", "source", "date"},
+            "Each item needs text and source. The date is optional.",
         )
         item = {
-            "text": text_field(item["texto"], 65536),
-            "source_ref": text_field(item["fuente"], 1024),
-            "observed_at": instant(item["fecha"]) if item.get("fecha") is not None else None,
+            "text": text_field(item["text"], 65536),
+            "source_ref": text_field(item["source"], 1024),
+            "observed_at": instant(item["date"]) if item.get("date") is not None else None,
         }
-        need(item not in result, "Nota repetida en el lote.")
+        need(item not in result, "Repeated note in the batch.")
         result.append(item)
     return result
 
 
 def key_for(cfg):
-    # Clave de deduplicación local, independiente de las claves de retiradas de Cortex.
-    p = private(home() / "recibos" / space(cfg) / "clave.json")
+    # Local deduplication key, independent of the withdrawal keys of Cortex.
+    p = private(home() / "receipts" / space(cfg) / "key.json")
     if not p.exists():
         need(
             not p.parent.exists() or not any(p.parent.glob("op-*.json")),
-            "Falta la clave de deduplicación.",
+            "The deduplication key is missing.",
         )
         save(p, secrets.token_hex(32))
     key = bytes.fromhex(read(p))
@@ -157,24 +172,26 @@ def key_for(cfg):
 
 
 def check(cfg, result, body):
-    warnings = []
-    for side in ("observe", "retire"):
-        need(len(result[side]) == len(body[side]), "Lote sin todos sus recibos.")
+    sides = ("observe", "retire")
+    for side in sides:
+        need(len(result[side]) == len(body[side]), "The batch lacks some receipts.")
+    docs, warnings = get_all(cfg, [row["record_id"] for side in sides for row in result[side]])
+    docs = iter(docs)
+    for side in sides:
         for row, item in zip(result[side], body[side]):
-            doc, w = get(cfg, row["record_id"])
-            warnings.extend(w)
+            doc = next(docs)
             need(
                 row["receipt"] and doc["version"] == row["version"],
-                "La versión del recibo ya no está vigente.",
+                "The version in the receipt is no longer current.",
             )
             if side == "observe":
                 need(
                     row["state"] == "active" and doc["text"] is not None,
-                    "El alta ya fue retirada. No se repone.",
+                    "This note was already withdrawn. It is not put back.",
                 )
                 need(
                     all(item[k] == doc[k] for k in ("source_ref", "observed_at", "text")),
-                    "Lectura posterior distinta. Revisa Cortex.",
+                    "Reading it back gave something else. Check Cortex.",
                 )
             else:
                 need(
@@ -182,7 +199,7 @@ def check(cfg, result, body):
                     and row["state"] == "withdrawn"
                     and doc["text"] is None
                     and doc["withdrawn_at"],
-                    "Retirada sin verificar.",
+                    "Withdrawal not verified.",
                 )
     return warnings
 
@@ -193,7 +210,7 @@ def change(notes, ident=None, version=None, reason=None, reconcile=False):
     if ident is not None:
         need(
             type(version) is int and 1 <= version <= 2**53 - 1 and len(observations) <= 1,
-            "Usa la versión observada y como máximo una sustitución.",
+            "Use the version you read and at most one replacement.",
         )
         retire = [
             {
@@ -202,70 +219,70 @@ def change(notes, ident=None, version=None, reason=None, reconcile=False):
                 "reason": text_field(reason, 1024),
             }
         ]
-    need(observations or retire, "Operación vacía.")
+    need(observations or retire, "Empty operation.")
     with lock():
         cfg = ct.configuration()
-        need(not cfg["lectura"], "Perfil de solo lectura.")
+        need(not cfg["read_only"], "Read-only profile.")
         if cfg["local"] and not Path(ct.paths(cfg)[1]).exists():
             ct.init(cfg)
         digest = key_for(cfg)
         op = digest([observations, retire])
-        path = home() / "recibos" / space(cfg) / ("op-" + op + ".json")
+        path = home() / "receipts" / space(cfg) / ("op-" + op + ".json")
         prev = read(path)
         if prev is None:
-            need(not reconcile, "No hay una operación idéntica en este destino que reconciliar.")
-            prev = {"operacion": op, "fecha": instant(), "estado": "pendiente"}
-        elif prev["estado"] != "verificada":
+            need(not reconcile, "There is no identical operation to reconcile in this destination.")
+            prev = {"operation": op, "date": instant(), "state": "pending"}
+        elif prev["state"] != "verified":
             need(
                 reconcile,
-                "Operación previa sin confirmar. Comprueba el destino y repite exactamente con --reconciliar.",
+                "Earlier operation unconfirmed. Check the destination and repeat it exactly with --reconcile.",
             )
         body = {"schema_version": 1, "observe": [], "retire": []}
         for kind, items in (("observe", observations), ("retire", retire)):
             for idx, entry in enumerate(items):
                 data = dict(entry, idempotency_key="s2-" + digest([op, kind, idx]))
                 if kind == "observe" and data["observed_at"] is None:
-                    data["observed_at"] = prev["fecha"]
+                    data["observed_at"] = prev["date"]
                 body[kind].append(data)
-        cached = "recibo" in prev
+        cached = "receipt" in prev
         if not cached:
             if ident and not reconcile:
                 old, w = get(cfg, ident)
                 need(
                     old["text"] is not None and old["version"] == version and not w,
-                    "Registro retirado, con avisos o versión obsoleta. Vuelve a leerlo.",
+                    "Record withdrawn, with warnings or at an old version. Read it again.",
                 )
                 need(
                     not observations or old["text"] != observations[0]["text"],
-                    "La corrección debe aportar contenido nuevo.",
+                    "A correction must bring new content.",
                 )
             save(path, prev)
             try:
                 result, w = ct.invoke(cfg, "batch", body)
             except Stop as exc:
                 if str(exc).startswith("Cortex · "):
-                    prev.update(estado="sin_confirmar", aviso=str(exc))
+                    prev.update(state="unconfirmed", warning=str(exc))
                     save(path, prev)
                 raise
-            prev.update(recibo=result, avisos=w, estado="aplicada_sin_verificar")
-            prev.pop("aviso", None)
+            prev.update(receipt=result, warnings=w, state="applied_unverified")
+            prev.pop("warning", None)
             save(path, prev)
-        warnings = check(cfg, prev["recibo"], body)
-        if prev["estado"] != "verificada":
-            prev.update(estado="verificada", verificacion=utc())
+        warnings = check(cfg, prev["receipt"], body)
+        if prev["state"] != "verified":
+            prev.update(state="verified", verified_at=utc())
             save(path, prev)
         return {
-            "operacion": op,
-            "verificada": True,
-            "ya_registrada": cached,
-            **prev["recibo"],
-            "avisos": list(dict.fromkeys(prev["avisos"] + warnings)),
+            "operation": op,
+            "verified": True,
+            "already_recorded": cached,
+            **prev["receipt"],
+            "warnings": list(dict.fromkeys(prev["warnings"] + warnings)),
         }
 
 
 def history(limit=10):
     cfg = ct.configuration()
-    folder = private(home() / "recibos" / space(cfg))
+    folder = private(home() / "receipts" / space(cfg))
     rows = sorted(folder.glob("op-*.json"), key=lambda p: p.stat().st_mtime_ns, reverse=True)
     return [read(p) for p in rows[:limit]]
 
@@ -276,10 +293,10 @@ def backup():
         bundle, w = ct.invoke(cfg, "export", {})
         need(
             bundle.get("schema_version") == 2 and bundle.get("watermark"),
-            "Exportación sin marca de retiradas.",
+            "Export without a withdrawal mark.",
         )
 
-        # Cortex usa el orden de los atributos para el sello del paquete.
+        # Cortex uses the order of attributes for the seal of the bundle.
         def dump(x):
             return json.dumps(
                 x, ensure_ascii=False, separators=(",", ":"), allow_nan=False
@@ -287,16 +304,16 @@ def backup():
 
         need(
             sha(dump({k: v for k, v in bundle.items() if k != "sha256"})) == bundle["sha256"],
-            "El sello del paquete de Cortex no coincide.",
+            "The seal of the Cortex bundle does not match.",
         )
-        path = home() / "copias" / space(cfg) / (uuid4().hex + ".json")
+        path = home() / "backups" / space(cfg) / (uuid4().hex + ".json")
         write_bytes(path, dump(bundle) + b"\n")
         return {
-            "archivo": str(path),
-            "registros": len(bundle["records"]),
-            "sello": bundle["sha256"],
+            "file": str(path),
+            "records": len(bundle["records"]),
+            "seal": bundle["sha256"],
             "watermark": bundle["watermark"],
-            "avisos": w,
-            "cifrado": False,
-            "nota": "Conserva también los diarios actuales y la clave de retiradas.",
+            "warnings": w,
+            "encrypted": False,
+            "note": "Keep the current journals and the withdrawal key as well.",
         }
