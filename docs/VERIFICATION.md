@@ -43,7 +43,7 @@ CI does it every week with their latest editions, to notice a break in the contr
 | Text added to Claude Code's first request, before setup | 3,062 bytes | 3,818 bytes, with the hook |
 | Lines of Python in `s2/` | 2,252 | 3,665 |
 
-Times are single runs on a two-core machine. The size compares an empty folder with this project, both with clean profiles. It counts compact JSON in `system`, `messages` and `tools`, not tokens. Once configured, the notes recovered replace the setup question, up to about 1,600 characters. Repeat it with `python3 -B tests/measure_startup.py`; it needs `claude` in PATH and no account.
+Start times are the median of nine runs and the rehearsal is a single one, on a two-core machine. The size compares an empty folder with this project, both with clean profiles. It counts compact JSON in `system`, `messages` and `tools`, not tokens. Once configured, the notes recovered replace the setup question, up to about 1,600 characters. Repeat it with `python3 -B tests/measure_startup.py`; it needs `claude` in PATH and no account.
 
 ## Deliberate limits
 
