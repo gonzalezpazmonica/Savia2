@@ -90,7 +90,9 @@ def environment(cfg, declared=()):
 
 
 def command(cfg, *args):
-    return [sys.executable, "-I", "-B", str(Path(cfg["repo"]) / CLIENT), *args]
+    # Compiled files next to the source are ignored: nobody has checked them.
+    plain = ["-I", "-B", "-X", "pycache_prefix=" + os.path.join(os.devnull, "none")]
+    return [sys.executable, *plain, str(Path(cfg["repo"]) / CLIENT), *args]
 
 
 def server(cfg=None):

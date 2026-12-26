@@ -507,6 +507,8 @@ def main():
         error = "Interrupted. If something was being written, check the history before reconciling."
     except (ValueError, TypeError, KeyError, IndexError, OverflowError, RecursionError):
         error = "Incompatible input or answer. Check the fields, the limits and the UTF-8 encoding."
+    except (AttributeError, ArithmeticError, UnicodeError) as e:
+        error = f"Unexpected data ({type(e).__name__}). Run ./savia doctor."
     except OSError:
         error = "Local environment failure. Check paths, permissions, dependencies and free space."
     sys.stderr.buffer.write(encode({"error": error}))

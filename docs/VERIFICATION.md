@@ -1,10 +1,10 @@
-# Verification of Savia2 0.3.1
+# Verification of Savia2 0.3.2
 
 ## What was checked
 
 | Check | Method and scope |
 |---|---|
-| CLI and modules | 89 tests on Linux with synthetic data, locally on Python 3.13 and Node.js 22.24. [CI](../.github/workflows/test.yml) repeats them on Python 3.10 and 3.13, with Node.js 22 and 24 |
+| CLI and modules | 105 tests on Linux with synthetic data, locally on Python 3.13 and Node.js 22.24. [CI](../.github/workflows/test.yml) repeats them on Python 3.10 and 3.13, with Node.js 22 and 24 |
 | Do the tests notice? | Five faults were introduced on purpose. Four were caught; the fifth showed a missing test, now written |
 | The case that led to 0.3 | The edition of the catalogue that blocked 0.2 (35c61b4b, semantic search) was adopted by 0.3 |
 | Cortex that evolves | On a copy of 745db9e: an internal rename moved reading to its MCP server; a broken edition was refused and saving went on; a later fix was adopted |
@@ -36,6 +36,23 @@ The published 0.3.0 was installed from the README in an empty container: a user 
 | Altered method in the catalogue | **Served** | Refused |
 
 One limit belongs to Cortex: its search compares beginnings of words, so asking for “despliegue” does not find “desplegamos”. With no match, Savia2 returns the main decisions instead.
+
+## Attacks
+
+0.3.1 was attacked on purpose, with made-up data, and 0.3.2 again after the corrections.
+
+| What was tried | 0.3.1 | 0.3.2 |
+|---|---|---|
+| Addresses that are commands or options of Git | **One ran** | All refused |
+| Compiled code planted in the catalogue | **Ran** | Ignored |
+| 15 private files, damaged in 9 ways each | **35 of 135 cases failed** | None |
+| Memory servers that hang, flood, lie or answer nonsense, 12 kinds | **One blocked it for good, five stopped the session** | It opens, and the note waits |
+| 700 commands with random arguments | Not tried | No unexpected failure |
+| 80 saves killed at a random moment, in Cortex and in a dome | Not tried | No confirmed note lost, none repeated |
+| 14 updates of the catalogue killed at a random moment | Not tried | The edition in use always worked |
+| A dome with 20,000 notes | Not tried | A session starts in 1.7 s |
+
+A save killed before it answers may not have been written. These attacks were made by the same author as the code; they are not an independent audit.
 
 ## Repeat it
 

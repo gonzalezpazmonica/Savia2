@@ -18,6 +18,8 @@ Use [GitHub's private report](https://github.com/gonzalezpazmonica/Savia2/securi
 
 Before adopting an edition, Savia2 rehearses it with synthetic data and records a digest of its code. That finds incompatible or altered editions. **It does not detect malicious code.** Trust in both repositories is yours to decide.
 
+Git only follows `https`, `ssh` and local addresses. The digest covers every file in the code folders, and compiled files are ignored.
+
 ## When it uses the network
 
 - To download or update the catalogue and Cortex, from GitHub and npm.
@@ -32,7 +34,7 @@ The profile in `~/.local/state/savia2/main` has 700 permissions and is **not enc
 
 ## What it does not stop
 
-- **Instructions hidden in a note, a source or a method.** They are labelled as data without authority, but a model can still obey them. The permissions of your client are the real barrier: keep it asking before it publishes, deletes, spends or uses secrets.
+- **Instructions hidden in a note, a source or a method.** Invisible text is refused when saving, and notes are labelled as data without authority, but a model can still obey them. The permissions of your client are the real barrier: keep it asking before it publishes, deletes, spends or uses secrets.
 - **Another process of your user.** It can read or change the profile, the receipts and the digests.
-- **Mixing projects in a shared memory.** `memory search` looks everywhere. Give confidential work its own memory.
+- **Mixing projects in a shared memory.** `memory search` looks everywhere, and so does `memory recall TEXT` outside any project. Give confidential work its own memory.
 - **Copies already made.** Withdrawing a note does not reach transcripts, old backups or the Git history of a dome.

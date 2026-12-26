@@ -6,6 +6,7 @@ fails, the working edition stays and the reason is reported.
 """
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -20,12 +21,12 @@ from .base import ROOT, VERSION, Stop, encode, home, need, private, read, save, 
 SPEC = {
     "catalog": {
         "url": "https://github.com/gonzalezpazmonica/open-capability-catalog",
-        "code": ("tools/*.py",),
+        "code": ("tools/**/*",),
         "sign": "tools/capabilities.py",
     },
     "cortex": {
         "url": "https://github.com/gonzalezpazmonica/savia-cortex",
-        "code": ("src/*.ts", "src/stopwords/*.txt", "package.json", "package-lock.json"),
+        "code": ("src/**/*", "package.json", "package-lock.json"),
         "sign": "src/store.ts",
     },
 }
@@ -34,7 +35,8 @@ EVERY = 24 * 3600
 
 
 def state():
-    return read(home() / "components.json", {"policy": None, "in_use": {}, "news": []})
+    empty = {"policy": None, "in_use": {}, "news": []}
+    return read(home() / "components.json", empty, keys=empty)
 
 
 def update_state(change):
@@ -60,9 +62,17 @@ def locked(name, wait=True):
         yield
 
 
-def pin(name, repo):
-    """Digest of every file of code that can run."""
-    files = sorted(p for pattern in SPEC[name]["code"] for p in repo.glob(pattern))
+# What 0.3.1 and earlier looked at. Only to recognise the editions they left in use.
+BEFORE_032 = {
+    "catalog": ("tools/*.py",),
+    "cortex": ("src/*.ts", "src/stopwords/*.txt", "package.json", "package-lock.json"),
+}
+
+
+def pin(name, repo, patterns=None):
+    """Digest of every file next to the code that can run, so that nothing can be slipped in."""
+    found = {p for pattern in patterns or SPEC[name]["code"] for p in repo.glob(pattern)}
+    files = sorted(p for p in found if not p.is_dir() and "__pycache__" not in p.parts)
     need(files and (repo / SPEC[name]["sign"]).is_file(), f"This is not a copy of {name}.")
     need(all(p.resolve().is_relative_to(repo) for p in files), f"Links leave the copy of {name}.")
     return sha(encode([(str(p.relative_to(repo)), sha(p.read_bytes())) for p in files]))
@@ -79,7 +89,13 @@ def ready(name):
         return None
     repo = Path(entry["path"])
     need(repo.is_dir(), f"The edition of {name} is missing. Run ./savia component update {name}.")
-    if pin(name, repo) != entry["pin"]:
+    digest = pin(name, repo)
+    if not entry.get("whole") and entry["pin"] == pin(name, repo, BEFORE_032[name]):
+        clean = entry["source"] == "path" or git("-C", repo, "status", "--porcelain") == ""
+        if clean:
+            update_state(lambda d: d["in_use"][name].update(pin=digest, whole=True))
+            entry = {**entry, "pin": digest}
+    if digest != entry["pin"]:
         need(
             entry["source"] == "path",
             f"The adopted edition of {name} was altered. Run ./savia component update {name}.",
@@ -118,6 +134,7 @@ def adopt(name, repo, entry):
         **{k: entry.get(k) for k in ("source", "url", "offline")},
         "path": str(repo),
         "pin": digest,
+        "whole": True,
         "commit": git("-C", repo, "rev-parse", "HEAD") if (repo / ".git").exists() else None,
         "checked": time.time(),
         **traits,
@@ -146,10 +163,31 @@ def short(entry):
     return (entry.get("commit") or entry["pin"])[:8]
 
 
+# Longer than any Git step is allowed to take, so its owner is gone.
+STALE = 900
+GIT_CONTEXT = (
+    "GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR GIT_NAMESPACE "
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_EXTERNAL_DIFF"
+).split()
+
+
+def address(url):
+    """Only encrypted or local sources: what comes from there is code that will run."""
+    need(
+        type(url) is str
+        and url.isprintable()
+        and re.fullmatch(r"(https://|ssh://|file:///|[\w.]+@[\w.-]+:)[^\s-].*", url),
+        "Use an https, ssh or local file address.",
+    )
+    return url
+
+
 def git(*args, seconds=600):
     exe = shutil.which("git")
     need(exe, "Git is required for this step.")
-    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    # Variables of a surrounding Git command, such as a hook, would point to another repository.
+    env = {k: v for k, v in os.environ.items() if k not in GIT_CONTEXT}
+    env.update(GIT_TERMINAL_PROMPT="0", GIT_ALLOW_PROTOCOL="https:ssh:file")
     done = subprocess.run(
         [exe, "-c", "core.hooksPath=/dev/null", *map(str, args)],
         capture_output=True,
@@ -208,11 +246,12 @@ def bring(name, entry, url, offline, insist):
         ready(name)
         return {"updated": False, "edition": short(state()["in_use"][name]), "source": "path"}
     chosen = bool(url) or offline is not None
-    url = url or entry.get("url") or SPEC[name]["url"]
+    url = address(url or entry.get("url") or SPEC[name]["url"])
     offline = entry.get("offline", False) if offline is None else offline
-    row = git("ls-remote", url, "HEAD", seconds=60)
+    row = git("ls-remote", "--", url, "HEAD", seconds=60)
     need(row, "The source did not answer. The edition in use stays.")
     commit = row.split()[0]
+    need(re.fullmatch(r"[0-9a-f]{40,64}", commit), "The source gave an unexpected answer.")
     base = private(home() / "components" / name)
     target, store = base / commit[:12], base / "repo"
     same = entry.get("source") == "managed" and entry.get("commit") == commit
@@ -233,7 +272,10 @@ def bring(name, entry, url, offline, insist):
         shutil.rmtree(target, ignore_errors=True)
     if not store.exists():
         need(git("init", "-q", "--bare", store) is not None, "Git could not prepare the folder.")
-    fetched = git("-C", store, "fetch", "-q", "--depth", "1", url, commit)
+    unblock(store)
+    fetched = git("-C", store, "fetch", "-q", "--depth", "1", "--", url, commit)
+    cut = fetched is None and any(store.glob("*.lock"))
+    need(not cut, "An earlier download was cut. Try again in 15 minutes. The edition in use stays.")
     need(fetched is not None, "The download failed. The edition in use stays.")
     git("-C", store, "worktree", "prune")
     added = git("-C", store, "worktree", "add", "-q", "--detach", target, commit)
@@ -257,6 +299,13 @@ def bring(name, entry, url, offline, insist):
     finally:
         tidy(name, base, store)
     return {"updated": True, "edition": short(new), "tools": len(new["tools"])}
+
+
+def unblock(store):
+    """Git leaves its locks behind when it is cut, and then refuses every later download."""
+    for p in store.rglob("*.lock"):
+        if time.time() - p.stat().st_mtime > STALE:
+            p.unlink(missing_ok=True)
 
 
 def dependencies(target):
@@ -320,6 +369,10 @@ def update_later():
     later = time.time() - EVERY + 3600
     update_state(lambda d: [d["in_use"][n].update(checked=later) for n in managed])
     return True
+
+
+def refused():
+    return {n: e["rejected"] for n, e in state()["in_use"].items() if e.get("rejected")}
 
 
 def news():

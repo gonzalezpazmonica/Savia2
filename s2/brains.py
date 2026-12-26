@@ -9,7 +9,7 @@ _chosen = []
 
 
 def table():
-    data = read(home() / "memory.json")
+    data = read(home() / "memory.json", keys=("default", "brains"))
     if data:
         return data
     old = read(home() / "cortex.json")

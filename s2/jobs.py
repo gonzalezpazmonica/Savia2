@@ -8,6 +8,7 @@ from uuid import uuid4
 from . import brains, catalog, memory, projects
 from . import transport as ct
 from .base import (
+    Damaged,
     Stop,
     artifact,
     encode,
@@ -25,6 +26,7 @@ from .base import (
 )
 
 PACKET = 6144
+FIELDS = ("id", "state", "until", "capability", "sources", "inputs", "criteria", "events")
 
 
 def path(ident):
@@ -32,7 +34,7 @@ def path(ident):
 
 
 def load(ident):
-    job = read(path(ident))
+    job = read(path(ident), keys=FIELDS)
     need(job and job["id"] == ident, "That mandate does not exist.")
     return job
 
@@ -40,7 +42,22 @@ def load(ident):
 def every():
     """Tasks on disk, newest first."""
     files = private(home() / "tasks").glob("t-*.json")
-    return map(read, sorted(files, key=lambda p: p.stat().st_mtime_ns, reverse=True))
+    for p in sorted(files, key=lambda p: p.stat().st_mtime_ns, reverse=True):
+        try:
+            yield read(p, keys=FIELDS)
+        except Damaged:
+            continue
+
+
+def damaged():
+    """Names of the tasks that cannot be read. One of them must not hide the rest."""
+    rows = []
+    for p in private(home() / "tasks").glob("t-*.json"):
+        try:
+            read(p, keys=FIELDS)
+        except Damaged:
+            rows.append(p.stem)
+    return rows
 
 
 def record(job, state, **data):

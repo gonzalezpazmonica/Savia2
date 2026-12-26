@@ -12,6 +12,7 @@ from pathlib import Path
 from . import memory, open_catalog
 from .base import (
     ROOT,
+    Damaged,
     Stop,
     encode,
     home,
@@ -37,11 +38,11 @@ STOPWORDS = set(
 
 
 def registry():
-    db = read(home() / "catalog.json", {"local": {}, "retired": {}, "history": []})
-    need(
-        {"local", "retired", "history"} <= set(db),
-        "This registry belongs to Savia2 0.1. Choose a new SAVIA2_HOME.",
-    )
+    empty = {"local": {}, "retired": {}, "history": []}
+    db = read(home() / "catalog.json", empty)
+    need("retiradas" not in db, "This registry belongs to Savia2 0.1. Choose a new SAVIA2_HOME.")
+    if not set(empty) <= set(db):
+        raise Damaged("The private file catalog.json is damaged. Run ./savia doctor.")
     return db
 
 

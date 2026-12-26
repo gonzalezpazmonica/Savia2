@@ -12,6 +12,7 @@ from pathlib import Path
 from . import brains, components, dome, mcp
 from .base import (
     ROOT,
+    Damaged,
     Refused,
     Stop,
     encode,
@@ -162,10 +163,17 @@ def own(name, using=None, check=True):
         not d.is_symlink() and (not d.exists() or d.stat().st_mode & 0o077 == 0),
         "Check the permissions of the local space.",
     )
-    if s.exists():
-        need(not s.is_symlink() and read(s) == OWN, "The local scope has changed.")
-    else:
-        need(not db.exists() and not created, "The original scope is missing. Recover the state.")
+    try:
+        scope = read(s)
+        if scope is not None and (type(scope) is not dict or set(scope) != set(OWN)):
+            raise Damaged("The local scope is damaged.")
+        need(scope in (None, OWN) and not s.is_symlink(), "The local scope has changed.")
+    except Damaged:
+        s.rename(s.with_name(f"scope.{sha(utc().encode())[:6]}.damaged"))
+        scope = None
+    if scope is None and (db.exists() or created):
+        # The identity of this space never changes, so it can be written again.
+        save(s, OWN)
     need(
         db.exists() or not created,
         "The local database is missing. Recover the latest backup and its withdrawals.",

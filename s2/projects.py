@@ -8,11 +8,14 @@ import shutil
 import sys
 from pathlib import Path
 
-from .base import ROOT, home, lock, name, need, read, save
+from .base import ROOT, Damaged, home, lock, name, need, read, save
 
 
 def table():
-    return read(home() / "projects.json", {})
+    data = read(home() / "projects.json", {})
+    if not all(type(v) is dict and {"repos", "memory"} <= set(v) for v in data.values()):
+        raise Damaged("The private file projects.json is damaged. Run ./savia setup.")
+    return data
 
 
 def active():
@@ -22,7 +25,11 @@ def active():
     if chosen:
         need(chosen in known, "Unknown project. See ./savia project list.")
         return chosen
-    here = Path.cwd().resolve()
+    return at(Path.cwd())
+
+
+def at(folder):
+    known, here = table(), Path(folder).resolve()
     owners = [
         (len(r), p) for p, v in known.items() for r in v["repos"] if here.is_relative_to(Path(r))
     ]

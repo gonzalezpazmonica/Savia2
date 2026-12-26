@@ -5,6 +5,7 @@ A note waits in a private outbox until the memory confirms it, and is then delet
 
 import hmac
 import json
+import os
 import re
 import secrets
 import sqlite3
@@ -16,6 +17,7 @@ from uuid import uuid4
 from . import brains, projects
 from . import transport as ct
 from .base import (
+    Damaged,
     Refused,
     Stop,
     encode,
@@ -154,13 +156,16 @@ def normalize(notes):
 def key_for(cfg):
     # Local deduplication key, independent of the withdrawal keys of Cortex.
     p = private(home() / "receipts" / space(cfg) / "key.json")
-    if not p.exists():
-        need(
-            not p.parent.exists() or not any(p.parent.glob("op-*.json")),
-            "The deduplication key is missing.",
-        )
+    try:
+        key = bytes.fromhex(read(p) or "")
+        need(len(key) == 32, "Unexpected key.")
+    except (Stop, ValueError, TypeError):
+        # Without it, saving would stop for good. The price of a new one is that a request already
+        # made and repeated word for word may be saved twice.
+        if p.exists():
+            p.rename(p.with_name(f"key.{uuid4().hex[:6]}.damaged"))
         save(p, secrets.token_hex(32))
-    key = bytes.fromhex(read(p))
+        key = bytes.fromhex(read(p))
     return lambda v: hmac.digest(key, encode(v), "sha256").hex()
 
 
@@ -228,7 +233,11 @@ def change(notes, ident=None, version=None, reason=None, reconcile=False, when=N
         digest = key_for(cfg)
         op = digest([observations, retire])
         path = home() / "receipts" / space(cfg) / ("op-" + op + ".json")
-        prev = read(path)
+        try:
+            prev = read(path, keys=("operation", "date", "state"))
+        except Damaged:
+            path.rename(path.with_suffix(".damaged"))
+            prev = None
         reconcile = reconcile or (resume and prev is not None)
         if prev is None:
             need(not reconcile, "There is no identical operation to reconcile in this destination.")
@@ -305,40 +314,50 @@ def label(text, kind=None, project=None, extra=""):
 def remember(notes, project=None):
     """Save for good. If the memory cannot take it now, it waits here and is delivered later."""
     need(type(notes) is list and notes, "Give at least one note.")
-    project, rows = project or projects.active(), []
     for item in notes:
         need(type(item) is dict and type(item.get("text")) is str, "Each note needs a text.")
-        item = dict(item)
-        kind = item.pop("kind", None)
-        need(kind is None or kind in KINDS, "Unknown kind of note.")
-        text = item["text"].strip()
-        # A text cannot choose another project: the label belongs to the harness.
-        tagged = text.startswith("[shared]") or (project and owned(text, project))
-        rows.append({**item, "text": text if tagged else label(text, kind, project)})
-    normalize(rows)
-    entry = {"date": instant(), "notes": rows, "project": project}
-    entry["memory"] = brains.current() if brains.table()["default"] else None
-    path = (
-        home() / OUTBOX / (entry["date"].replace(":", "") + "-" + sha(encode(rows))[:16] + ".json")
-    )
+        need(item.get("kind") is None or item["kind"] in KINDS, "Unknown kind of note.")
+    normalize(tag(notes, project))
+    entry = {"date": instant(), "notes": notes, "project": project, "memory": None}
+    try:
+        entry["project"] = project or projects.active()
+        entry["memory"] = brains.current() if brains.table()["default"] else None
+    except Damaged:
+        # The configuration is broken, not the note. Where it belongs is settled on delivery.
+        entry["folder"] = os.getcwd()
+    path = home() / OUTBOX / f"{entry['date'].replace(':', '')}-{sha(encode(notes))[:16]}.json"
     save(path, entry)
     try:
         out = deliver(entry)
     except Refused:
         path.unlink(missing_ok=True)
         raise
-    except (Stop, OSError, ValueError, subprocess.TimeoutExpired) as e:
+    except Exception as e:  # whatever fails now, the note is already safe
         reason = str(e) if isinstance(e, Stop) else "The memory did not answer."
-        return {"verified": False, "queued": True, "reason": reason, "notes": len(rows)}
+        return {"verified": False, "queued": True, "reason": reason, "notes": len(notes)}
     path.unlink(missing_ok=True)
     return out
 
 
+def tag(notes, project):
+    rows = []
+    for item in notes:
+        text = item["text"].strip()
+        # A text cannot choose another project: the label belongs to the harness.
+        tagged = text.startswith("[shared]") or (project and owned(text, project))
+        text = text if tagged else label(text, item.get("kind"), project)
+        rows.append({**{k: v for k, v in item.items() if k != "kind"}, "text": text})
+    return rows
+
+
 def deliver(entry):
-    brain = entry["memory"] or projects.memory_of(entry["project"]) or brains.table()["default"]
+    project = entry["project"]
+    if entry.get("folder"):
+        project = projects.at(entry["folder"])
+    brain = entry["memory"] or projects.memory_of(project) or brains.table()["default"]
     need(brain, "No memory chosen yet. Run ./savia setup.")
     with brains.using(brain):
-        return change(entry["notes"], when=entry["date"], resume=True)
+        return change(tag(entry["notes"], project), when=entry["date"], resume=True)
 
 
 def flush(limit=20):
@@ -348,7 +367,12 @@ def flush(limit=20):
     out = {"delivered": 0, "waiting": len(waiting)}
     down = set()
     for path in waiting[:limit]:
-        entry = read(path)
+        try:
+            entry = read(path, keys=("date", "notes", "project", "memory"))
+        except Damaged:
+            path.rename(path.with_suffix(".damaged"))
+            out["damaged"] = path.name
+            continue
         if entry["memory"] in down:
             continue
         try:
@@ -359,7 +383,7 @@ def flush(limit=20):
             # Kept aside, never deleted: a person decides.
             path.rename(path.with_suffix(".refused"))
             out["refused"] = str(e)
-        except (Stop, OSError, ValueError, subprocess.TimeoutExpired) as e:
+        except Exception as e:
             down.add(entry["memory"])
             out["reason"] = str(e) if isinstance(e, Stop) else "The memory did not answer."
         out["waiting"] = len(list(folder.glob("*.json")))
@@ -522,7 +546,7 @@ def bundle(cfg, reason="manual"):
 
 def raw_copy(cfg, path):
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    source = sqlite3.connect(f"file:{ct.paths(cfg)[1]}?mode=ro", uri=True)
+    source = sqlite3.connect(Path(ct.paths(cfg)[1]).as_uri() + "?mode=ro", uri=True)
     target = sqlite3.connect(path)
     try:
         source.backup(target)

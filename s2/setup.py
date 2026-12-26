@@ -76,7 +76,7 @@ def evolution_step():
         data["policy"] and set(components.SPEC) <= set(data["in_use"])
     ):
         return None
-    return evolution_question(read(home() / "setup.json", {}).get("problem"))
+    return evolution_question(memo().get("problem"))
 
 
 def evolution_question(problem=None):
@@ -97,7 +97,7 @@ def evolution_question(problem=None):
 
 
 def project_step():
-    if projects.table() or read(home() / "setup.json", {}).get("project") == "none":
+    if projects.table() or memo().get("project") == "none":
         return None
     return project_question()
 
@@ -134,25 +134,41 @@ def pending():
     for name, step in zip(FILES, STEPS):
         try:
             missing = step()
-        except Stop as e:
+        except Exception as e:
             # A damaged file. Answering the step again sets it aside and writes a new one.
-            missing = QUESTIONS[name](str(e))
+            why = str(e) if isinstance(e, Stop) else f"The private file {FILES[name]} is damaged."
+            missing = QUESTIONS[name](why)
         if missing:
             out.append(missing)
     return out
 
 
+CHECKS = {
+    "memory.json": brains.table,
+    "components.json": components.state,
+    "projects.json": projects.table,
+}
+
+
 def set_aside(step):
     for name in (FILES[step], "setup.json"):
         try:
-            read(home() / name)
-        except Stop:
+            read(home() / name, {})
+            CHECKS.get(name, dict)()
+        except Exception:
             (home() / name).rename(home() / (name + ".damaged"))
+
+
+def memo():
+    try:
+        return read(home() / "setup.json", {})
+    except Stop:
+        return {}
 
 
 def note(**changes):
     with lock():
-        save(home() / "setup.json", {**read(home() / "setup.json", {}), **changes})
+        save(home() / "setup.json", {**memo(), **changes})
 
 
 def answer(step, value):

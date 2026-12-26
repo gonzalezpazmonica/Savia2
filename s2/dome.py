@@ -7,6 +7,8 @@ the notes are read and written as files. Savia2 only rewrites the notes it creat
 import json
 import os
 import re
+import stat
+import tempfile
 from pathlib import Path
 
 from . import mcp
@@ -14,6 +16,15 @@ from .base import Refused, need, sha, utc
 
 FOLDER = "savia2"
 LIMIT = 1_000_000
+
+
+def ordinary(p):
+    """A regular file of reasonable size. A pipe or a device would never end."""
+    try:
+        st = p.lstat()
+    except OSError:
+        return False
+    return stat.S_ISREG(st.st_mode) and st.st_size <= LIMIT
 
 
 class Files:
@@ -38,18 +49,21 @@ class Files:
         p = self.place(path)
         if not p.is_file():
             return None
-        need(p.stat().st_size <= LIMIT, "The note is too large.")
+        need(ordinary(p), "The note is too large.")
         return split(p.read_text(encoding="utf-8", errors="replace"))
 
     def write(self, path, text):
         p = self.place(path)
         p.parent.mkdir(parents=True, exist_ok=True)
-        tmp = p.with_name(p.name + ".tmp")
-        with tmp.open("w", encoding="utf-8") as f:
-            f.write(text)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, p)
+        fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=".savia2-")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(text)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, p)
+        finally:
+            Path(tmp).unlink(missing_ok=True)
 
     def search(self, query, limit, literal):
         asked = set(re.findall(r"\w{2,}", query.casefold()))
@@ -58,9 +72,12 @@ class Files:
             inner[:] = [d for d in inner if not d.startswith(".") and d != "node_modules"]
             for f in files:
                 p = Path(folder) / f
-                if p.suffix != ".md" or p.is_symlink() or p.stat().st_size > LIMIT:
+                if p.suffix != ".md" or not ordinary(p):
                     continue
-                text = p.read_text(encoding="utf-8", errors="replace").casefold()
+                try:
+                    text = p.read_text(encoding="utf-8", errors="replace").casefold()
+                except OSError:
+                    continue
                 if literal:
                     score = int(query.casefold() in text)
                 else:
@@ -93,6 +110,12 @@ class Server:
         if not ok:
             need("not found" in value.lower(), "The dome refused to read a note.")
             return None
+        need(
+            type(value) is dict
+            and type(value.get("content")) is str
+            and type(value.get("frontmatter") or {}) is dict,
+            "The dome gave an unexpected answer.",
+        )
         return value.get("frontmatter") or {}, value["content"]
 
     def write(self, path, text):
@@ -105,12 +128,22 @@ class Server:
             asked = {"queries": [query], "domes": [self.where["vault"]], "k": limit}
             ok, value = self.session.call("vault_rag", asked)
             rows = value.get("results", []) if ok and isinstance(value, dict) else []
-            paths = [h["path"] for r in rows for h in r["hits"]]
+            paths = names([h for r in rows if type(r) is dict for h in r.get("hits") or []])
             if paths:
                 return list(dict.fromkeys(paths))[:limit]
         ok, value = self.call("vault_search", query=query, maxResults=limit)
         need(ok and isinstance(value, list), "The dome refused the search.")
-        return [h["path"] for h in value]
+        return names(value)
+
+
+def names(hits):
+    """Only names of notes inside the dome, whatever the server answers."""
+    found = [h.get("path") for h in hits if type(h) is dict]
+    return [p for p in found if type(p) is str and p.endswith(".md") and safe(p)]
+
+
+def safe(ident):
+    return not ident.startswith(("/", ".", "-")) and "\\" not in ident and ".." not in ident
 
 
 def split(text):
@@ -134,10 +167,7 @@ def join(fields, body):
 
 
 def path_of(ident):
-    need(
-        not ident.startswith(("/", ".")) and "\\" not in ident and ".." not in ident,
-        "Invalid reference.",
-    )
+    need(safe(ident), "Invalid reference.")
     return ident if ident.endswith(".md") else f"{FOLDER}/{ident}.md"
 
 
@@ -216,6 +246,9 @@ def invoke(cfg, op, args):
 
 def recall(dome, args):
     paths = [p for op, q in args["queries"] for p in dome.search(q, args["limit"], op == "search")]
+    if all(op == "search" for op, _ in args["queries"]):
+        # The start of a session trusts labels, so it only takes notes that Savia2 wrote.
+        paths = [p for p in paths if ident_of(p) != p]
     rows = [record(dome, ident_of(p)) for p in list(dict.fromkeys(paths))[:20]]
     return {"records": [r for r in rows if r["text"]]}
 
