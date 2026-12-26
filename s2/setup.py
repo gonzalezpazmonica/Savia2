@@ -43,7 +43,6 @@ def found():
 
 
 def memory_step():
-    question = "Where should Savia2 keep what it learns, and recover it from?"
     try:
         if brains.table()["default"]:
             cfg = ct.configuration()
@@ -54,6 +53,11 @@ def memory_step():
         problem = None
     except Stop as e:
         problem = str(e)
+    return memory_question(problem)
+
+
+def memory_question(problem=None):
+    question = "Where should Savia2 keep what it learns, and recover it from?"
     options = [
         *found(),
         {"value": "own", "label": "A new private space on this computer, with Cortex"},
@@ -72,6 +76,10 @@ def evolution_step():
         data["policy"] and set(components.SPEC) <= set(data["in_use"])
     ):
         return None
+    return evolution_question(read(home() / "setup.json", {}).get("problem"))
+
+
+def evolution_question(problem=None):
     question = "How should Savia2 receive the improvements of the open catalogue and of Cortex?"
     options = [
         {
@@ -85,19 +93,22 @@ def evolution_step():
         },
         {"value": "offline", "label": "Never: built-in engine and six local methods, no network"},
     ]
-    problem = read(home() / "setup.json", {}).get("problem")
     return ask("evolution", question, options, problem)
 
 
 def project_step():
     if projects.table() or read(home() / "setup.json", {}).get("project") == "none":
         return None
+    return project_question()
+
+
+def project_question(problem=None):
     question = "Which project will you work on first, and in which repositories?"
     options = [
         {"value": "NAME=PATH,PATH", "label": "For example shop=~/code/shop-web,~/code/shop-api"},
         {"value": "none", "label": "None for now. Add them later with ./savia project add"},
     ]
-    return ask("project", question, options)
+    return ask("project", question, options, problem)
 
 
 def ask(step, question, options, problem=None):
@@ -110,8 +121,33 @@ def ask(step, question, options, problem=None):
 STEPS = (memory_step, evolution_step, project_step)
 
 
+QUESTIONS = {
+    "memory": memory_question,
+    "evolution": evolution_question,
+    "project": project_question,
+}
+FILES = {"memory": "memory.json", "evolution": "components.json", "project": "projects.json"}
+
+
 def pending():
-    return [s for s in (step() for step in STEPS) if s]
+    out = []
+    for name, step in zip(FILES, STEPS):
+        try:
+            missing = step()
+        except Stop as e:
+            # A damaged file. Answering the step again sets it aside and writes a new one.
+            missing = QUESTIONS[name](str(e))
+        if missing:
+            out.append(missing)
+    return out
+
+
+def set_aside(step):
+    for name in (FILES[step], "setup.json"):
+        try:
+            read(home() / name)
+        except Stop:
+            (home() / name).rename(home() / (name + ".damaged"))
 
 
 def note(**changes):
@@ -121,6 +157,7 @@ def note(**changes):
 
 def answer(step, value):
     need(step in ("memory", "evolution", "project"), "Unknown step.")
+    set_aside(step)
     done = {"memory": set_memory, "evolution": set_evolution, "project": set_project}[step](value)
     return {"done": done, **progress()}
 

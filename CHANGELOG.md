@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.3.1 · 2026-12-26
+
+Found by testing 0.3.0 in an isolated container, with made-up data. [What was tried](docs/VERIFICATION.md#rehearsal-in-a-container).
+
+### Added
+
+- A copy a day of the Cortex that Savia2 keeps, the last seven, and `memory restore` to recover one.
+
+### Fixed
+
+- A note could enter another project if its text began with that project's label.
+- Recent notes hid decisions at the start of a session. Decisions, preferences and lessons go first now.
+- `memory recall TEXT` mixed what matched with what did not. If nothing matches, it says so with `matched: false`.
+- Over 4,096 notes, Cortex could not be backed up, and so it could not be updated either.
+- A damaged private file stopped every command without saying which one. It is named, and the setup sets it aside.
+- An altered method inside an adopted edition of the catalogue was served. It is refused now.
+- When Cortex did not answer, the message did not say what to do.
+
 ## 0.3.0 · 2026-12-26
 
 Savia2 now depends on what the catalogue and Cortex do, and no longer on their version. [The analysis](docs/EVOLUTION.md).

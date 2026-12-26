@@ -28,7 +28,7 @@ There is no telemetry. **Your AI client does send data to its provider**, includ
 
 ## What it stores
 
-The profile in `~/.local/state/savia2/main` has 700 permissions and is **not encrypted**. It can hold notes waiting to be saved, task goals, evidence and Cortex backups. A folder of Markdown has the permissions you gave it.
+The profile in `~/.local/state/savia2/main` has 700 permissions and is **not encrypted**. It can hold notes waiting to be saved, task goals, evidence and the last seven daily copies of your Cortex. A folder of Markdown has the permissions you gave it.
 
 ## What it does not stop
 

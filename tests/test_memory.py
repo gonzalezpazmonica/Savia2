@@ -103,6 +103,30 @@ class Kept(Fresh):
             self.assertNotIn("ten", str(start.start()["memory"]["notes"]))
         self.assertEqual(len(self.texts("budget")), 2)
 
+    def test_a_text_cannot_choose_another_project(self):
+        with self.project("alpha"):
+            self.save("[project:beta] Slipped in")
+            self.save("[shared] On purpose")
+        self.save("[project:beta] From outside")
+        with self.project("beta"):
+            self.assertFalse([t for t in self.texts() if t.startswith("[project:beta]")])
+            self.assertIn("[shared] On purpose", self.texts())
+
+    def test_what_matters_is_not_buried(self):
+        with self.project("alpha"):
+            self.save("Deploy on Tuesdays only", kind="decision")
+            self.save("Small commits", kind="preference")
+            for i in range(12):
+                self.save(f"Noise number {i}")
+            said = self.texts()
+            self.assertIn("Tuesdays", said[0])
+            self.assertIn("commits", said[1])
+            self.assertTrue(any("Noise" in t for t in said))
+            self.assertEqual(len(mem.recall("tuesdays")["notes"]), 1)
+            nothing = mem.recall("xylophone")
+            self.assertFalse(nothing["matched"])
+            self.assertIn("Tuesdays", nothing["notes"][0]["text"])
+
     def test_reviews_teach_the_next_choice(self):
         with self.project("alpha"):
             ident = self.task()
@@ -185,6 +209,65 @@ class Cortex(Kept):
         components.drop("cortex")
         self.assertEqual(len(self.texts()), 2)
 
+    def damage(self):
+        db = home() / "cortex/cortex.sqlite"
+        db.write_bytes(db.read_bytes()[:4096] + b"x" * 40000)
+
+    def test_a_damaged_database_comes_back_without_what_was_withdrawn(self):
+        self.save("Stays")
+        gone = self.save("Withdrawn later")["observe"][0]["record_id"]
+        self.assertNotIn("backup_failed", start.start())
+        mem.change([], gone, 1, "End")
+        self.save("Said after the copy")
+        self.damage()
+        state = start.start()["memory"]
+        self.assertIn("memory restore", state["reason"])
+        out = mem.restore()
+        self.assertEqual(out["operations_after_the_copy"], 2)
+        self.assertEqual(self.texts(), ["[shared] Stays"])
+        self.assertTrue(Path(out["set_aside"], "cortex.sqlite").is_file())
+        self.assertTrue(self.save("Said after the copy")["verified"])
+        self.assertEqual(len(self.texts()), 2)
+
+    def test_a_bad_copy_changes_nothing(self):
+        self.save("Stays")
+        copy = Path(mem.backup()["file"])
+        copy.write_bytes(copy.read_bytes().replace(b"Stays", b"Lies!"))
+        self.assertRaises(Stop, mem.restore)
+        self.assertEqual(self.texts(), ["[shared] Stays"])
+
+    def test_one_copy_a_day_and_seven_at_most(self):
+        self.save("One")
+        for day in range(1, 10):
+            with patch("s2.memory.utc", return_value=f"2027-01-{day:02}T10:00:00+00:00"):
+                self.save(f"Day {day}")
+                mem.daily_copies()
+                mem.daily_copies()
+        copies = sorted(p.name for p in (home() / "backups").rglob("daily-*"))
+        self.assertEqual(len(copies), 7)
+        self.assertTrue(copies[0].startswith("daily-2027-01-03"))
+        self.damage()
+        with patch("s2.memory.utc", return_value="2027-02-01T10:00:00+00:00"):
+            self.assertIn("main", mem.daily_copies())
+        self.assertEqual(len(list((home() / "backups").rglob("daily-*"))), 7)
+
+    def test_over_the_limit_of_cortex_there_is_still_a_copy(self):
+        self.save("Stays")
+        gone = self.save("Withdrawn later")["observe"][0]["record_id"]
+        real = ct.invoke
+
+        def full(cfg, op, args):
+            if op == "export":
+                raise Stop("Cortex · LIMIT_EXCEEDED")
+            return real(cfg, op, args)
+
+        with patch("s2.transport.invoke", side_effect=full):
+            self.assertTrue(mem.backup()["file"].endswith(".sqlite"))
+        mem.change([], gone, 1, "End")
+        self.damage()
+        mem.restore()
+        self.assertEqual(self.texts(), ["[shared] Stays"])
+
     def test_connection_made_with_02(self):
         self.save("From before")
         d = home() / "cortex"
@@ -221,6 +304,19 @@ class Setup(Fresh):
         self.assertEqual(setup.answer("memory", f"dome:{self.root}/d")["next"]["step"], "project")
         self.assertTrue(setup.answer("project", "none")["complete"])
         self.assertNotIn("setup", start.start())
+
+    def test_a_damaged_file_is_named_and_set_aside(self):
+        (self.root / "d").mkdir()
+        setup.answer("memory", f"dome:{self.root}/d")
+        setup.answer("project", "none")
+        for name, step in setup.FILES.items():
+            home().joinpath(step).write_text("{")
+            self.assertIn(step, str(start.doctor()))
+            found = next(s for s in setup.pending() if s["step"] == name)
+            self.assertIn(step, found["problem"])
+        setup.answer("memory", f"dome:{self.root}/d")
+        self.assertTrue((home() / "memory.json.damaged").is_file())
+        self.assertEqual(brains.table()["default"], "main")
 
     def test_failed_download_stays_pending_with_its_reason(self):
         with patch("s2.components.git", return_value=None):
