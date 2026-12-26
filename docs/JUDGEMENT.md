@@ -24,17 +24,19 @@ A person says that they have changed their usage plan, that they are considering
 
 Cortex must preserve three elements with lives of their own. The reported change is an attributed observation. The concentration of investment is an option under study. The equivalence of executors is a hypothesis that can be refuted. An estimate that depended on the old quota becomes pending review. An independent rule about spending stays in force. The operator can correct one premise without rewriting the whole history.
 
-## How the theses land
+## Ideas behind the design
+
+They come from earlier work by the author on agents and organisations. Each one is stated here by what it changes in the code.
 
 | Starting idea | Verifiable decision in this edition | Open limit |
 |---|---|---|
-| Architecture of work and AWM | The person sets purpose, beneficiaries, risk and authority. Savia2 coordinates work and verification | Institutional responsibility is not delegated to a program |
-| Intent Driven Execution and CDE | A mandate links intention, observable result, scope, edition, deadline and evidence | Only a flow of drafts is recorded. Cortex maintenance has its own path |
-| AEK and AEOS | Separate principal, capability, authority, intention, effect, policy, context and evidence. Reuse the real permissions of the environment | Local code lacks strong isolation between processes of the same user. No enterprise kernel is recreated |
-| Brain, Cortex and SOCA | The digital brain is the function of keeping and reviewing. Cortex is one implementation, and a [dome](MEMORY.md) is another. The active project limits what is retrieved | Each project can have its own memory. A federation of domains needs verifiable authority, identity and expiry at the destination |
-| Exogenous Training, OCTP and Hybrid Thinking | The method lives outside the model, in a [catalogue](CATALOG.md) shared by any harness, and [improves there](EVOLUTION.md). Each mandate keeps its exact text. Person and machine keep different responsibilities | A digest identifies an edition. The receiver's competence needs its own evaluation |
-| Human sovereignty and continuity | Private data outside Git, a replaceable client, native receipts, cancellation, sessions that can be resumed and a manual alternative | There is no second independent authority for high-impact operations |
-| Yema, Labs and private networks | Long execution and specialised trials stay out of the start. Transfer the minimum authorised material | No factory, remote scheduler or agent network is installed |
+| Work is designed before it is automated | The person sets purpose, beneficiaries, risk and authority. Savia2 coordinates work and verification | Institutional responsibility is not delegated to a program |
+| Execution starts from an explicit intention | A mandate links intention, observable result, scope, edition, deadline and evidence | Only a flow of drafts is recorded. Cortex maintenance has its own path |
+| Being able to do something is not being authorised to do it | Separate principal, capability, authority, intention, effect, policy, context and evidence. Reuse the real permissions of the environment | Local code lacks strong isolation between processes of the same user. No enterprise kernel is recreated |
+| Context has a scope | The digital brain is the function of keeping and reviewing. Cortex is one implementation, and a [dome](MEMORY.md) is another. The active project limits what is retrieved | Each project can have its own memory. A federation of domains needs verifiable authority, identity and expiry at the destination |
+| Abilities can be acquired outside the model ([*Exogenous Training*](https://github.com/gonzalezpazmonica/open-capability-catalog/blob/main/docs/thesis/Exogenous_Training_ES.md), in Spanish) | The method lives outside the model, in a [catalogue](CATALOG.md) shared by any harness, and [improves there](EVOLUTION.md). Each mandate keeps its exact text. Person and machine keep different responsibilities | A digest identifies an edition. The receiver's competence needs its own evaluation |
+| The person keeps control and can go on without the provider | Private data outside Git, a replaceable client, native receipts, cancellation, sessions that can be resumed and a manual alternative | There is no second independent authority for high-impact operations |
+| Long work and experiments live elsewhere | Long execution and specialised trials stay out of the start. Transfer the minimum authorised material | No factory, remote scheduler or agent network is installed |
 
 ## Where to invest next
 

@@ -1,6 +1,14 @@
 # Provenance and licences
 
-The [MIT](LICENSE) licence applies to the contributions of Savia2. Third-party resources keep their notices. Review licences and permissions before publishing material from another origin.
+Savia2 is under the [MIT](LICENSE) licence, © 2026 Mónica González Paz. It includes two components, also MIT, that keep their own notices.
+
+| Part | Origin | Copyright |
+|---|---|---|
+| `catalog/` | Methods adapted from Savia | PM Workspace Contributors, in [LICENSE](LICENSE) |
+| `vendor/cortex/` | Savia Cortex, unchanged sources | Savia Cortex contributors, in [its licence](vendor/cortex/LICENSE) |
+| Everything else | Written for Savia2 | Mónica González Paz |
+
+The licence covers the code and the texts. The name Savia follows its [trademark policy](https://github.com/gonzalezpazmonica/savia/blob/main/TRADEMARK.md): you can say that your work is based on it, and a fork published as another product needs another name.
 
 ## Savia
 
@@ -14,7 +22,7 @@ Version 0.1.0 also carried an index of 2,751 Savia resources. It was removed in 
 
 ## Savia Cortex
 
-The data core comes from [Savia Cortex at revision 745db9e](https://github.com/gonzalezpazmonica/savia-cortex/tree/745db9eadbbe2218c49775869588b14169758c96). It is distributed with its [MIT licence](vendor/cortex/LICENSE), a [scope note](vendor/cortex/ORIGIN.md) and a digest list. The TypeScript sources are unchanged. It serves as the engine for working offline; newer editions are downloaded from its repository when you ask for it. Savia2 develops its read and maintenance adapter separately.
+The data core comes from [Savia Cortex at revision 745db9e](https://github.com/gonzalezpazmonica/savia-cortex/tree/745db9eadbbe2218c49775869588b14169758c96). It is distributed with its [MIT licence](vendor/cortex/LICENSE), a [scope note](vendor/cortex/ORIGIN.md) and a digest list. The TypeScript sources are unchanged. Only `package.json` was reduced. It serves as the engine for working offline; newer editions are downloaded from its repository when you ask for it. Savia2 develops its read and maintenance adapter separately.
 
 ## References
 

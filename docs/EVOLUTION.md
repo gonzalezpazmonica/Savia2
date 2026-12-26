@@ -8,8 +8,8 @@ On 26 December 2026 the catalogue merged semantic search and a typed graph. The 
 
 | Tie in 0.2 | Consequence | In 0.3 |
 |---|---|---|
-| It pinned the catalogue's client and stopped when it changed | Each improvement stopped the work until someone stepped in | Each edition is rehearsed and adopted if it meets the contract |
-| It pinned two files, and the new client runs four | The pin said less than it promised | Every file of code is pinned |
+| It pinned the catalogue's client and stopped when it changed | Each improvement stopped the work until someone stepped in | Each edition is rehearsed and adopted if it meets the contract, when you ask or once a day |
+| It pinned two files, and the new client runs four | The pin said less than it promised | Every file of code of the component is pinned. Its npm packages follow its lock file |
 | It carried a frozen copy of Cortex | No improvement of Cortex arrived | The copy is only the floor for working offline |
 | It knew the operations in advance | New tools were out of reach | Tools are asked of each component when they are needed |
 | Its profile depended on the folder, and memory on the model remembering | Moving the folder lost the thread | One profile per person, recall at every start and an outbox |

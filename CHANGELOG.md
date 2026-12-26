@@ -26,6 +26,11 @@ Savia2 now depends on what the catalogue and Cortex do, and no longer on their v
 
 - The pin of the catalogue's client covered two files of code. It covers all of them.
 
+### Documentation
+
+- README for people who do not know the project, [security notes](SECURITY.md) and [contribution guide](CONTRIBUTING.md).
+- The licence names the author, and the [notice](NOTICE.md) says which part comes from where.
+
 ## 0.2.0 · 2026-12-26
 
 ### Added
@@ -45,3 +50,7 @@ Savia2 now depends on what the catalogue and Cortex do, and no longer on their v
 ### Removed
 
 - The index of 2,751 Savia resources and `origen` commands. The catalogue holds 98 % of them with identical content, and can load them.
+
+## 0.1.0 · imported on 2026-12-26
+
+First edition, in Spanish: local Cortex, six Capabilities, tasks with review and an index of Savia. It is the first commit of this repository.

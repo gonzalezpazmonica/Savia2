@@ -31,7 +31,7 @@ The last row has no mechanical guarantee: a program cannot know what deserved to
 |---|---|---|---|
 | Search | Its own, literal and by relevance | Its own, hybrid if the dome is indexed | By words |
 | Add and correct | One transaction | One write per note, additions first | One write per note, additions first |
-| Withdrawing | The text is erased and cannot return from a backup | The note is emptied. Its Git history may keep it | The same |
+| Withdrawing | The text is erased, and restoring an older backup does not bring it back. The backup file still holds it | The note is emptied. Its Git history may keep it | The same |
 | Notes you wrote | — | Read, cited, never changed | Read, cited, never changed |
 | Needs | Node.js 22.16+ | The server | Nothing |
 

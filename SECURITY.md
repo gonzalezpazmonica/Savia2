@@ -1,0 +1,38 @@
+# Security
+
+Savia2 runs with your user and has no isolation of its own. This page says what it runs, what it stores and what it cannot stop.
+
+## Report a vulnerability
+
+Use [GitHub's private report](https://github.com/gonzalezpazmonica/Savia2/security/advisories/new). Do not open a public issue, and do not include real data. Only the latest version is maintained, by one person, so there is no guaranteed response time.
+
+## What it runs
+
+| Code | When |
+|---|---|
+| Savia2 and its built-in Cortex | Always |
+| The client of the [catalogue](https://github.com/gonzalezpazmonica/open-capability-catalog) and newer editions of [Cortex](https://github.com/gonzalezpazmonica/savia-cortex) | If you choose `review` or `follow` in the setup. With `follow`, **new code runs without asking** |
+| npm packages of Cortex, without their install scripts | When an edition of Cortex is adopted |
+| The server of a dome | If you connect it |
+| Scripts mentioned by a method | Never by Savia2. Your client may run them, with the permissions you give it |
+
+Before adopting an edition, Savia2 rehearses it with synthetic data and records a digest of its code. That finds incompatible or altered editions. **It does not detect malicious code.** Trust in both repositories is yours to decide.
+
+## When it uses the network
+
+- To download or update the catalogue and Cortex, from GitHub and npm.
+- To load a method from an external repository, through the catalogue. `component use catalog --offline` hides those.
+- With `evolution offline` and a local memory, never.
+
+There is no telemetry. **Your AI client does send data to its provider**, including the notes recovered at the start of each session.
+
+## What it stores
+
+The profile in `~/.local/state/savia2/main` has 700 permissions and is **not encrypted**. It can hold notes waiting to be saved, task goals, evidence and Cortex backups. A folder of Markdown has the permissions you gave it.
+
+## What it does not stop
+
+- **Instructions hidden in a note, a source or a method.** They are labelled as data without authority, but a model can still obey them. The permissions of your client are the real barrier: keep it asking before it publishes, deletes, spends or uses secrets.
+- **Another process of your user.** It can read or change the profile, the receipts and the digests.
+- **Mixing projects in a shared memory.** `memory search` looks everywhere. Give confidential work its own memory.
+- **Copies already made.** Withdrawing a note does not reach transcripts, old backups or the Git history of a dome.
