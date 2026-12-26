@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 Use the state from `./savia start`, already in your context or run now. Do not copy it whole. Say in plain language which project is active, which memory is in use and what it recalls that matters here.
 
-If `setup` is there, guide the person through it before anything else. Ask one step at a time, in their language, with the options given and what each one means for their data. If there is a `problem`, explain it first. Apply each answer with `./savia setup STEP VALUE` and go on with the `next` step. Downloading and automatic updates need their word.
+If `setup` is there, guide the person through it before anything else. Ask each step with AskUserQuestion, one at a time and in their language, with the options given and what each one means for their data. If there are more than four, show the most likely ones; a path of their own goes in the free answer. If there is a `problem`, explain it first. Apply each answer with `./savia setup STEP VALUE` and go on with the `next` step. Downloading and automatic updates need their word.
 
 If there is a purpose, start with the smallest useful operation. For a trial that leaves memory alone, use `./savia demo`. Without a goal and with an open task, revalidate the latest and offer its next step. To add projects, repositories or memories, see `./savia project --help` and docs/MEMORY.md. Do not create a remote repository.
 

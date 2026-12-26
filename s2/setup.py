@@ -75,12 +75,14 @@ def evolution_step():
     question = "How should Savia2 receive the improvements of the open catalogue and of Cortex?"
     options = [
         {
+            "value": "review",
+            "label": "Only when you ask, with ./savia component update (recommended)",
+        },
+        {
             "value": "follow",
             "label": "On their own: check once a day, rehearse each edition and adopt it if it "
-            "passes. Runs new code from those two repositories without asking (recommended if "
-            "you trust them)",
+            "passes. Runs new code from those two repositories without asking",
         },
-        {"value": "review", "label": "Only when you ask, with ./savia component update"},
         {"value": "offline", "label": "Never: built-in engine and six local methods, no network"},
     ]
     problem = read(home() / "setup.json", {}).get("problem")

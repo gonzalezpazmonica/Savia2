@@ -207,6 +207,7 @@ class Setup(Fresh):
 
     def test_resumes_at_the_step_that_is_missing(self):
         self.assertEqual(setup.progress()["steps_left"], 3)
+        self.assertEqual(setup.pending()[1]["options"][0]["value"], "review")
         for step, value in [
             ("memory", "dome:"),
             ("memory", "x"),

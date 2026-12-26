@@ -12,6 +12,7 @@ Savia2 now depends on what the catalogue and Cortex do, and no longer on their v
 - **Persistence.** An outbox keeps every note until the memory confirms it. A session hook recovers the memory at every start and after compacting.
 - **Learning.** Each review saves its outcome, and `cap show` returns it as `experience`.
 - **Projects** with several repositories and, if needed, their own memory. `open` starts Claude Code with all of them.
+- **Interactive questions** for every decision that belongs to the person.
 - **Setup assistant**, in the terminal and inside the client. It resumes, and reopens if something breaks.
 
 ### Changed

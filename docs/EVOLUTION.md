@@ -50,8 +50,8 @@ The last row is the limit. Savia2 has to change only when a component stops doin
 
 `./savia setup` asks once, and `./savia component policy` changes it.
 
-- **`follow`** checks once a day, in a separate process that the session never waits for. A daily check **runs new code from those repositories with your user, without asking**. The rehearsal finds incompatibility, not bad intentions. Choose it if you control or trust both repositories and protect their main branch.
-- **`review`** does the same only when you run `./savia component update`.
+- **`review`**, the recommended one, looks for new editions only when you run `./savia component update`.
+- **`follow`** does the same once a day, in a separate process that the session never waits for. It **runs new code from those repositories with your user, without asking**. The rehearsal finds incompatibility, not bad intentions. Choose it if you control or trust both repositories and protect their main branch.
 - **`offline`** uses the built-in engine and the six local methods, with no network.
 
 | Command | Use |

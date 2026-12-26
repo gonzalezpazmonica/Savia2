@@ -19,10 +19,10 @@ cd savia2
 The first time, `./savia` opens the setup assistant with three questions:
 
 1. **Where should your memory live?** It offers the Cortex and domes it finds, a new private space or a folder of Markdown.
-2. **How should improvements arrive?** On their own after a rehearsal, only when you ask, or never.
+2. **How should improvements arrive?** Only when you ask (recommended), on their own after a rehearsal, or never.
 3. **Which project will you start with?** One name, one or more repositories.
 
-You can leave at any point. It resumes at the step that is missing, and opens again if something breaks later. Inside Claude, Savia2 asks you the same questions in your language.
+You can leave at any point. It resumes at the step that is missing, and opens again if something breaks later. Inside Claude, Savia2 asks the same as interactive questions in your language, and does so with every later decision that is yours.
 
 ```bash
 ./savia open shop     # Claude Code with every repository of the project
