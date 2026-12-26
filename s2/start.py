@@ -6,7 +6,7 @@ import subprocess
 import sys
 import tempfile
 
-from . import brains, catalog, components, jobs, memory, open_catalog, projects, setup
+from . import brains, catalog, components, jobs, mcp, memory, open_catalog, projects, setup
 from . import transport as ct
 from .base import ROOT, VERSION, Stop, encode, home, need
 
@@ -37,41 +37,61 @@ def probe():
 
 
 def start():
-    """The whole context of a session in one step: what is missing, what is known, what is open."""
-    out = {"savia2": VERSION}
-    left = setup.pending()
+    """The whole context of a session in one step: what is missing, what is known, what is open.
+
+    Each part can fail on its own. The session always opens, with whatever is known.
+    """
+    out, problems = {"savia2": VERSION}, []
+
+    def part(work, *args):
+        try:
+            return work(*args)
+        except Stop as e:
+            problems.append(str(e))
+        except Exception as e:  # damaged data must not leave the person without a session
+            problems.append(f"{work.__name__}: unexpected {type(e).__name__}")
+        return None
+
+    mcp.PATIENCE = 8
+    left = part(setup.pending)
     if left:
         out["setup"] = {"complete": False, "steps_left": len(left), "next": left[0]}
-    project = projects.active()
+    project = part(projects.active)
     if project:
         out["project"] = {"name": project, "repos": projects.table()[project]["repos"]}
-    try:
-        if brains.table()["default"]:
-            waiting = memory.flush()
-            if waiting["waiting"] or waiting["delivered"]:
-                out["outbox"] = waiting
-        known = memory.recall()
-        failed = memory.daily_copies()
-        if failed:
-            out["backup_failed"] = failed
-        out["memory"] = {"name": brains.current(), "state": "available", **known}
-    except (Stop, OSError, ValueError, KeyError, subprocess.TimeoutExpired) as e:
-        reason = str(e) if isinstance(e, Stop) else "The memory did not answer."
-        out["memory"] = {"state": "blocked", "reason": reason}
-    out["catalogue"] = "available" if open_catalog.available() else "not_added"
-    out["open_tasks"] = jobs.pending()
-    adopted = components.news()
+    known = part(recovered, out)
+    out["memory"] = known or {"state": "blocked", "reason": problems.pop()}
+    out["catalogue"] = "available" if part(open_catalog.available) else "not_added"
+    out["open_tasks"] = part(jobs.pending) or []
+    lost = part(jobs.damaged)
+    if lost:
+        problems.append("Tasks that cannot be read: " + ", ".join(lost[:5]))
+    adopted = part(components.news)
     if adopted:
         out["improvements_adopted"] = adopted
-    refused = {
-        n: e["rejected"] for n, e in components.state()["in_use"].items() if e.get("rejected")
-    }
+    refused = part(components.refused)
     if refused:
         out["editions_not_adopted"] = refused
-    components.update_later()
+    part(components.update_later)
+    if problems:
+        out["problems"] = list(dict.fromkeys(problems))
     if os.getenv("ANTHROPIC_API_KEY"):
         out["warning"] = "ANTHROPIC_API_KEY is set. Check how your client bills."
     return out
+
+
+def recovered(out):
+    if brains.table()["default"]:
+        waiting = memory.flush()
+        if waiting["waiting"] or waiting["delivered"]:
+            out["outbox"] = waiting
+        # One wait is enough to know that it does not answer.
+        need("reason" not in waiting, waiting.get("reason", ""))
+    known = memory.recall()
+    failed = memory.daily_copies()
+    if failed:
+        out["backup_failed"] = failed
+    return {"name": brains.current(), "state": "available", **known}
 
 
 def hook(event):
@@ -88,7 +108,7 @@ def hook(event):
 def quiet(value):
     try:
         return value()
-    except Stop:
+    except Exception:
         return None
 
 
@@ -104,14 +124,19 @@ def doctor():
     for check in (check_methods, ct.verify_builtin, projects.table, components.status):
         try:
             check()
-        except Stop as e:
-            problems.append(str(e))
+        except Exception as e:
+            problems.append(
+                str(e) if isinstance(e, Stop) else f"{type(e).__name__} in private files"
+            )
+    lost = quiet(jobs.damaged)
+    if lost:
+        problems.append("Tasks that cannot be read: " + ", ".join(lost[:5]))
     try:
         state = ct.status(ct.configuration())
-    except (Stop, OSError, ValueError, subprocess.TimeoutExpired) as e:
+    except Exception as e:
         reason = str(e) if isinstance(e, Stop) else "It did not answer."
         state = {"state": "blocked", "reason": reason}
-    left = setup.pending()
+    left = quiet(setup.pending) or []
     return {
         "savia2": VERSION,
         "setup": "complete" if not left else "pending: " + ", ".join(s["step"] for s in left),

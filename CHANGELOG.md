@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.3.2 · 2026-12-26
+
+Found by attacking 0.3.1 with damaged files, hostile servers, planted code and random arguments. [What was tried](docs/VERIFICATION.md#attacks). Update if you use `component use --url` or a copy of the catalogue that others can write to.
+
+### Security
+
+- An address given to `component use --url` could be read by Git as an option and run a command. Only `https`, `ssh` and local files are accepted now.
+- Compiled Python planted in a copy of the catalogue ran without being noticed. It is ignored now.
+- The digest of an edition covers every file next to its code, subfolders included.
+- Notes with invisible letters or marks that reverse the order of the text are refused, because they can hide instructions.
+
+### Fixed
+
+- A memory server that never stops talking, or never reads, blocked Savia2 for good. Every wait has an end now, shorter at the start of a session.
+- Unexpected answers from a server, and private files with the wrong content, stopped the session. It always opens now, and says what is wrong.
+- A note is kept even if the configuration is damaged. It reaches its project when that is repaired.
+- A damaged task or waiting note no longer hides the rest.
+- An update cut halfway could stop all later updates.
+- Emoji made of several parts, such as 👩‍💻, were refused.
+- A pipe inside the folder of a dome blocked every search.
+- Cortex could not be copied if the path of the profile had `?`, `#` or `%`.
+
 ## 0.3.1 · 2026-12-26
 
 Found by testing 0.3.0 in an isolated container, with made-up data. [What was tried](docs/VERIFICATION.md#rehearsal-in-a-container).

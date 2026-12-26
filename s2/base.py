@@ -7,12 +7,13 @@ import os
 import re
 import sys
 import tempfile
+import unicodedata
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "0.3.1"
+VERSION = "0.3.2"
 
 
 def sha(blob):
@@ -39,6 +40,10 @@ class Refused(Stop):
     """The destination answered and said no. Trying again later would not help."""
 
 
+class Damaged(Stop):
+    """A private file that cannot be used. The setup sets it aside."""
+
+
 def need(condition, why):
     if not condition:
         raise Stop(why)
@@ -52,11 +57,27 @@ def name(value):
     return value
 
 
+# Marks that change the order of what is seen, so that a text reads as something else.
+REORDER = set("\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
+
+
+# Invisible letters can hide an instruction. Their only honest use is inside some flags.
+FLAG = re.compile("\U0001f3f4[\U000e0020-\U000e007e]{1,8}\U000e007f")
+
+
+def visible(s):
+    return not any(
+        (c not in "\t\n\r" and unicodedata.category(c) in ("Cc", "Cs"))
+        or c in REORDER
+        or "\U000e0000" <= c <= "\U000e007f"
+        for c in FLAG.sub("", s)
+    )
+
+
 def line(s, limit=500):
+    """Any language, emoji and typographic space. No control characters or hidden text."""
     need(
-        isinstance(s, str)
-        and 0 < len(s.strip()) <= limit
-        and all(c.isprintable() or c in "\t\n\r" for c in s),
+        isinstance(s, str) and 0 < len(s.strip()) <= limit and visible(s),
         "Text is empty, too long or has control characters.",
     )
     return s.strip()
@@ -123,14 +144,19 @@ def private(path):
     return path
 
 
-def read(path, default=None):
+def read(path, default=None, keys=()):
+    """A private JSON file. With `keys`, an object that has them, or it is damaged."""
     private(path)
     if not path.exists():
         return default
     try:
-        return parse(path.read_bytes())
-    except (ValueError, Stop):
-        raise Stop(f"The private file {path.name} is damaged. Run ./savia setup.") from None
+        data = parse(path.read_bytes())
+        if keys or type(default) is dict:
+            need(type(data) is dict and set(keys) <= set(data), "Unexpected content.")
+        return data
+    except (ValueError, OSError, RecursionError, Stop):
+        why = f"The private file {path.name} is damaged. Run ./savia setup."
+        raise Damaged(why) from None
 
 
 def save(path, data):

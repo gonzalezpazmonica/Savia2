@@ -14,7 +14,7 @@ from s2 import catalog as cat
 from s2 import components, start
 from s2 import jobs as j
 from s2 import open_catalog as oc
-from s2.base import Stop
+from s2.base import Stop, home
 
 # Same commands and output shape as the catalogue's client. The real one is tested below.
 STUB = '''"""Synthetic client."""
@@ -315,6 +315,28 @@ class Managed(Clone):
             self.assertFalse(components.update_later())
         self.assertEqual(run.call_count, 1)
         self.assertEqual(run.call_args.args[0][-2:], ["component", "update"])
+
+    def test_an_edition_adopted_by_031_goes_on(self):
+        self.repo.joinpath("tools/part").mkdir()
+        self.repo.joinpath("tools/part/one.py").write_text("")
+        self.publish()
+        components.update()
+        entry = components.state()["in_use"]["catalog"]
+        old = components.pin("catalog", Path(entry["path"]), components.BEFORE_032["catalog"])
+        self.assertNotEqual(old, entry["pin"])
+        components.update_state(lambda d: d["in_use"]["catalog"].update(pin=old, whole=None))
+        self.assertTrue(cat.search("parsley")["results"])
+        self.assertEqual(components.state()["in_use"]["catalog"]["pin"], entry["pin"])
+
+    def test_a_cut_download_does_not_stop_the_next_ones(self):
+        lock = home() / "components/catalog/repo/shallow.lock"
+        lock.touch()
+        os.utime(lock, (1, 1))
+        self.caps.append(card("new-method"))
+        self.write("new-method", "New.")
+        self.index()
+        self.publish()
+        self.assertTrue(components.update()["catalog"]["updated"])
 
 
 PLACES = [os.environ.get("SAVIA2_CATALOG") or Path.home() / "capability-catalog"]

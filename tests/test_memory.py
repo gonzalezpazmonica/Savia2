@@ -356,7 +356,7 @@ class Setup(Fresh):
             [str(ROOT / "savia"), "start", "--hook"], capture_output=True, input=b""
         )
         self.assertEqual(out.returncode, 0)
-        self.assertIn(b"savia doctor", out.stdout)
+        self.assertIn(b"700 permissions", out.stdout)
 
 
 class Projects(Fresh):
