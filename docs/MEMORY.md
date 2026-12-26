@@ -62,7 +62,7 @@ A note holds one claim that can be corrected on its own, the minimum sufficient 
 
 | Operation | Contract |
 |---|---|
-| `recall [TEXT]` | Notes of the project, and those relevant to the text. About 1,600 characters in all |
+| `recall [TEXT]` | Without text, the decisions, preferences and lessons of the project, and its latest notes. With text, what matches it; if nothing does, `matched` is false and you get the former. About 1,600 characters |
 | `save --source REF [--kind KIND] [--date UTC]` | UTF-8 text from standard input, up to 65,536 bytes. Kinds: decision, lesson, preference, fact, hypothesis |
 | `batch` | JSON list of up to ten notes with `text`, `source` and optional `date` and `kind` |
 | `search TEXT`, `find TEXT` | Literal and by relevance. References only, up to five. No results does not prove absence |
@@ -71,6 +71,7 @@ A note holds one claim that can be corrected on its own, the minimum sufficient 
 | `withdraw ID --version N --reason TEXT` | Checked withdrawal. There is no way to force a version |
 | `impact ID`, `maintenance` | Tasks to review, unconfirmed operations and what is waiting |
 | `flush` | Deliver now what is waiting |
+| `backup`, `restore [COPY]` | Make a copy now, or recover one. By default, the latest |
 
 Use short, opaque values for source and reason: they can appear in the process list. The AI client may keep commands, output and conversations, so do not show the model what must stay local.
 
@@ -79,6 +80,7 @@ Use short, opaque values for source and reason: they can appear in the process l
 - **`queued`**: the note is safe in the private profile. The reason says what to fix, and the next start delivers it.
 - **A `.refused` file in `outbox`**: the memory said no, for instance because that text had been withdrawn. It is kept for you to decide. Do not reword a text to dodge a withdrawal.
 - **`correct` or `withdraw` with an unknown result**: repeat the **same** request, with `--reconcile`.
+- **The database is damaged**: `./savia memory restore` recovers the latest copy. The current files are set aside, what you withdrew after the copy stays withdrawn, and the answer says how many operations came later. Only for the Cortex that Savia2 keeps; one of your own has its own procedure.
 - **The setup reopens at the memory step**: the database, its identity or the dome is not where it was. Recover it, or connect it at its new path. Savia2 never creates an empty one in its place.
 
 Verification compares text, provenance, moment and version. It does not certify that the content is true. A withdrawal does not purge clients, transcripts, old backups or assignments already handed out.
@@ -87,7 +89,9 @@ Verification compares text, provenance, moment and version. It does not certify 
 
 It is in `~/.local/state/savia2/main`, or in `$SAVIA2_HOME`, with 700 permissions and outside Git. It no longer depends on the folder of the project, so another copy of Savia2 finds the same memory.
 
-`./savia memory backup` writes a native Cortex bundle, checks its seal and reports the withdrawal mark. It is not encrypted. Recovery also needs the current journal `<database>.withdrawn`, its mirror and the withdrawal key: follow [Cortex's recovery procedure](https://github.com/gonzalezpazmonica/savia-cortex) against a trial destination. A dome is backed up with its own tools.
+**Copies.** Once a day, the first session copies the Cortex that Savia2 keeps, if it has changed, and holds the last seven in `backups`. It also makes one before changing the engine. They stay on the same disk and are not encrypted, and **a note you withdraw remains in earlier copies for up to seven copies**. Delete them if it must not. For a disk that fails, take copies elsewhere.
+
+`./savia memory backup` makes one at any time, in the native format of Cortex and with its seal checked. Over the limit of that format, 4,096 notes or 8 MiB, it copies the database file. To recover it on another computer you also need the current journal `<database>.withdrawn`, its mirror and the withdrawal key: follow [Cortex's recovery procedure](https://github.com/gonzalezpazmonica/savia-cortex) against a trial destination. A dome is backed up with its own tools.
 
 ## Coming from 0.2
 

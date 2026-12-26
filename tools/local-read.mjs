@@ -25,7 +25,7 @@ try {
         if (!['search','find'].includes(op)) throw {code:'INVALID_INPUT'}
         return run(op, {query, limit:args.limit}).hits.map(h => h.record_id)
       })
-      return {records:[...new Set(ids)].map(record_id => run('get', {record_id}))}
+      return {records:[...new Set(ids)].map(record_id => run('get', {record_id})), capacity:run('status', {}).backup}
     }
     const result = action === 'recall' ? recall() :
       action === 'get' ? args.map(a => run('get', a)) : run(action, args)

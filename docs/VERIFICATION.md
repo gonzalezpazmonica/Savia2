@@ -1,10 +1,10 @@
-# Verification of Savia2 0.3.0
+# Verification of Savia2 0.3.1
 
 ## What was checked
 
 | Check | Method and scope |
 |---|---|
-| CLI and modules | 79 tests on Linux with synthetic data, locally on Python 3.13 and Node.js 22.24. [CI](../.github/workflows/test.yml) repeats them on Python 3.10 and 3.13, with Node.js 22 and 24 |
+| CLI and modules | 89 tests on Linux with synthetic data, locally on Python 3.13 and Node.js 22.24. [CI](../.github/workflows/test.yml) repeats them on Python 3.10 and 3.13, with Node.js 22 and 24 |
 | Do the tests notice? | Five faults were introduced on purpose. Four were caught; the fifth showed a missing test, now written |
 | The case that led to 0.3 | The edition of the catalogue that blocked 0.2 (35c61b4b, semantic search) was adopted by 0.3 |
 | Cortex that evolves | On a copy of 745db9e: an internal rename moved reading to its MCP server; a broken edition was refused and saving went on; a later fix was adopted |
@@ -15,6 +15,27 @@
 | Claude Code | Version 2.1.358 against a local server with made-up answers. The instructions and the output of the session hook reached the model |
 
 **Not checked:** the answers of a real model, whether it saves everything that deserves it, whether a method of the catalogue improves the result, a dome indexed with embeddings, interactive consent in your installation, and the real cost of a subscription.
+
+## Rehearsal in a container
+
+The published 0.3.0 was installed from the README in an empty container: a user without privileges, no system capabilities, read-only system files and, after the download, no network. All data were made up.
+
+| What was tried | 0.3.0 | 0.3.1 |
+|---|---|---|
+| Install and set up, with downloads | 10 s | The same |
+| 25 sessions saving at once | 25 saved, none repeated | The same |
+| 15 processes killed while saving | None lost, none repeated | The same |
+| Full disk, no Node, no Git, moved folder, network that hangs | It goes on or says what is missing. What was being saved waits | The same |
+| Hostile text, with commands and instructions | Saved as text, nothing ran | The same |
+| 1,500 notes | A session starts in 0.2 s | The same |
+| Decisions among recent noise | **Hidden** | First |
+| Text with the label of another project | **Entered it** | Stays in its own |
+| Damaged database | **Lost** | Recovered from the daily copy |
+| Damaged configuration | **Every command failed without explaining it** | Named and set aside |
+| More than 4,096 notes | **No backup and no new engine** | Both |
+| Altered method in the catalogue | **Served** | Refused |
+
+One limit belongs to Cortex: its search compares beginnings of words, so asking for “despliegue” does not find “desplegamos”. With no match, Savia2 returns the main decisions instead.
 
 ## Repeat it
 

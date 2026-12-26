@@ -51,6 +51,9 @@ def start():
             if waiting["waiting"] or waiting["delivered"]:
                 out["outbox"] = waiting
         known = memory.recall()
+        failed = memory.daily_copies()
+        if failed:
+            out["backup_failed"] = failed
         out["memory"] = {"name": brains.current(), "state": "available", **known}
     except (Stop, OSError, ValueError, KeyError, subprocess.TimeoutExpired) as e:
         reason = str(e) if isinstance(e, Stop) else "The memory did not answer."
@@ -82,12 +85,27 @@ def hook(event):
         )
 
 
-def doctor():
-    node = probe()
+def quiet(value):
+    try:
+        return value()
+    except Stop:
+        return None
+
+
+def check_methods():
     db = catalog.registry()
     for item in catalog.browse():
         catalog.live(item["id"], db)
-    ct.verify_builtin()
+
+
+def doctor():
+    node = probe()
+    problems = []
+    for check in (check_methods, ct.verify_builtin, projects.table, components.status):
+        try:
+            check()
+        except Stop as e:
+            problems.append(str(e))
     try:
         state = ct.status(ct.configuration())
     except (Stop, OSError, ValueError, subprocess.TimeoutExpired) as e:
@@ -98,8 +116,9 @@ def doctor():
         "savia2": VERSION,
         "setup": "complete" if not left else "pending: " + ", ".join(s["step"] for s in left),
         "memory": state,
-        "components": components.status(),
-        "projects": len(projects.table()),
+        "problems": problems,
+        "components": quiet(components.status),
+        "projects": quiet(lambda: len(projects.table())),
         "python": sys.version.split()[0],
         "node_with_fts5": node,
         "git": bool(shutil.which("git")),
@@ -107,7 +126,6 @@ def doctor():
         "claude_in_path": bool(shutil.which("claude")),
         "private_state": str(home()),
         "instruction_bytes": (ROOT / "CLAUDE.md").stat().st_size,
-        "digests_checked": True,
     }
 
 

@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 
 
 def sha(blob):
@@ -125,7 +125,12 @@ def private(path):
 
 def read(path, default=None):
     private(path)
-    return parse(path.read_bytes()) if path.exists() else default
+    if not path.exists():
+        return default
+    try:
+        return parse(path.read_bytes())
+    except (ValueError, Stop):
+        raise Stop(f"The private file {path.name} is damaged. Run ./savia setup.") from None
 
 
 def save(path, data):

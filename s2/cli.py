@@ -236,6 +236,13 @@ def cortex(branch):
         lambda a: jobs.maintenance(),
     )
     add(c, "backup", "Export a private local bundle, unencrypted.", lambda a: memory.backup())
+    p = add(
+        c,
+        "restore",
+        "Recover the Cortex kept by Savia2 from a copy. Sets the current files aside.",
+        lambda a: memory.restore(a.file),
+    )
+    p.add_argument("file", nargs="?", help="Name of a copy. By default, the latest")
 
 
 def capabilities(branch):

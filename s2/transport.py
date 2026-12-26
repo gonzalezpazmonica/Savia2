@@ -142,7 +142,7 @@ def settle(name, entry, using=None):
     return cfg
 
 
-def own(name, using=None):
+def own(name, using=None, check=True):
     d = private(home() / "cortex" if name == "main" else home() / "brains" / name)
     cfg = {
         "kind": "own",
@@ -154,6 +154,8 @@ def own(name, using=None):
         "scope": sha(encode(OWN)),
         **(using or engine()),
     }
+    if not check:
+        return cfg
     s, db = map(Path, paths(cfg))
     created = (d / ".created").exists()
     need(
@@ -217,9 +219,19 @@ def safe_code(raw):
     )
 
 
+# What a person can do about the codes that need them.
+ADVICE = {
+    "ERR_SQLITE_ERROR": "The database cannot be read. Run ./savia memory restore.",
+    "UNAVAILABLE": "If it goes on, ./savia memory restore recovers the latest copy.",
+    "LIMIT_EXCEEDED": "Over the limit of Cortex. See ./savia memory status.",
+    "IDENTITY_EXPIRED": "Its identity has expired. Renew scope.json and connect it again.",
+}
+
+
 def fail(raw):
     code = safe_code(raw)
-    raise (Refused if code in FINAL else Stop)("Cortex · " + code)
+    text = f"Cortex · {code}" + (f". {ADVICE[code]}" if code in ADVICE else "")
+    raise (Refused if code in FINAL else Stop)(text)
 
 
 def invoke(cfg, op, args):
@@ -265,6 +277,18 @@ def invoke(cfg, op, args):
         fail(error)
     need(len(proc.stdout) < 12 * 1024 * 1024, "Unexpected Cortex output.")
     return parse(proc.stdout), warnings
+
+
+def restore(cfg, bundle, watermark):
+    proc = subprocess.run(
+        [*node(), str(Path(cfg["repo"]) / "src/cli.ts"), "restore", *paths(cfg)],
+        input=bundle,
+        capture_output=True,
+        env={**environment(cfg), "CORTEX_WITHDRAWAL_WATERMARK": watermark},
+        cwd=cfg["repo"],
+        timeout=60,
+    )
+    need(proc.returncode == 0, "Cortex refused the copy. Your files were left as they were.")
 
 
 def server(cfg):

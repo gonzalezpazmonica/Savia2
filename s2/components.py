@@ -217,7 +217,8 @@ def bring(name, entry, url, offline, insist):
     target, store = base / commit[:12], base / "repo"
     same = entry.get("source") == "managed" and entry.get("commit") == commit
     same = same and entry.get("offline", False) == offline
-    if same and target.is_dir() and pin(name, target) == entry["pin"]:
+    whole = target.is_dir() and git("-C", target, "diff", "--quiet", "HEAD") is not None
+    if same and whole and pin(name, target) == entry["pin"]:
         update_state(lambda d: d["in_use"][name].update(checked=time.time(), url=url))
         return {"updated": False, "edition": commit[:8]}
     # Naming a source again is a new decision; until then a discarded edition stays out.

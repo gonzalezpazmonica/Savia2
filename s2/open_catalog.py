@@ -43,7 +43,24 @@ def inside(repo, relative):
 def connected():
     entry = components.ready("catalog")
     need(entry, "No open catalogue in use. Run " + SETUP + ".")
-    return {"repo": entry["path"], "offline": bool(entry.get("offline"))}
+    return {
+        "repo": entry["path"],
+        "offline": bool(entry.get("offline")),
+        "managed": entry["source"] == "managed",
+    }
+
+
+def intact(cfg, *paths):
+    """The text of an adopted edition is the one its commit has, not only its code."""
+    if cfg.get("managed"):
+        same = components.git(
+            "-C", cfg["repo"], "diff", "--quiet", "HEAD", "--", *paths, seconds=30
+        )
+        need(
+            same is not None,
+            "The adopted edition of the catalogue was altered. "
+            "Run ./savia component update catalog.",
+        )
 
 
 def cards(cfg):
@@ -133,8 +150,11 @@ def card(ident):
     return cfg, known[ident]
 
 
-def fingerprint(cfg, c):
+def fingerprint(cfg, c, check=False):
     """What a mandate depends on: the declaration that sets scope and effects, and every file."""
+    if check:
+        shared = [f"shared/savia/{f}" for f in c["entries"]] if c.get("origin") else []
+        intact(cfg, "index.json", "sources", c["path"], *(shared if not c.get("remote") else []))
     repo = Path(cfg["repo"])
     if c.get("remote"):
         need(re.fullmatch(r"[\w.+-]+", c["remote"]), "Unexpected source name.")
@@ -170,7 +190,7 @@ def resolve(ident, text=False, arguments=""):
         },
         "origin": origin(c),
         "description": c["purpose"],
-        "digest": fingerprint(cfg, c),
+        "digest": fingerprint(cfg, c, check=True),
     }
     if text:
         need(c["kind"] != "guard", "This is an executable guardrail, not a method to load.")
