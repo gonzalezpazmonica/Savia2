@@ -13,7 +13,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from . import brains, brief, memory, projects
+from . import brains, brief, memory, open_catalog, projects
 from . import transport as ct
 from .base import (
     Damaged,
@@ -188,9 +188,89 @@ def settle(rec, where=None):
     }
 
 
+def available(ident):
+    """A tool of the catalogue in use, or None if this edition no longer offers it."""
+    cfg = open_catalog.connected()
+    return cfg, open_catalog.tools(cfg).get(ident)
+
+
+def bring(ident, digest=None):
+    """Take a tool from the catalogue. First its card; it is kept with the digest of that card."""
+    cfg, card = available(name(ident))
+    need(card, "The catalogue has no such tool.")
+    code, expected, files = open_catalog.program(cfg, card)
+    whole = card["tool"]["sha256"]
+    if digest is None:
+        return {
+            "name": ident,
+            "does": card["purpose"],
+            "usage": line(card["tool"]["usage"], 300),
+            "code": str(Path(cfg["repo"]) / card["path"] / card["tool"]["file"]),
+            "lines": code.count("\n"),
+            "next": bringing(card),
+        }
+    need(
+        len(digest) >= DIGITS and whole.startswith(digest),
+        "It is not the edition that was shown. Ask again with ./savia tool bring.",
+    )
+    path = folder(None) / (ident + ".json")
+    old = read(path) if path.exists() else {}
+    need(type(old) is not dict or not old or old.get("origin"), "You have a tool of that name.")
+    need(len(code.encode()) <= LIMIT, "The tool is too large.")
+    rec = {
+        "name": ident,
+        "does": line(card["purpose"].split(". ")[0], 300),
+        "script": code,
+        "digest": whole,
+        "changes": False,
+        "sample": card["tool"]["sample"],
+        "project": None,
+        "usage": line(card["tool"]["usage"], 300),
+        "origin": {"id": card["id"], "version": card["version"]},
+    }
+    # In a copy of its sample, and against the output its author published.
+    with tempfile.TemporaryDirectory(prefix="savia2-") as d:
+        for relative, data in files.items():
+            target = Path(d) / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+        for _ in range(2):
+            need(
+                execute(rec, rec["sample"], d) == (0, expected),
+                "It does not give the output it promises on this computer. It is not kept.",
+            )
+    with lock():
+        save(path, {**rec, "proof": sha(expected), "kept": utc()})
+    return {"tool": ident, "version": card["version"], "rehearsed": True, "use": usage(rec)}
+
+
+DIGITS = 16
+
+
+def bringing(card):
+    return f"./savia tool bring {card['id']} --digest {card['tool']['sha256'][:DIGITS]}"
+
+
+def news(rec, offered):
+    """What the catalogue says now of a tool that came from it."""
+    card = offered.get(rec["origin"]["id"])
+    if card is None:
+        return {"withdrawn": True}
+    return {} if card["tool"]["sha256"] == rec["digest"] else {"newer": bringing(card)}
+
+
+def offered():
+    """Tools of the catalogue in use. None if there is no catalogue, or it does not answer."""
+    try:
+        return open_catalog.tools(open_catalog.connected()) if open_catalog.available() else None
+    except (Stop, OSError, ValueError, KeyError, TypeError):
+        return None
+
+
 def usage(rec):
     tail = " --write" if rec["changes"] else ""
-    return f"./savia tool use {rec['name']}{tail}" + (" -- ARGS" if rec["sample"] else "")
+    args = rec.get("usage") or ("ARGS" if rec["sample"] else "")
+    return f"./savia tool use {rec['name']}{tail}" + (f" -- {args}" if args else "")
 
 
 def mark(project, ident=""):
@@ -271,6 +351,12 @@ def recover(ident, digest=None, where=None):
 def use(ident, args=(), write=False, where=None, extra=b""):
     project = projects.active()
     rec = get(ident, project)
+    if rec.get("origin"):
+        now = offered()
+        need(
+            now is None or rec["origin"]["id"] in now,
+            "The catalogue has withdrawn this tool. See ./savia tool drop.",
+        )
     need(write or not rec["changes"], "This tool changes things. Add --write if you may.")
     code, raw = execute(rec, list(args), place(rec["project"] or project, where), extra)
     brief.count("tool", name=ident)
@@ -282,13 +368,22 @@ def show(ident):
 
 
 def listing():
-    project = projects.active()
+    project, catalogue = projects.active(), offered()
     out = {
         "tools": [
-            {"name": r["name"], "does": r["does"], "project": r["project"], "use": usage(r)}
+            {
+                "name": r["name"],
+                "does": r["does"],
+                "project": r["project"],
+                "use": usage(r),
+                **(news(r, catalogue) if r.get("origin") and catalogue is not None else {}),
+            }
             for r in table(project).values()
         ]
     }
+    more = sorted(set(catalogue or ()) - {r["name"] for r in out["tools"]})
+    if more:
+        out["in_catalogue"] = more[:40]
     try:
         away = elsewhere(project)
     except (Stop, OSError, ValueError, subprocess.TimeoutExpired):

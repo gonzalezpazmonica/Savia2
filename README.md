@@ -8,7 +8,7 @@
 
 ## What it is for
 
-- **You pay a model for what a program can do.** Savia2 looks first for a tool, a task of the project or an installed program. What a model solves once with a script is kept, and next time it is free.
+- **You pay a model for what a program can do.** Savia2 looks first for a tool of yours or of the catalogue, a task of the project or an installed program. What a model solves once with a script is kept, and next time it is free.
 - **You start each session from zero.** Savia2 recovers what is known about the project: decisions, corrections and lessons, with source and date.
 - **You change model or client.** The memory and the methods are yours, in files on your computer.
 - **You delegate and cannot tell if it is right.** Each assignment has criteria, a separate reviewer and evidence tied to the exact file. If a source changes, the conclusion stops being valid.

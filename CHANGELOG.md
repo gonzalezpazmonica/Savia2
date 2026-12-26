@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.0 · 2026-12-26
+
+### Added
+
+- **Tools of the catalogue.** `how` offers them and `tool bring` keeps them, after checking that they give the exact output their author published. New ones arrive with each edition of the catalogue, without changing Savia2. [How it works](docs/TOOLS.md#bring-one-from-the-catalogue).
+- `how` and `tool list` say when a tool of the catalogue has a newer edition, and `tool use` stops if it was withdrawn.
+
+### Fixed
+
+- `tool use NAME --write` and `--where` were not understood after the name, although the help asked for them there. Tools kept with `--changes` could not be used from the terminal.
+
 ## 0.4.0 · 2026-12-26
 
 **Burning tokens is the last resort.** The AI orchestrates and deterministic tools solve. [How it works](docs/TOOLS.md).

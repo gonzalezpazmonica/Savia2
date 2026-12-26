@@ -14,7 +14,7 @@ Use [GitHub's private report](https://github.com/gonzalezpazmonica/Savia2/securi
 | The client of the [catalogue](https://github.com/gonzalezpazmonica/open-capability-catalog) and newer editions of [Cortex](https://github.com/gonzalezpazmonica/savia-cortex) | If you choose `review` or `follow` in the setup. With `follow`, **new code runs without asking** |
 | npm packages of Cortex, without their install scripts | When an edition of Cortex is adopted |
 | The server of a dome | If you connect it |
-| Tools you keep with `tool keep` | When they are rehearsed, used or chosen as a check. The client asks you before keeping one, before recovering one from the memory and at each use of one that changes things |
+| Tools you keep with `tool keep`, or bring from the catalogue with `tool bring` | When they are rehearsed, used or chosen as a check. The client asks you before keeping one, before recovering one from the memory and at each use of one that changes things |
 | Scripts mentioned by a method | Never by Savia2. Your client may run them, with the permissions you give it |
 
 Before adopting an edition, Savia2 rehearses it with synthetic data and records a digest of its code. That finds incompatible or altered editions. **It does not detect malicious code.** Trust in both repositories is yours to decide.

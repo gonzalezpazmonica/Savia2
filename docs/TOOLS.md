@@ -9,10 +9,11 @@ So in Savia2 the model orchestrates and tools solve. It goes down this ladder, a
 | 1. What is known | Your memory | A short reading |
 | 2. A tool of yours | Kept by Savia2 | None beyond the call |
 | 3. A task of the project | `package.json`, Makefile, justfile, `scripts/`, .NET, Rust, Go, Java | None beyond the call |
-| 4. A program | What is installed: `rg`, `jq`, `git`… | None beyond the call |
-| 5. A new tool | The model writes a small script, once | It becomes step 2 |
-| 6. A method | [The catalogue](CATALOG.md), for what needs judgement | The model thinks |
-| 7. Another model | [A mandate](DELEGATION.md) with a budget | A whole assignment |
+| 4. A tool of the catalogue | [Ready to bring](#bring-one-from-the-catalogue), and then it is step 2 | One approval |
+| 5. A program | What is installed: `rg`, `jq`, `git`… | None beyond the call |
+| 6. A new tool | The model writes a small script, once | It becomes step 2 |
+| 7. A method | [The catalogue](CATALOG.md), for what needs judgement | The model thinks |
+| 8. Another model | [A mandate](DELEGATION.md) with a budget | A whole assignment |
 
 ## Find the way
 
@@ -20,7 +21,22 @@ So in Savia2 the model orchestrates and tools solve. It goes down this ladder, a
 ./savia how "count open orders"
 ```
 
-It answers without a model: in 0.2 s if a tool is found, and in about 1.8 s if it has to search the catalogue. The project is read as data: nothing runs until your client allows the command. It compares words, so name the task briefly and in English.
+It answers without a model: in about 0.6 s with the catalogue in use, and in 1.8 s if nothing fits and it has to search by meaning. The project is read as data: nothing runs until your client allows the command. It compares words, so name the task briefly. English works everywhere; tools of the catalogue are also found in Spanish.
+
+## Bring one from the catalogue
+
+The [Open Capability Catalog](https://github.com/gonzalezpazmonica/open-capability-catalog#tools-answers-without-a-model) also carries tools: SQL over CSV and JSON files, the outline of a source file, the patterns of a log, the failures of a test run, broken links, secrets and more. `how` offers the one that fits:
+
+```bash
+./savia how "total by month from a csv"
+./savia tool bring query-table                  # what it does, its usage and where its code is
+./savia tool bring query-table --digest HASH    # rehearse it and keep it, as `how` prints it
+./savia tool use query-table -- "SELECT shop, sum(units) FROM sales GROUP BY 1" sales.csv
+```
+
+It is kept only if it gives on your computer, twice, the exact output its author published. Claude Code asks you, once, and it then serves every project. It is not copied to your memory, because the catalogue already keeps it.
+
+New tools reach Savia2 with each edition of the catalogue, without changing Savia2. If one you use has a newer edition, `how` and `tool list` say so and you decide. If the catalogue withdraws it, it stops running here.
 
 ## Keep what worked
 
@@ -32,7 +48,7 @@ The first time, a problem may need a model that writes a script. The second time
 ```
 
 - **It is rehearsed.** It runs twice with the sample. If it fails, gives two different answers or changes the repository, it is not kept.
-- **You approve it once.** Claude Code asks you before `tool keep`, whatever else you have allowed. From then on, what runs is that exact text.
+- **You approve it once.** Claude Code asks you before `tool keep` and `tool bring`, whatever else you have allowed. From then on, what runs is that exact text.
 - **It works anywhere.** The script is saved in the memory of its project. On another computer, `how` finds it and `tool recover` shows it before keeping it.
 - **It stays in its project.** Use `--shared` for all of them.
 - **If it changes something**, keep it with `--changes`. It is not rehearsed, and every use needs `--write` and your permission.

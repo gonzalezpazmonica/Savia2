@@ -8,12 +8,13 @@ import unittest
 from unittest.mock import patch
 
 from test_memory import needs_node
+from test_open_catalog import Clone, card
 from test_savia import Fresh
 
 from s2 import brief, kept, projects, setup, start, ways
 from s2 import jobs as j
 from s2 import memory as mem
-from s2.base import ROOT, Stop, home, read, save
+from s2.base import ROOT, Stop, home, read, save, sha
 
 ROWS = """#!/usr/bin/env python3
 import csv, sys
@@ -97,6 +98,9 @@ class Kept(Bench):
         self.assertFalse(out["rehearsed"])
         self.assertFalse((self.repo / "new.txt").exists())
         self.assertRaises(Stop, kept.use, "note")
+        self.cli("tool", "use", "note", rc=2)
+        self.assertTrue(self.cli("tool", "use", "note", "--write")["passed"])
+        (self.repo / "new.txt").unlink()
         self.assertTrue(kept.use("note", write=True)["passed"])
         self.assertTrue((self.repo / "new.txt").exists())
 
@@ -170,6 +174,113 @@ class Kept(Bench):
 class KeptInCortex(Kept):
     def choose(self):
         setup.answer("memory", "own")
+
+
+DOUBLE = """#!/usr/bin/env python3
+import sys
+print(open(sys.argv[1]).read().strip() * 2)
+"""
+
+
+class Catalogue(Clone):
+    """A tool of the catalogue: found, rehearsed against its author's output, kept and followed."""
+
+    def setUp(self):
+        super().setUp()
+        (self.root / "dome").mkdir()
+        setup.answer("memory", f"dome:{self.root / 'dome'}")
+        self.tool(DOUBLE)
+        self.connect(policy="follow")
+
+    def tool(self, code, expected="abab\n", **extra):
+        ident = "double-text"
+        folder = self.repo / "capabilities/x/y" / ident
+        (folder / "sample").mkdir(parents=True, exist_ok=True)
+        for f, body in {"tool.py": code, "expected.txt": expected, "sample/in.txt": "ab"}.items():
+            (folder / f).write_text(body)
+        row = {
+            "usage": "FILE",
+            "sample": ["in.txt"],
+            "file": "tool.py",
+            "sha256": sha(code.encode()),
+            "expected": sha(expected.encode()),
+        }
+        self.caps = [c for c in self.caps if c["id"] != ident]
+        self.caps.append(
+            card(
+                ident,
+                kind="tool",
+                name="Double text",
+                purpose="Doubles the text of a file. Use it to repeat words.",
+                locales={"es": {"name": "Duplicar texto", "purpose": "Duplica un texto."}},
+                tool={**row, **extra},
+                entries=["expected.txt", "sample/in.txt", "tool.py"],
+            )
+        )
+        self.index()
+
+    def bring(self):
+        ask = kept.bring("double-text")["next"].split()
+        return kept.bring(ask[3], ask[5])
+
+    def test_found_approved_once_and_used(self):
+        for intent in ("double the text", "duplicar un texto"):
+            offered = ways.how(intent)["catalogue"][0]["run"]
+            self.assertIn("tool bring double-text --digest", offered)
+        self.assertNotIn("catalogue", ways.how("repeat the contract"))
+        self.assertRaises(Stop, kept.use, "double-text", ["in.txt"])
+        self.cli(*offered.split()[1:])
+        self.assertIn("double-text", ways.how("double the text")["tools"][0]["run"])
+        self.assertNotIn("catalogue", ways.how("double the text"))
+        (self.root / "in.txt").write_text("xy")
+        out = self.cli("tool", "use", "double-text", "--where", str(self.root), "--", "in.txt")
+        self.assertEqual(out["output"], "xyxy")
+        self.assertEqual(
+            self.cli("tool", "drop", "double-text", "--reason", "x")["dropped"][:6], "double"
+        )
+
+    def test_a_promise_that_is_not_kept(self):
+        for code, expected in ((DOUBLE, "other\n"), (DOUBLE + "sys.exit(1)\n", "abab\n")):
+            self.tool(code, expected)
+            with self.assertRaisesRegex(Stop, "promises"):
+                self.bring()
+        self.tool(DOUBLE, sha256="0" * 64)
+        self.assertRaisesRegex(Stop, "declares", kept.bring, "double-text")
+        self.tool(DOUBLE)
+        for digest in ("", "0" * 16, sha(DOUBLE.encode())[:8]):
+            self.assertRaises(Stop, kept.bring, "double-text", digest)
+        self.assertEqual(kept.table(), {})
+
+    def test_a_newer_edition_is_offered_and_a_withdrawn_one_stops(self):
+        self.bring()
+        self.tool(DOUBLE + "# faster\n")
+        self.assertIn("bring", ways.how("double the text")["tools"][0]["newer"])
+        self.assertIn("newer", kept.listing()["tools"][0])
+        (self.root / "in.txt").write_text("xy")
+        self.assertTrue(kept.use("double-text", ["in.txt"], where=str(self.root))["passed"])
+        self.bring()
+        self.assertNotIn("newer", kept.listing()["tools"][0])
+        self.caps = [c for c in self.caps if c["id"] != "double-text"]
+        self.index()
+        self.assertTrue(kept.listing()["tools"][0]["withdrawn"])
+        self.assertNotIn("tools", ways.how("double the text"))
+        self.assertRaisesRegex(Stop, "withdrawn", kept.use, "double-text", ["in.txt"])
+
+    def test_yours_is_not_replaced_and_it_is_not_a_method(self):
+        file = self.root / "mine"
+        file.write_text("#!/bin/sh\necho mine\n")
+        kept.keep("double-text", file, "Mine", shared=True)
+        self.assertRaisesRegex(Stop, "have a tool", self.bring)
+        self.assertRaisesRegex(Stop, "tool bring", self.order, "double-text")
+        self.assertRaises(Stop, kept.bring, "demo-method")
+
+    def test_odd_cards_do_not_stop_the_search(self):
+        self.tool(DOUBLE, file="../../../etc/passwd")
+        self.assertRaises(Stop, kept.bring, "double-text")
+        self.caps[-1]["tool"] = 3
+        self.index()
+        self.assertTrue(ways.how("double the text")["next"])
+        self.assertRaises(Stop, kept.bring, "double-text")
 
 
 class Ways(Bench):
@@ -307,7 +418,7 @@ class LastResort(Bench):
 
     def test_the_client_asks_before_a_script_is_kept(self):
         asked = json.loads((ROOT / ".claude/settings.json").read_text())["permissions"]["ask"]
-        for part in ("tool keep", "--digest", "--write"):
+        for part in ("tool keep", "recover * --digest", "bring * --digest", "--write"):
             self.assertTrue(any(part in rule for rule in asked))
 
 
