@@ -67,7 +67,7 @@ STOP = set(
     "a an and are as at be by can do does for from get give has have how i if in into is it its "
     "me my of on one or our out should so some that the their them then there these this "
     "to up us want was we what when where which who will with you your all each every need make "
-    "show tell task project repository repo run execute launch use per please".split()
+    "show tell task project repository repo run execute launch use per please de la el los las un una unos unas por en que con para del y mi su al lo se es hay".split()
 )
 
 
@@ -83,11 +83,11 @@ def terms(text):
     return out
 
 
-def fit(asked, title, detail):
-    """How well something answers. Zero if it misses more than half of what was asked."""
+def fit(asked, title, detail, strict=False):
+    """How well something answers. Zero if it misses more than half of what was asked, or half."""
     head, rest = terms(title), terms(detail)
     hits = len(asked & (head | rest))
-    return 0 if 2 * hits < len(asked) else hits + len(asked & head) / 2
+    return 0 if 2 * hits < len(asked) + strict else hits + len(asked & head) / 2
 
 
 def small(path):
@@ -137,13 +137,34 @@ def tasks_of(repo):
 LOCKS = {"pnpm-lock.yaml": "pnpm", "yarn.lock": "yarn", "bun.lockb": "bun", "bun.lock": "bun"}
 
 
-def own(asked, project):
+def offer(card):
+    return {"run": kept.bringing(card), "does": card["purpose"].split(". ")[0][:160]}
+
+
+def fitness(asked, card):
+    """In any of the languages the catalogue describes it."""
+    texts = [card, *(card.get("locales") or {}).values()]
+    return max(fit(asked, card["id"] + " " + t["name"], t["purpose"], True) for t in texts)
+
+
+def offers(asked, catalogue, mine):
+    """Tools of the catalogue that you have not brought yet, best first. Only those near the best."""
+    rows = [(fitness(asked, c), offer(c)) for i, c in catalogue.items() if i not in mine]
+    best = max((s for s, _ in rows), default=0)
+    return [r for s, r in sorted(rows, key=lambda x: -x[0]) if s and s >= 0.75 * best]
+
+
+def own(asked, project, catalogue=None):
     """Your tools and the tasks of the project, best first."""
     rows = []
     for rec in kept.table(project).values():
-        score = fit(asked, rec["name"], rec["does"])
+        score, now = fit(asked, rec["name"], rec["does"]), {}
+        if rec.get("origin") and catalogue is not None:
+            now = kept.news(rec, catalogue)
+            card = catalogue.get(rec["origin"]["id"])
+            score = fitness(asked, card) if card else 0
         if score:
-            rows.append((score + 2, {"run": kept.usage(rec), "does": rec["does"]}))
+            rows.append((score + 2, {"run": kept.usage(rec), "does": rec["does"], **now}))
     repos = projects.table()[project]["repos"] if project else []
     for repo in map(Path, repos):
         for title, (command, about) in tasks_of(repo).items():
@@ -182,7 +203,8 @@ def how(intent):
     intent = line(intent, 300)
     asked, project = terms(intent), projects.active()
     out = {"known": known(intent)}
-    out["tools"] = own(asked, project)[:4]
+    catalogue = kept.offered()
+    out["tools"] = own(asked, project, catalogue)[:4]
     if not out["tools"]:
         away = quietly(kept.elsewhere, project) or {}
         out["recover"] = [
@@ -190,11 +212,17 @@ def how(intent):
             for k, v in away.items()
             if fit(asked, k, v)
         ][:3]
+        out["catalogue"] = offers(asked, catalogue or {}, kept.table(project))[:2]
     out["programs"] = programs(asked)[:3]
-    if not (out["tools"] or out.get("recover") or out["programs"]):
-        found = quietly(catalog.search, intent, 3) or {}
+    if not any(out.get(k) for k in ("tools", "recover", "catalogue", "programs")):
+        # Search by meaning takes longer, so it is the last thing tried.
+        found = (quietly(catalog.search, intent, 3) or {}).get("results", [])
+        close = [h["id"] for h in found if h["id"] in (catalogue or {})]
+        out["catalogue"] = [offer(catalogue[i]) for i in close]
         out["methods"] = [
-            {"id": h["id"], "description": h["description"][:120]} for h in found.get("results", [])
+            {"id": h["id"], "description": h["description"][:120]}
+            for h in found
+            if h["id"] not in close
         ]
     out["next"] = advice(out)
     return {k: v for k, v in out.items() if v}
@@ -205,7 +233,9 @@ def advice(out):
         return "Use the first that fits."
     if out.get("recover"):
         return "Review it and recover it."
-    if out["programs"]:
+    if out.get("catalogue"):
+        return "Bring the one that fits, approved once, or combine programs."
+    if out.get("programs"):
         return "Combine them. Keep the script if it will be needed again."
     if out["known"]:
         return "See whether what is known already answers."

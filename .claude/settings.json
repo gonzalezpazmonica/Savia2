@@ -6,7 +6,9 @@
       "Bash(*savia tool recover * --digest*)",
       "Bash(*savia --project * tool recover * --digest*)",
       "Bash(*savia tool use * --write*)",
-      "Bash(*savia --project * tool use * --write*)"
+      "Bash(*savia --project * tool use * --write*)",
+      "Bash(*savia tool bring * --digest*)",
+      "Bash(*savia --project * tool bring * --digest*)"
     ]
   },
   "hooks": {

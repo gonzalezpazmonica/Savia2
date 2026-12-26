@@ -464,7 +464,7 @@ def first(branch):
         "Run a kept tool. Its arguments go after --.",
         lambda a: kept.use(
             a.name,
-            a.args[a.args[:1] == ["--"] :],
+            a.args,
             a.write,
             a.where,
             stdin(1 << 24) if a.input else b"",
@@ -474,7 +474,7 @@ def first(branch):
     p.add_argument("--write", action="store_true", help="Allow a tool that changes things")
     p.add_argument("--where", help="Repository to work in")
     p.add_argument("--input", action="store_true", help="Pass it the standard input")
-    p.add_argument("args", nargs=argparse.REMAINDER)
+    p.add_argument("args", nargs="*", help="Always after --")
     add(c, "show", "Its script and its card.", lambda a: kept.show(a.name)).add_argument("name")
     p = add(
         c,
@@ -485,6 +485,14 @@ def first(branch):
     p.add_argument("name")
     p.add_argument("--digest")
     p.add_argument("--where", help="Repository to work in")
+    p = add(
+        c,
+        "bring",
+        "Show a tool of the catalogue. With its digest, rehearse it and keep it for every project.",
+        lambda a: kept.bring(a.name, a.digest),
+    )
+    p.add_argument("name")
+    p.add_argument("--digest")
     p = add(c, "drop", "Forget a tool, here and in memory.", lambda a: kept.drop(a.name, a.reason))
     p.add_argument("name")
     p.add_argument("--reason", required=True)
@@ -594,7 +602,15 @@ def main():
     tasks(root)
     try:
         # A person who types just ./savia gets the assistant, or the state if there is nothing left.
-        args = parser.parse_args(sys.argv[1:] or (["setup"] if setup.pending() else ["start"]))
+        given, tail = sys.argv[1:], []
+        if "--" in given and "tool" in given[: given.index("--")]:
+            # What follows belongs to the tool, even if it looks like an option of Savia2.
+            cut = given.index("--")
+            given, tail = given[:cut], given[cut + 1 :]
+        args = parser.parse_args(given or (["setup"] if setup.pending() else ["start"]))
+        if tail:
+            need(args.action == "use", "Only tool use takes arguments after --.")
+            args.args += tail
         if args.project:
             os.environ["SAVIA2_PROJECT"] = args.project
         result = args.handler(args)

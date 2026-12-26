@@ -82,6 +82,39 @@ def cards(cfg):
     return _cards[key]
 
 
+def tools(cfg):
+    """Programs of the catalogue that answer without a model. An edition without them is fine."""
+    return {
+        i: c
+        for i, c in cards(cfg).items()
+        if c["kind"] == "tool" and not c.get("remote") and type(c.get("tool")) is dict
+    }
+
+
+def program(cfg, c):
+    """Its text, its sample and what it must print, as the index of this edition says."""
+    if cfg.get("managed"):
+        intact(cfg, "index.json", c["path"])
+    repo, t = Path(cfg["repo"]), c["tool"]
+    need(t["file"] in ("tool.py", "tool.sh"), "Unknown kind of tool.")
+    code = inside(repo, f"{c['path']}/{t['file']}").read_bytes()
+    expected = inside(repo, c["path"] + "/expected.txt").read_bytes()
+    need(
+        (sha(code), sha(expected)) == (t["sha256"], t["expected"]),
+        "The tool is not the one its index declares.",
+    )
+    need(
+        type(t["sample"]) is list and all(type(a) is str for a in t["sample"]),
+        "Its sample is not valid.",
+    )
+    files = {
+        f.removeprefix("sample/"): inside(repo, f"{c['path']}/{f}").read_bytes()
+        for f in c["entries"]
+        if f.startswith("sample/")
+    }
+    return code.decode("utf-8"), expected, files
+
+
 def environment(cfg, declared=()):
     env = {k: os.environ[k] for k in PASS if k in os.environ}
     # The client only checks whether declared variables exist. Their values are never passed.
@@ -131,9 +164,10 @@ def ranked(cfg, query, limit):
     text = run(cfg, "search", "--brief", "--limit", str(wide), "--", line(query, 300))
     hits = []
     for row in text.splitlines():
-        m = re.match(r"([a-z0-9-]+)(?: \(unconfirmed source\))?: (.+)", row)
+        m = re.match(r"([a-z0-9-]+)(?: \((?:unconfirmed source|tool)\))*: (.+)", row)
         if m and m[1] in known:
-            hits.append({"id": m[1], "origin": origin(known[m[1]]), "description": m[2]})
+            kind = {"kind": "tool"} if known[m[1]]["kind"] == "tool" else {}
+            hits.append({"id": m[1], **kind, "origin": origin(known[m[1]]), "description": m[2]})
     return hits[:limit], "(Weak match." in text
 
 
@@ -196,6 +230,7 @@ def resolve(ident, text=False, arguments=""):
     }
     if text:
         need(c["kind"] != "guard", "This is an executable guardrail, not a method to load.")
+        need(c["kind"] != "tool", f"This is a tool. Use ./savia tool bring {c['id']}.")
         declared = [
             m[1]
             for r in c["requirements"]
