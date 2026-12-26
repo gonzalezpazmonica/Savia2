@@ -1,10 +1,10 @@
-# Verification of Savia2 0.5.0
+# Verification of Savia2 0.5.1
 
 ## What was checked
 
 | Check | Method and scope |
 |---|---|
-| CLI and modules | 148 tests on Linux with synthetic data, locally on Python 3.13 and Node.js 22.24. [CI](../.github/workflows/test.yml) repeats them on Python 3.10 and 3.13, with Node.js 22 and 24 |
+| CLI and modules | 158 tests on Linux with synthetic data, locally on Python 3.13 and Node.js 22.24. [CI](../.github/workflows/test.yml) repeats them on Python 3.10 and 3.13, with Node.js 22 and 24 |
 | Do the tests notice? | Five faults were introduced on purpose. Four were caught; the fifth showed a missing test, now written |
 | The case that led to 0.3 | The edition of the catalogue that blocked 0.2 (35c61b4b, semantic search) was adopted by 0.3 |
 | Cortex that evolves | On a copy of 745db9e: an internal rename moved reading to its MCP server; a broken edition was refused and saving went on; a later fix was adopted |
@@ -14,10 +14,11 @@
 | Setup | Interrupted, failed download, database or dome that disappears, and memories already on the computer |
 | Tools first | Kept, used, recovered elsewhere, replaced and dropped, in Cortex and in a dome. 14 faults introduced on purpose: 11 were caught, and three showed weak tests, now stronger |
 | Tools of the catalogue | The ten first ones, brought from a copy of the real catalogue or found by `how`. Their counts were compared with `wc`, `grep` and Git. The published 0.4.0 also accepts that edition |
+| The trial of tokens | Rehearsed with Claude Code against a local server with scripted answers, so it measured nothing about a real model. Its ten answers were computed again with other programs |
 | Permissions | Claude Code 2.1.358 with everything of `./savia` allowed: it still asked before keeping a tool, written in four ways, before recovering one and before using one with `--write` |
 | Claude Code | Version 2.1.358 against a local server with made-up answers. The instructions and the output of the session hook reached the model |
 
-**Not checked:** the answers of a real model, whether it saves everything that deserves it, whether a method of the catalogue improves the result, a dome indexed with embeddings, interactive consent in your installation, and the real cost of a subscription.
+**Not checked:** the answers of a real model and [whether it saves tokens](ECONOMY.md#measure-it-with-your-client), whether it saves everything that deserves it, whether a method of the catalogue improves the result, a dome indexed with embeddings, interactive consent in your installation, and the real cost of a subscription.
 
 ## Rehearsal in a container
 

@@ -28,6 +28,26 @@ The [Claude Code status line](https://code.claude.com/docs/en/statusline) gives 
 
 If the environment has `ANTHROPIC_API_KEY`, `./savia start` reports that it is there without printing it. Check which account is active in your client.
 
+## Measure it with your client
+
+Whether Savia2 saves tokens with a real model **has not been measured yet**. This does it, with your account and up to the amount you set:
+
+```bash
+python3 -B tools/trial.py --plan                                             # what it would do, for free
+python3 -B tools/trial.py --cases sales results port --repeat 1 --budget 1   # a first look
+python3 -B tools/trial.py --budget 5                                         # all of it: 40 sessions
+```
+
+- **What it compares.** The same question about the same files, with a clean client (A) and with Savia2 and the tools of the catalogue already approved (B). They have the same model and the same programs, `python3`, `awk` and `jq` included, and take turns to go first.
+- **What it asks.** Ten tasks with made-up data. Eight can be computed. The other two are controls with nothing to compute, to see what Savia2 costs when it gives nothing.
+- **Who marks.** The program knows each answer, because it made the data. No model judges another.
+- **When it stops.** At the budget, or as soon as it cannot measure. The client can pass the limit slightly in its last call. Each session is saved, so the same command goes on where it stopped, and `--report` reads the results again.
+- **What decides.** If Savia2 is right less often, its cost does not matter. If not, the cost of the eight tasks decides, one observation per task however many times it was repeated. With an uneven result that chance could explain, it says so.
+
+The cost is the client's estimate at list prices. With a subscription it is not a charge, but it uses your allowance. The model runs programs in your computer with your user, over a temporary folder; use a container if you want more isolation. Launch it from a terminal: it refuses to spend from inside a Claude session.
+
+It does not measure memory, delegation or long sessions, which is where Savia2 may give or cost most. A good result here speaks only of tasks like these.
+
 ## Recommended experiment
 
 **Question.** Is it worth coordinating a review of premises through Savia2 when a source changes? A is the clean client with the same materials and means of verification. B adds the candidate method. To study the cost of the guide alone, keep the coordinator fixed and change only the guide.
