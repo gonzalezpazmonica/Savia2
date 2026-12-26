@@ -1,4 +1,14 @@
 {
+  "permissions": {
+    "ask": [
+      "Bash(*savia tool keep *)",
+      "Bash(*savia --project * tool keep *)",
+      "Bash(*savia tool recover * --digest*)",
+      "Bash(*savia --project * tool recover * --digest*)",
+      "Bash(*savia tool use * --write*)",
+      "Bash(*savia --project * tool use * --write*)"
+    ]
+  },
   "hooks": {
     "SessionStart": [
       {

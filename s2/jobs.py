@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
 
-from . import brains, catalog, memory, projects
+from . import brains, brief, catalog, kept, memory, projects, ways
 from . import transport as ct
 from .base import (
     Damaged,
@@ -116,7 +116,19 @@ def guard(job, check_output=True):
     return current
 
 
-def create(cap, goal, criteria, refs=(), inputs=(), minutes=90, budget=1):
+def tied(checks, rules):
+    """Criteria that a tool of yours decides. Its edition is fixed when the task is created."""
+    found = {}
+    for item in checks:
+        k, sep, tool = item.partition("=")
+        need(sep and k in rules and k not in found, "Invalid check. Use c1=TOOL.")
+        rec = kept.get(tool, projects.active())
+        need(not rec["changes"], "A check cannot be a tool that changes things.")
+        found[k] = {"tool": tool, "digest": rec["digest"]}
+    return found
+
+
+def create(cap, goal, criteria, refs=(), inputs=(), minutes=90, budget=1, checks=(), because=None):
     need(
         1 <= minutes <= 1440 and budget in (1, 2),
         "Duration from 1 to 1440 minutes, and one or two assignments.",
@@ -127,6 +139,15 @@ def create(cap, goal, criteria, refs=(), inputs=(), minutes=90, budget=1):
     )
     rules = [line(c, 280) for c in criteria]
     need(len(rules) == len(set(rules)), "Repeated criteria.")
+    rules = {"c" + str(i + 1): c for i, c in enumerate(rules)}
+    # A model is the last resort: a tool that may do this has to be ruled out in writing.
+    rivals = [] if because else ways.before_a_model(line(goal, 500), projects.active())
+    need(
+        not rivals,
+        "A tool may already do this: "
+        + "; ".join(r["run"] for r in rivals)
+        + ". Use it, or say why it is not enough with --because.",
+    )
     with lock():
         rec = catalog.resolve(cap, text=True)
         cap = rec["card"]["id"]
@@ -136,7 +157,9 @@ def create(cap, goal, criteria, refs=(), inputs=(), minutes=90, budget=1):
             "project": projects.active(),
             "memory": brains.current(),
             "goal": line(goal, 500),
-            "criteria": {"c" + str(i + 1): c for i, c in enumerate(rules)},
+            "criteria": rules,
+            "checks": tied(checks, rules),
+            "because": line(because, 300) if because else None,
             "capability": {
                 "id": cap,
                 "version": rec["card"]["version"],
@@ -195,6 +218,7 @@ def delegate(ident, executor="s2-executor", change=None, again=False, free=False
                 need(not change, "The first attempt has no correction.")
             job.pop("delivery", None)
             job.pop("review", None)
+            need(executor != CHECKER, "That name belongs to your tools.")
             job["producer"] = name(executor)
             job["change"] = change
             job["free"] = free
@@ -204,13 +228,16 @@ def delegate(ident, executor="s2-executor", change=None, again=False, free=False
         need(size <= PACKET, "Package over 6144 bytes. Narrow the goal or the criteria.")
         if not again:
             record(job, "assigned", producer=job["producer"], change=change, package_bytes=size)
+            brief.count("model")
         return {"package": packet, "bytes": size, "runs_automatically": False}
 
 
 def deliver(ident, file):
     with lock():
         job = load(ident)
-        need(job["state"] == "assigned", "There is no pending assignment.")
+        # If a check could not finish, delivering again is how it is repeated.
+        stuck = job["state"] == "delivered" and job.get("checks") and not job.get("proven")
+        need(job["state"] == "assigned" or stuck, "There is no pending assignment.")
         guard(job)
         out = file_rec(file)
         need(
@@ -218,16 +245,53 @@ def deliver(ident, file):
             "Use a file other than the inputs.",
         )
         job["delivery"] = out
-        return {**record(job, "delivered", **out), "sha256": out["sha256"]}
+        job.pop("proven", None)
+        event = {**record(job, "delivered", **out), "sha256": out["sha256"]}
+    return {**event, **decided(job)} if job.get("checks") else event
 
 
-def review(ident, digest, reviewer, proofs, failure=None):
+CHECKER = "savia2-tools"
+
+
+def decided(job):
+    """What the tools can decide is not asked to a reviewer. If they decide it all, it is over."""
+    proofs, failure = {}, None
+    for k, tie in job["checks"].items():
+        rec = kept.get(tie["tool"], job["project"])
+        need(rec["digest"] == tie["digest"], "A check has changed. A new mandate is needed.")
+        where = kept.place(rec["project"] or job["project"])
+        code, raw = kept.execute(rec, [job["delivery"]["file"]], where)
+        said = " ".join(brief.condense(raw.decode("utf-8", "replace"), 300)[0].split())[:300]
+        proofs[k] = f"{tie['tool']} exit {code}. {said}".strip()
+        if code:
+            failure = f"{k}: {proofs[k]}"[:400]
+            break
+    brief.count("checked")
+    left = [k for k in job["criteria"] if k not in proofs]
+    if failure or not left:
+        rows = [f"{k}={v}" for k, v in proofs.items()]
+        done = review(job["id"], job["delivery"]["sha256"], CHECKER, rows, failure, tools=True)
+        return {"checked": proofs, "review": done}
+    with lock():
+        now = load(job["id"])
+        need(now.get("delivery") == job["delivery"], "The delivery changed while it was checked.")
+        now["proven"] = proofs
+        save(path(job["id"]), now)
+    return {"checked": proofs, "left_for_a_reviewer": left}
+
+
+def review(ident, digest, reviewer, proofs, failure=None, tools=False):
     with lock():
         job = load(ident)
         need(job["state"] == "delivered", "There is no delivery waiting for review.")
         need(name(reviewer) != job["producer"], "Producer and reviewer must be different.")
         need(job["delivery"]["sha256"] == digest, "The review belongs to another digest.")
-        evidence = {}
+        need(tools or reviewer != CHECKER, "That name belongs to your tools.")
+        need(
+            tools or not job.get("checks") or job.get("proven"),
+            "A tool still has to decide. Deliver the file again to repeat the check.",
+        )
+        evidence = dict(job.get("proven") or {})
         for p in proofs:
             k, sep, v = p.partition("=")
             need(
@@ -247,7 +311,9 @@ def review(ident, digest, reviewer, proofs, failure=None):
             "sha256": digest,
             "proofs": evidence,
             "failure": failure,
-            "assurance": "local statement without independent authentication",
+            "assurance": "decided by your tools, for what they check"
+            if tools
+            else "local statement without independent authentication",
         }
         out = {
             **record(job, "refuted" if failure else "reviewed", **job["review"]),

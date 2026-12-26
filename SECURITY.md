@@ -14,6 +14,7 @@ Use [GitHub's private report](https://github.com/gonzalezpazmonica/Savia2/securi
 | The client of the [catalogue](https://github.com/gonzalezpazmonica/open-capability-catalog) and newer editions of [Cortex](https://github.com/gonzalezpazmonica/savia-cortex) | If you choose `review` or `follow` in the setup. With `follow`, **new code runs without asking** |
 | npm packages of Cortex, without their install scripts | When an edition of Cortex is adopted |
 | The server of a dome | If you connect it |
+| Tools you keep with `tool keep` | When they are rehearsed, used or chosen as a check. The client asks you before keeping one, before recovering one from the memory and at each use of one that changes things |
 | Scripts mentioned by a method | Never by Savia2. Your client may run them, with the permissions you give it |
 
 Before adopting an edition, Savia2 rehearses it with synthetic data and records a digest of its code. That finds incompatible or altered editions. **It does not detect malicious code.** Trust in both repositories is yours to decide.
@@ -30,11 +31,12 @@ There is no telemetry. **Your AI client does send data to its provider**, includ
 
 ## What it stores
 
-The profile in `~/.local/state/savia2/main` has 700 permissions and is **not encrypted**. It can hold notes waiting to be saved, task goals, evidence and the last seven daily copies of your Cortex. A folder of Markdown has the permissions you gave it.
+The profile in `~/.local/state/savia2/main` has 700 permissions and is **not encrypted**. It can hold the last twenty long outputs you reduced with `brief`, your tools, notes waiting to be saved, task goals, evidence and the last seven daily copies of your Cortex. A folder of Markdown has the permissions you gave it.
 
 ## What it does not stop
 
 - **Instructions hidden in a note, a source or a method.** Invisible text is refused when saving, and notes are labelled as data without authority, but a model can still obey them. The permissions of your client are the real barrier: keep it asking before it publishes, deletes, spends or uses secrets.
+- **A tool that lies about its effects.** Savia2 checks its digest, hides your secrets from it and compares the Git state of the repository. It does not confine it. Outside Claude Code, nobody asks before keeping one.
 - **Another process of your user.** It can read or change the profile, the receipts and the digests.
 - **Mixing projects in a shared memory.** `memory search` looks everywhere, and so does `memory recall TEXT` outside any project. Give confidential work its own memory.
 - **Copies already made.** Withdrawing a note does not reach transcripts, old backups or the Git history of a dome.

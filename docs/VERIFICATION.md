@@ -1,10 +1,10 @@
-# Verification of Savia2 0.3.2
+# Verification of Savia2 0.4.0
 
 ## What was checked
 
 | Check | Method and scope |
 |---|---|
-| CLI and modules | 105 tests on Linux with synthetic data, locally on Python 3.13 and Node.js 22.24. [CI](../.github/workflows/test.yml) repeats them on Python 3.10 and 3.13, with Node.js 22 and 24 |
+| CLI and modules | 143 tests on Linux with synthetic data, locally on Python 3.13 and Node.js 22.24. [CI](../.github/workflows/test.yml) repeats them on Python 3.10 and 3.13, with Node.js 22 and 24 |
 | Do the tests notice? | Five faults were introduced on purpose. Four were caught; the fifth showed a missing test, now written |
 | The case that led to 0.3 | The edition of the catalogue that blocked 0.2 (35c61b4b, semantic search) was adopted by 0.3 |
 | Cortex that evolves | On a copy of 745db9e: an internal rename moved reading to its MCP server; a broken edition was refused and saving went on; a later fix was adopted |
@@ -12,6 +12,8 @@
 | A real dome | Savia Vaults 0.3.0 over MCP: save, search, recall, correct, withdraw, and a note written by hand used as a source |
 | Memory that is away | Outage, unknown result and refusal, in Cortex and in a dome. Nothing lost and nothing repeated |
 | Setup | Interrupted, failed download, database or dome that disappears, and memories already on the computer |
+| Tools first | Kept, used, recovered elsewhere, replaced and dropped, in Cortex and in a dome. 14 faults introduced on purpose: 11 were caught, and three showed weak tests, now stronger |
+| Permissions | Claude Code 2.1.358 with everything of `./savia` allowed: it still asked before keeping a tool, written in four ways, before recovering one and before using one with `--write` |
 | Claude Code | Version 2.1.358 against a local server with made-up answers. The instructions and the output of the session hook reached the model |
 
 **Not checked:** the answers of a real model, whether it saves everything that deserves it, whether a method of the catalogue improves the result, a dome indexed with embeddings, interactive consent in your installation, and the real cost of a subscription.
@@ -74,12 +76,12 @@ CI does it every week with their latest editions, to notice a break in the contr
 
 ## Measurements
 
-| Operation | 0.2.0 | 0.3.0 |
-|---|---:|---:|
-| `./savia start`, configured | 0.2 s without notes | 0.2 s with the notes recovered |
-| Rehearse and adopt a new edition of Cortex | Did not exist | 3.8 s, outside the session |
-| Text added to Claude Code's first request, before setup | 3,062 bytes | 4,326 bytes, with the hook |
-| Lines of Python in `s2/` | 2,252 | 3,665 |
+| Operation | 0.2.0 | 0.3.0 | 0.4.0 |
+|---|---:|---:|---:|
+| `./savia start`, configured | 0.2 s without notes | 0.2 s with the notes recovered | Not repeated |
+| Rehearse and adopt a new edition of Cortex | Did not exist | 3.8 s, outside the session | Not repeated |
+| Text added to Claude Code's first request, before setup | 3,062 bytes | 4,326 bytes, with the hook | 4,271 bytes |
+| Lines of Python in `s2/` | 2,252 | 3,665 | 5,001 |
 
 Start times are the median of nine runs and the rehearsal is a single one, on a two-core machine. The size compares an empty folder with this project, both with clean profiles. It counts compact JSON in `system`, `messages` and `tools`, not tokens. Once configured, the notes recovered replace the setup question, up to about 1,600 characters. Repeat it with `python3 -B tests/measure_startup.py`; it needs `claude` in PATH and no account.
 

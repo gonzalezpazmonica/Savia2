@@ -2,12 +2,16 @@
 
 The unit of comparison is **one checked, useful result**. A short turn that forces the work to be redone can cost more than a well-bounded investigation. An unknown cost stays unknown.
 
+The first saving is not to ask a model what a program can answer. [Tools first](TOOLS.md) explains how Savia2 looks for it, and `./savia economy` counts how often it happens.
+
 ## Design choices and how to test them
 
 [Freehand](https://github.com/microsoft/FreeHand) explores the model's autonomy with a short description, one general tool and control of the context. Its [reference prompt](https://github.com/microsoft/FreeHand/blob/141b2a78c5ffd999bca51bbfd2f67be78e660856/src/freehand/prompt.md) suggests a useful experiment: before prescribing a procedure, measure what it adds for the receiver in front of you.
 
 | Choice in Savia2 | How to check it |
 |---|---|
+| Tools before methods, and methods before models | `./savia economy`: uses of your tools against assignments |
+| Short outputs | `COMMAND 2>&1 \| ./savia brief` shows 1,600 characters and keeps the rest at hand |
 | Short project instructions | `wc -wc CLAUDE.md`, only part of what Claude receives |
 | Discovery on demand | More than 4,000 methods, none registered in the client. `cap search` returns five short lines |
 | Freedom of method | Compare `task delegate ID --free` with the same assignment including the guide |
