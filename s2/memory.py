@@ -428,6 +428,8 @@ def recall(query=None, limit=5, budget=1600):
         asked = [("search", f"{t} [{k}]") for t in tags for k in kinds]
         said = ct.recall(cfg, asked + [("search", t) for t in tags], 3)
         found = [r for r in said["records"] if r["text"].startswith(tuple(tags))]
+        # The start names the tools apart. Their scripts would only take the place of notes.
+        found = [r for r in found if "] [tool:" not in r["text"][:240]]
         if (said.get("capacity") or {}).get("state") not in (None, "ok"):
             out["warning"] = "This Cortex is near or over the limit of its own backups."
     notes = []

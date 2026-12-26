@@ -1,13 +1,14 @@
 # Savia2
 
-**One operator, a digital brain you keep, and executors you can change.** Savia2 works on top of an AI coding client such as Claude Code. It gives the model a memory that lasts between sessions, finds a proven way to do each task, and checks what other agents deliver before you rely on it.
+**One operator, a digital brain you keep, and executors you can change.** Savia2 works on top of an AI coding client such as Claude Code. You say what you want; the AI chooses the way and deterministic tools do the work. **Burning tokens is the last resort.**
 
-[Quick start](#quick-start) · [Memory](docs/MEMORY.md) · [Evolution](docs/EVOLUTION.md) · [Catalogue](docs/CATALOG.md) · [Delegation](docs/DELEGATION.md) · [Verification](docs/VERIFICATION.md)
+[Quick start](#quick-start) · [Tools](docs/TOOLS.md) · [Memory](docs/MEMORY.md) · [Evolution](docs/EVOLUTION.md) · [Catalogue](docs/CATALOG.md) · [Delegation](docs/DELEGATION.md) · [Verification](docs/VERIFICATION.md)
 
 > **Experimental.** The code is tested, but not yet with the answers of real models. [What has been checked](docs/VERIFICATION.md) · [What it can do on your computer](SECURITY.md)
 
 ## What it is for
 
+- **You pay a model for what a program can do.** Savia2 looks first for a tool, a task of the project or an installed program. What a model solves once with a script is kept, and next time it is free.
 - **You start each session from zero.** Savia2 recovers what is known about the project: decisions, corrections and lessons, with source and date.
 - **You change model or client.** The memory and the methods are yours, in files on your computer.
 - **You delegate and cannot tell if it is right.** Each assignment has criteria, a separate reviewer and evidence tied to the exact file. If a source changes, the conclusion stops being valid.
@@ -18,6 +19,7 @@
 | **Memory** | Where your notes live: a Cortex or a dome |
 | **Cortex** | [Savia Cortex](https://github.com/gonzalezpazmonica/savia-cortex), a local database of notes that can be corrected and withdrawn |
 | **Dome** | A folder of Markdown notes, alone or served by [Savia Vaults](https://github.com/gonzalezpazmonica/savia/tree/main/projects/savia-vaults) |
+| **Tool** | A small script of yours, rehearsed once and used without a model |
 | **Capability** | A method written for an agent, with its limits. The [Open Capability Catalog](https://github.com/gonzalezpazmonica/open-capability-catalog) holds more than 4,000 |
 | **Task** or mandate | An assignment with a goal, criteria, a deadline and a budget |
 | **Executor** and **reviewer** | The agents that produce a draft and check it |
@@ -51,10 +53,12 @@ You can leave at any point. It resumes at the step that is missing, and opens ag
 flowchart LR
   P([You]) -->|purpose and limits| S[Savia2]
   S <-->|recall, save, withdraw| C[(Cortex or dome)]
-  S -->|search and load one method| O[Open Capability Catalog]
-  S -->|mandate with its exact method| E[Executor]
-  E -->|exact file| R[Reviewer]
+  S -->|1. compute with a tool| T[Your tools, project tasks, programs]
+  S -->|2. if it needs judgement, one method| O[Open Capability Catalog]
+  S -->|3. last, a mandate| E[Executor]
+  E -->|exact file| R[Your tools, then a reviewer]
   R -->|outcome and lesson| C
+  T <-->|kept scripts| C
   O -.->|new editions, rehearsed| S
   C -.->|new editions, rehearsed| S
 ```
@@ -67,6 +71,9 @@ Memory and methods evolve in their own repositories. Savia2 rehearses each new e
 |---|---|
 | `./savia start` | Project, memory, open tasks and improvements adopted |
 | `./savia memory recall "release dates"` | What is known about this project and topic |
+| `./savia how "count lines of code"` | The cheapest way in reach, found without a model |
+| `ls -R / 2>&1 \| ./savia brief` | A long output in a few lines, with the rest at hand |
+| `./savia economy` | What was solved without a model |
 | `./savia cap search "debug intermittent error"` | Up to five methods. Without the catalogue, only the six local ones |
 | `./savia cap show debug-root-cause` | One method from the catalogue |
 | `./savia tools catalog` | Every tool of the current edition, including those newer than Savia2 |

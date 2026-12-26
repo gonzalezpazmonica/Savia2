@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.4.0 · 2026-12-26
+
+**Burning tokens is the last resort.** The AI orchestrates and deterministic tools solve. [How it works](docs/TOOLS.md).
+
+### Added
+
+- `how` finds the cheapest way to solve something, without a model: what is known, your tools, the tasks of the project, installed programs and, last, a method.
+- `tool` keeps the scripts that worked. They are rehearsed, approved by you once, saved in memory and used from then on.
+- `brief` reduces a long output to what matters and keeps the rest at hand.
+- `task create --check c1=TOOL` lets a tool decide a criterion, without a reviewer.
+- `economy` counts what was solved with tools and what was given to a model.
+
+### Changed
+
+- `task create` stops if a tool may already do the same. Go on with `--because`.
+- The instructions of the client start from tools and leave methods and delegation for the end.
+- Claude Code asks before keeping or recovering a tool and before using one that changes things, whatever else you have allowed.
+
 ## 0.3.2 · 2026-12-26
 
 Found by attacking 0.3.1 with damaged files, hostile servers, planted code and random arguments. [What was tried](docs/VERIFICATION.md#attacks). Update if you use `component use --url` or a copy of the catalogue that others can write to.

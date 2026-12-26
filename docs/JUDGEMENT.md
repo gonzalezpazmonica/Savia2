@@ -31,6 +31,7 @@ They come from earlier work by the author on agents and organisations. Each one 
 | Starting idea | Verifiable decision in this edition | Open limit |
 |---|---|---|
 | Work is designed before it is automated | The person sets purpose, beneficiaries, risk and authority. Savia2 coordinates work and verification | Institutional responsibility is not delegated to a program |
+| Execution is delegated, judgement is not | The model interprets and chooses. [Deterministic tools](TOOLS.md) execute, and what was solved once becomes a tool | A declared effect is not a confined one |
 | Execution starts from an explicit intention | A mandate links intention, observable result, scope, edition, deadline and evidence | Only a flow of drafts is recorded. Cortex maintenance has its own path |
 | Being able to do something is not being authorised to do it | Separate principal, capability, authority, intention, effect, policy, context and evidence. Reuse the real permissions of the environment | Local code lacks strong isolation between processes of the same user. No enterprise kernel is recreated |
 | Context has a scope | The digital brain is the function of keeping and reviewing. Cortex is one implementation, and a [dome](MEMORY.md) is another. The active project limits what is retrieved | Each project can have its own memory. A federation of domains needs verifiable authority, identity and expiry at the destination |

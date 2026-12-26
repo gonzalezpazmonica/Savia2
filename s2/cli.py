@@ -7,7 +7,20 @@ import shlex
 import subprocess
 import sys
 
-from . import brains, catalog, components, jobs, memory, open_catalog, projects, setup, start
+from . import (
+    brains,
+    brief,
+    catalog,
+    components,
+    jobs,
+    kept,
+    memory,
+    open_catalog,
+    projects,
+    setup,
+    start,
+    ways,
+)
 from . import transport as ct
 from .base import VERSION, Stop, encode, need, parse, stdin
 
@@ -398,6 +411,85 @@ def workspaces(branch):
     p.add_argument("extra", nargs=argparse.REMAINDER, help="Options for the client")
 
 
+def first(branch):
+    p = add(
+        branch,
+        "how",
+        "The cheapest way to solve something: known, tool, program, method. No model.",
+        lambda a: ways.how(a.intent),
+    )
+    p.add_argument("intent", help="What you want to achieve, in English")
+    p = add(
+        branch,
+        "brief",
+        "Reduce a long output: COMMAND 2>&1 | ./savia brief. Or look inside a kept one.",
+        lambda a: brief.look(a.id, a.find, a.start) if a.id else brief.piped(),
+    )
+    p.add_argument("id", nargs="?")
+    p.add_argument("--find", help="Only lines with this text")
+    p.add_argument("--start", type=int, help="From this line")
+    add(
+        branch,
+        "economy",
+        "What was solved without a model, and what was not.",
+        lambda a: brief.economy(),
+    )
+    c = sub(add(branch, "tool", "Small tools of yours, rehearsed once and used for free."))
+    add(c, "list", "Tools in reach, here and in memory.", lambda a: kept.listing())
+    p = add(
+        c,
+        "keep",
+        "Rehearse a script and keep it, here and in memory. The person approves it.",
+        lambda a: kept.keep(a.name, a.file, a.does, a.sample, a.shared, a.changes, a.where),
+    )
+    p.add_argument("name")
+    p.add_argument("file", help="Script whose first line names its interpreter")
+    p.add_argument("--does", required=True, help="What it solves, in English and in one line")
+    p.add_argument("--shared", action="store_true", help="For every project")
+    p.add_argument(
+        "--changes",
+        action="store_true",
+        help="It writes or sends something. It is not rehearsed, and each use needs --write",
+    )
+    p.add_argument(
+        "--sample",
+        action="append",
+        default=[],
+        help="Argument for the rehearsal. Repeat it, as --sample=VALUE",
+    )
+    p.add_argument("--where", help="Repository to work in")
+    p = add(
+        c,
+        "use",
+        "Run a kept tool. Its arguments go after --.",
+        lambda a: kept.use(
+            a.name,
+            a.args[a.args[:1] == ["--"] :],
+            a.write,
+            a.where,
+            stdin(1 << 24) if a.input else b"",
+        ),
+    )
+    p.add_argument("name")
+    p.add_argument("--write", action="store_true", help="Allow a tool that changes things")
+    p.add_argument("--where", help="Repository to work in")
+    p.add_argument("--input", action="store_true", help="Pass it the standard input")
+    p.add_argument("args", nargs=argparse.REMAINDER)
+    add(c, "show", "Its script and its card.", lambda a: kept.show(a.name)).add_argument("name")
+    p = add(
+        c,
+        "recover",
+        "Show a tool of the memory. With its digest, rehearse it and keep it here.",
+        lambda a: kept.recover(a.name, a.digest, a.where),
+    )
+    p.add_argument("name")
+    p.add_argument("--digest")
+    p.add_argument("--where", help="Repository to work in")
+    p = add(c, "drop", "Forget a tool, here and in memory.", lambda a: kept.drop(a.name, a.reason))
+    p.add_argument("name")
+    p.add_argument("--reason", required=True)
+
+
 def tasks(branch):
     c = sub(add(branch, "task", "Delegate and review one deliverable with a budget."))
     p = add(
@@ -405,7 +497,15 @@ def tasks(branch):
         "create",
         "Record scope, checks and references.",
         lambda a: jobs.create(
-            a.capability, a.goal, a.criterion, a.source, a.input, a.minutes, a.attempts
+            a.capability,
+            a.goal,
+            a.criterion,
+            a.source,
+            a.input,
+            a.minutes,
+            a.attempts,
+            a.check,
+            a.because,
         ),
     )
     p.add_argument("capability", help="Local or from the open catalogue")
@@ -413,6 +513,10 @@ def tasks(branch):
     p.add_argument("--criterion", action="append", required=True)
     p.add_argument("--source", action="append", default=[], help="Active Cortex record")
     p.add_argument("--input", action="append", default=[], help="Authorised file")
+    p.add_argument(
+        "--check", action="append", default=[], help="c1=TOOL of yours that decides a criterion"
+    )
+    p.add_argument("--because", help="Why a tool in reach is not enough")
     p.add_argument("--minutes", type=int, default=90)
     p.add_argument("--attempts", type=int, choices=[1, 2], default=1)
 
@@ -482,6 +586,7 @@ def main():
         "Local dated view from JSON on standard input.",
         lambda a: catalog.compute(stdin(1048576)),
     )
+    first(root)
     cortex(root)
     capabilities(root)
     parts(root)

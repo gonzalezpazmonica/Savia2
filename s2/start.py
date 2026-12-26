@@ -6,7 +6,7 @@ import subprocess
 import sys
 import tempfile
 
-from . import brains, catalog, components, jobs, mcp, memory, open_catalog, projects, setup
+from . import brains, catalog, components, jobs, kept, mcp, memory, open_catalog, projects, setup
 from . import transport as ct
 from .base import ROOT, VERSION, Stop, encode, home, need
 
@@ -63,6 +63,9 @@ def start():
     out["memory"] = known or {"state": "blocked", "reason": problems.pop()}
     out["catalogue"] = "available" if part(open_catalog.available) else "not_added"
     out["open_tasks"] = part(jobs.pending) or []
+    tools = part(kept.table, project)
+    if tools:
+        out["your_tools"] = {k: v["does"][:80] for k, v in list(tools.items())[-12:]}
     lost = part(jobs.damaged)
     if lost:
         problems.append("Tasks that cannot be read: " + ", ".join(lost[:5]))
