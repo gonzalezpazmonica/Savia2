@@ -38,7 +38,8 @@ jobs:
           python-version: "3.12"
       - uses: actions/setup-node@v4
         with:
-          node-version: "24"
+          # npm 11 refuses the lock file of Savia Vaults; the npm of Node 22 accepts it.
+          node-version: "22"
       - name: Get the components
         working-directory: ${{ runner.temp }}
         run: |
