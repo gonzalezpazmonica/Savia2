@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.1 · 2026-12-26
+
+### Added
+
+- `tools/trial.py` measures with your own client whether Savia2 saves tokens and still answers well, up to the amount you set. [How to use it](docs/ECONOMY.md#measure-it-with-your-client).
+
+### Changed
+
+- The instructions no longer ask for `how` when one known command is enough. That turn sent the whole context again for nothing.
+
 ## 0.5.0 · 2026-12-26
 
 ### Added

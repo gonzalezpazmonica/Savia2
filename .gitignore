@@ -30,3 +30,4 @@ tmp/
 *.tar*
 node_modules/
 *.jsonl
+savia2-trial*.jsonl

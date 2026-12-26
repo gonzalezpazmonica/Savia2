@@ -2,7 +2,7 @@
 
 **Burning tokens is the last resort.** A model is good at understanding what you want and at choosing the way. Counting, searching, comparing, converting and checking are done better by a program: it costs nothing to repeat, gives the same answer every time and can be tested.
 
-So in Savia2 the model orchestrates and tools solve. It goes down this ladder, and only when a step is not enough:
+So in Savia2 the model orchestrates and tools solve. If one command it knows is enough, it runs it. If not, it goes down this ladder, and only when a step is not enough:
 
 | Step | Where it comes from | Cost of repeating it |
 |---|---|---|
@@ -81,7 +81,7 @@ Before paying a model, `task create` looks for a tool of yours, or a task of the
 
 ## See if it works
 
-`./savia economy` counts uses of your tools, assignments to a model, deliveries checked by tools and the size of outputs before and after. They are counts, with no text of your work. They are bytes and not tokens, and they do not prove a saving: the model could have solved it with less. For that, use [the experiment](ECONOMY.md#recommended-experiment).
+`./savia economy` counts uses of your tools, assignments to a model, deliveries checked by tools and the size of outputs before and after. They are counts, with no text of your work. They are bytes and not tokens, and they do not prove a saving: the model could have solved it with less. To know it, [measure it with your client](ECONOMY.md#measure-it-with-your-client).
 
 ## Limits
 
