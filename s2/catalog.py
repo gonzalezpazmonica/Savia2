@@ -9,7 +9,7 @@ import sys
 import unicodedata
 from pathlib import Path
 
-from . import open_catalog
+from . import memory, open_catalog
 from .base import (
     ROOT,
     Stop,
@@ -130,8 +130,8 @@ def resolve(ident, text=False, arguments=""):
     if ident in db["local"] or ident in index():
         return {"origin": "local", **live(ident, db)}
     active(ident, db)
-    if open_catalog.profile() is None:
-        raise Stop("Capability not found here. Connect the open catalogue: ./savia catalog connect")
+    if not open_catalog.available():
+        raise Stop("Capability not found here. Add the open catalogue: ./savia setup")
     # A former name can lead to a retired identifier, so check it again before loading the text.
     found = open_catalog.resolve(ident)
     active(found["card"]["id"], db)
@@ -141,6 +141,9 @@ def resolve(ident, text=False, arguments=""):
 def show(ident, start=0, length=12000, arguments=""):
     need(start >= 0 and 1 <= length <= 60000, "Range out of bounds.")
     rec = resolve(ident, True, arguments)
+    past = memory.experience(rec["card"]["id"])
+    if past:
+        rec["experience"] = past
     if rec["origin"] == "local":
         return rec
     text = rec.pop("guide")
@@ -187,8 +190,8 @@ def search(query, limit=5):
     """One list, local methods first. Without a connection the answer says what is missing."""
     query = line(query, 300)
     out = {"results": browse(query)[: max(1, limit // 2)]}
-    if open_catalog.profile() is None:
-        return {**out, "open_catalog": "not_connected", "next": open_catalog.CONNECT}
+    if not open_catalog.available():
+        return {**out, "open_catalog": "not_connected", "next": open_catalog.SETUP}
     retired = registry()["retired"]
     hits, weak = open_catalog.search(query, limit + len(retired))
     hits = [h for h in hits if h["id"] not in retired]
@@ -237,7 +240,10 @@ def edit(op, ident, pin=None, reason=None):
         event = {"date": utc(), "id": ident, "action": op, "digest": pin, "reason": reason}
         db["history"].append(event)
         save(home() / "catalog.json", db)
-        return event
+    done = {"install": "installed", "retire": "retired", "restore": "restored"}[op]
+    why = f". Reason: {reason}" if reason else ""
+    memory.learn(f"{ident} {done} here{why}", f" [method:{ident}] [{done}]", "savia2:capabilities")
+    return event
 
 
 def generation(ident):

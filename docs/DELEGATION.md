@@ -4,7 +4,7 @@ Savia2 answers for the whole assignment. It decides when a query is enough, when
 
 ## What travels
 
-A mandate holds goal, verifiable criteria, method, allowed inputs, deadline, effect and budget. Cortex content stays out: only identifiers travel, and their digests stay in the private task. If a person authorises showing information to a receiver, give the minimum view. Check local paths before transferring anything.
+A mandate holds goal, verifiable criteria, method, allowed inputs, deadline, effect and budget. Memory content stays out: only identifiers travel, and their digests stay in the private task. If a person authorises showing information to a receiver, give the minimum view. Check local paths before transferring anything.
 
 The method can be [local](../catalog/README.md) or from the [open catalogue](CATALOG.md). When the mandate is created, Savia2 pins its digest and keeps a private copy. If the package would exceed 6,144 bytes, the method travels as a path to that copy, and your client may ask for permission to read it.
 
@@ -37,7 +37,9 @@ A fixed answer plays both roles. It shows what is recorded and proves nothing ab
 )
 ```
 
-In a real assignment, use a real delivery and a person, test or reviewer able to refute it. `--source ID` checks an active Cortex reference. You can give up to three files and three references. Goals and proofs are stored as written, so keep sensitive information out of them.
+Each review saves its outcome in the memory of the task's project, so the next choice of method starts from it.
+
+In a real assignment, use a real delivery and a person, test or reviewer able to refute it. `--source ID` checks an active reference in memory. You can give up to three files and three references. Goals and proofs are stored as written, so keep sensitive information out of them.
 
 ## When to continue and when to stop
 
@@ -47,8 +49,8 @@ In a real assignment, use a real delivery and a person, test or reviewer able to
 | The session is lost | `task open`, `task show ID` and `task package ID` resume an assignment without spending another attempt |
 | There is a concrete failure | `task review ID --sha H --by checker-2 --proof 'c1=…' --failure '…'` |
 | There is budget left | `task delegate ID --change '…'` allows one directed correction, if two attempts were agreed |
-| Data, method or availability change | The mandate is blocked. Review its grounds and agree a new one if it is still needed |
-| The catalogue was updated | `catalog update` lists the tasks whose method changed |
+| Data or sources change, or the method is withdrawn or retired | The mandate is blocked. Review its grounds and agree a new one if it is still needed |
+| `newer_method` appears | The task goes on with the text it was given. Create another one if the improvement matters |
 | The assignment is withdrawn | `task cancel ID --reason '…'`. Also stop the client or process still working on it |
 | There is no way to check it | Say what remains undetermined. Do not mark the result as verified |
 

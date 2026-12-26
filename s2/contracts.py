@@ -1,0 +1,100 @@
+"""What Savia2 needs from each component, written as a rehearsal with synthetic data.
+
+These checks are the whole coupling. A component may change anything else.
+"""
+
+from . import components, open_catalog
+from . import transport as ct
+from .base import Stop, encode, need
+
+
+def catalog(repo):
+    with components.sandbox() as tmp:
+        cfg = {
+            "repo": str(repo),
+            "offline": True,
+            "env": {"CAPABILITY_DATA": str(tmp), "SAVIA_WORKSPACE": str(tmp / "savia")},
+        }
+        known = open_catalog.cards(cfg)
+        need(known, "it has no active Capabilities")
+        ident = next((i for i, c in known.items() if not c.get("origin")), next(iter(known)))
+        hits, _ = open_catalog.ranked(cfg, known[ident]["purpose"][:200], 5)
+        need(hits, "search returns nothing")
+        need(ident in open_catalog.run(cfg, "map", "--", ident), "the map does not find an item")
+        need(open_catalog.fingerprint(cfg, known[ident]), "an item cannot be pinned")
+        text = open_catalog.run(cfg, "load", "--brief", "--", ident)
+        need(len(text) > 80, "a method cannot be loaded")
+        return {"capabilities": len(known), "tools": tools(lambda: open_catalog.server(cfg))}
+
+
+def tools(opening):
+    """Extra tools are a gain, never a condition."""
+    try:
+        with opening() as s:
+            return sorted(t["name"] for t in s.tools())
+    except (Stop, OSError, ValueError, KeyError, TypeError):
+        return []
+
+
+def cortex(repo):
+    """The edition in use writes; the candidate must understand it and keep its withdrawals."""
+    current = components.state()["in_use"].get("cortex")
+    writer = current["path"] if current else str(repo)
+    with components.sandbox() as tmp:
+        cfg = ct.synthetic(tmp, writer)
+        (tmp / "scope.json").write_bytes(encode({"principal": "rehearsal", "namespace": "test"}))
+        ct.invoke(cfg, "init", {})
+        old = ct.invoke(cfg, "batch", batch(["The parsley is green.", "The kettle is red."]))[0]
+        green, red = (r["record_id"] for r in old["observe"])
+        cfg["repo"] = str(repo)
+        # Reads use the adapter, which is faster. If its inside changed, the public MCP server serves.
+        for mcp in (False, True):
+            cfg["mcp"] = mcp
+            try:
+                reading(cfg, green)
+                break
+            except (Stop, KeyError, TypeError):
+                if mcp:
+                    raise
+        new = ct.invoke(cfg, "batch", batch(["The parsley is dry."], [(red, 1)]))[0]
+        need(new["observe"][0]["state"] == "active", "a new note is not active")
+        need(new["retire"][0]["state"] == "withdrawn", "a withdrawal does not take effect")
+        rows, _ = ct.records(cfg, [red, new["observe"][0]["record_id"]])
+        need(rows[0]["text"] is None and rows[1]["text"], "a withdrawn note can still be read")
+        need(not ct.invoke(cfg, "search", {"query": "kettle", "limit": 3})[0]["hits"], "search")
+        bundle = ct.invoke(cfg, "export", {})[0]
+        need(bundle.get("watermark") and len(bundle["records"]) == 3, "the export is incomplete")
+        return {"mcp": cfg["mcp"], "tools": tools(lambda: ct.server(cfg))}
+
+
+def reading(cfg, ident):
+    rows, _ = ct.records(cfg, [ident])
+    need(rows[0]["text"] == "The parsley is green." and rows[0]["version"] == 1, "read")
+    for op in ("search", "find"):
+        hits = ct.invoke(cfg, op, {"query": "parsley", "limit": 3})[0]["hits"]
+        need(hits[0]["record_id"] == ident, f"{op} does not find a note")
+    found = ct.recall(cfg, [("search", "parsley")], 3)
+    need(found["records"][0]["text"], "recall returns no text")
+
+
+def batch(texts, retire=()):
+    when = "2026-01-01T00:00:00.000Z"
+    return {
+        "schema_version": 1,
+        "observe": [
+            {"text": t, "source_ref": "rehearsal", "observed_at": when, "idempotency_key": "k" + t}
+            for t in texts
+        ],
+        "retire": [
+            {
+                "record_id": i,
+                "expected_version": v,
+                "reason": "rehearsal",
+                "idempotency_key": "r" + i,
+            }
+            for i, v in retire
+        ],
+    }
+
+
+CHECK = {"catalog": catalog, "cortex": cortex}

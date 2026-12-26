@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.3.0 · 2026-12-26
+
+Savia2 now depends on what the catalogue and Cortex do, and no longer on their version. [The analysis](docs/EVOLUTION.md).
+
+### Added
+
+- **Editions.** New versions of the catalogue and Cortex are downloaded apart, rehearsed against a contract and adopted if they pass, with rollback. Daily, on request or never.
+- **Tools.** `tools` and `call` reach any tool a component offers, even if it did not exist when this version was written.
+- **Domes.** The memory can be a Savia Vaults server or a folder of Markdown, besides Cortex.
+- **Persistence.** An outbox keeps every note until the memory confirms it. A session hook recovers the memory at every start and after compacting.
+- **Learning.** Each review saves its outcome, and `cap show` returns it as `experience`.
+- **Projects** with several repositories and, if needed, their own memory. `open` starts Claude Code with all of them.
+- **Interactive questions** for every decision that belongs to the person.
+- **Setup assistant**, in the terminal and inside the client. It resumes, and reopens if something breaks.
+
+### Changed
+
+- One private profile per person, instead of one per folder. That of 0.2 is recognised.
+- A better edition of a method no longer blocks a task in progress, which keeps its own copy.
+- `cortex connect` is now `memory add`, and `catalog …` is `component …`. `cortex` still works as another name for `memory`.
+- Tasks created with 0.2 have to be created again.
+
+### Fixed
+
+- The pin of the catalogue's client covered two files of code. It covers all of them.
+
 ## 0.2.0 · 2026-12-26
 
 ### Added
@@ -12,7 +38,7 @@
 
 ### Changed
 
-- Everything is in English: commands, options, JSON fields, built-in Capabilities, agents and documentation. **Commands and private state of 0.1 are not compatible.** Memory is: see [Coming from 0.1](docs/CORTEX.md#coming-from-01).
+- Everything is in English: commands, options, JSON fields, built-in Capabilities, agents and documentation. **Commands and private state of 0.1 are not compatible.** Memory is: see [Coming from 0.1](docs/MEMORY.md#coming-from-01).
 - Reading several records starts the Cortex engine once instead of once per record.
 - `cap search` returns an object with `results` and requires at least half of the words to match in local methods.
 

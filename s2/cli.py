@@ -1,12 +1,15 @@
 """Public CLI. One JSON result per call. Errors never print the content of a note."""
 
 import argparse
+import json
+import os
+import shlex
 import subprocess
 import sys
 
-from . import catalog, jobs, memory, open_catalog, start
+from . import brains, catalog, components, jobs, memory, open_catalog, projects, setup, start
 from . import transport as ct
-from .base import VERSION, Stop, encode, lock, need, parse, stdin
+from .base import VERSION, Stop, encode, need, parse, stdin
 
 
 class Parser(argparse.ArgumentParser):
@@ -14,8 +17,8 @@ class Parser(argparse.ArgumentParser):
         raise Stop("Invalid arguments. See " + self.prog + " --help.")
 
 
-def add(parent, verb, text, fn=None):
-    p = parent.add_parser(verb, help=text, description=text, allow_abbrev=False)
+def add(parent, verb, text, fn=None, **more):
+    p = parent.add_parser(verb, help=text, description=text, allow_abbrev=False, **more)
     if fn:
         p.set_defaults(handler=fn)
     return p
@@ -30,52 +33,151 @@ def limited(p, n=3, top=10):
 
 
 def note(a):
-    rows = []
-    if a.action == "batch":
-        rows = parse(stdin(262144))
-    elif a.action != "withdraw":
-        rows = [{"text": stdin().decode(), "source": a.source, "date": a.date}]
-    return memory.change(
-        rows,
-        getattr(a, "id", None),
-        getattr(a, "version", None),
-        getattr(a, "reason", None),
-        a.reconcile,
+    if a.action == "withdraw":
+        rows = []
+    else:
+        text = stdin().decode()
+        if a.action == "correct":
+            text = memory.label(text.strip(), a.kind, projects.active())
+        rows = [{"text": text, "source": a.source, "date": a.date}]
+    if a.action == "save":
+        return memory.remember([{**rows[0], "kind": a.kind}])
+    return memory.change(rows, a.id, a.version, a.reason, a.reconcile)
+
+
+def attach(a):
+    kinds = [a.own, bool(a.home or a.database), bool(a.dome or a.server)]
+    need(sum(kinds) == 1, "Choose one: --own, a Cortex (--home) or a dome (--dome, --server).")
+    if a.own:
+        return ct.attach(a.name, "own", a.default)
+    if a.dome or a.server:
+        command = shlex.split(a.server) if a.server else None
+        return ct.attach(
+            a.name,
+            "dome",
+            a.default,
+            a.read_only,
+            path=a.dome,
+            command=command,
+            dome_name=a.dome_name,
+        )
+    return ct.attach(
+        a.name,
+        "cortex",
+        a.default,
+        a.read_only,
+        directory=a.home,
+        scope_file=a.scope,
+        database=a.database,
+        keys=a.keys,
     )
 
 
-def connect(a):
-    need(a.home or a.database, "Give --home, or both --scope and --database.")
-    return ct.switch(a.repo, a.home, a.read_only, a.mcp, a.keys, a.scope, a.database)
+def session(part):
+    return ct.server(ct.configuration()) if part == "memory" else open_catalog.server()
 
 
-def initialize(_):
-    with lock():
-        return ct.init(ct.configuration())
+def tools(a):
+    """What a component offers in the edition in use, in its own words."""
+    with session(a.part) as s:
+        rows = s.tools()
+    if a.tool:
+        row = next((t for t in rows if t["name"] == a.tool), None)
+        need(row, "This edition has no such tool.")
+        return {
+            k: row[k] for k in ("name", "description", "inputSchema", "annotations") if k in row
+        }
+    return [
+        {
+            "name": t["name"],
+            "description": t.get("description", "").split(". ")[0][:160],
+            "read_only": (t.get("annotations") or {}).get("readOnlyHint") is True,
+        }
+        for t in rows
+    ]
+
+
+def call(a):
+    arguments = parse(stdin()) if not sys.stdin.isatty() else {}
+    need(type(arguments) is dict, "Arguments are a JSON object on standard input.")
+    with session(a.part) as s:
+        row = next((t for t in s.tools() if t["name"] == a.tool), None)
+        need(row, "This edition has no such tool. See ./savia tools " + a.part + ".")
+        reads = (row.get("annotations") or {}).get("readOnlyHint") is True
+        need(
+            reads or a.write,
+            "This tool does not declare itself read-only. Add --write if your mandate covers it.",
+        )
+        if not reads and a.part == "memory":
+            need(not ct.configuration()["read_only"], "Read-only profile.")
+        ok, value = s.call(a.tool, arguments)
+    return {"ok": ok, "result_without_authority": value}
+
+
+def begin(a):
+    if not a.hook:
+        return start.start()
+    # A failure here must never stop the client from opening.
+    try:
+        event = json.loads(sys.stdin.buffer.read(65536) or b"{}") if not sys.stdin.isatty() else {}
+        start.hook(event if isinstance(event, dict) else {})
+    except Exception as e:
+        print("Savia2 could not start:", str(e) if isinstance(e, Stop) else type(e).__name__)
+        print("Run ./savia doctor.")
+    return None
+
+
+def assistant(a):
+    if a.step:
+        need(a.value, "Give a value for this step.")
+        return setup.answer(a.step, a.value)
+    if sys.stdin.isatty() and sys.stderr.isatty():
+        return setup.interview()
+    return setup.progress()
 
 
 def cortex(branch):
-    c = sub(add(branch, "cortex", "Search, add, correct and withdraw knowledge."))
+    c = sub(
+        add(
+            branch,
+            "memory",
+            "Save, find, correct and withdraw knowledge, in Cortex or a dome.",
+            aliases=["cortex"],
+        )
+    )
     add(
         c,
         "status",
         "Availability, mode and capacity of the store.",
         lambda a: ct.status(ct.configuration()),
     )
-    add(c, "init", "Prepare your own Cortex, or check the connected one.", initialize)
-    add(c, "local", "Go back to your own space without deleting the other.", lambda a: ct.switch())
-    p = add(c, "connect", "Connect an existing database and its scope. Trusted code only.", connect)
-    p.add_argument("--home", help="Folder with scope.json and cortex.sqlite")
+    add(c, "init", "Prepare your own space, or check the connected one.", lambda a: ct.prepare())
+    add(c, "list", "Memories you have and which one is in use.", lambda a: brains.listing())
+    p = add(c, "add", "Add or replace a memory. Trusted servers only.", attach)
+    p.add_argument("name", help="main is the usual name of the first one")
+    p.add_argument("--own", action="store_true", help="A private Cortex kept by Savia2")
+    p.add_argument("--home", help="Cortex folder with scope.json and cortex.sqlite")
     p.add_argument("--scope", help="Path to the Cortex identity, if it is elsewhere")
     p.add_argument("--database", help="Path to the existing database, if it is elsewhere")
-    p.add_argument("--repo", help="Cortex repository that will run the adapter")
     p.add_argument("--keys", help="Original CORTEX_STATE_DIR folder")
-    p.add_argument(
-        "--mcp",
-        action="store_true",
-        help="Read through the stdio MCP server of the full repository",
+    p.add_argument("--dome", help="Folder of Markdown notes")
+    p.add_argument("--server", help="Command that starts the MCP server of the dome")
+    p.add_argument("--dome-name", help="Which dome, if the server has several")
+    p.add_argument("--read-only", action="store_true", help="Block writes and backups")
+    p.add_argument("--default", action="store_true", help="Use it when a project has none")
+    add(c, "use", "Choose the default memory.", lambda a: brains.use(a.name)).add_argument("name")
+    add(
+        c, "remove", "Forget a connection. Keeps its content.", lambda a: brains.remove(a.name)
+    ).add_argument("name")
+    p = add(
+        c,
+        "recall",
+        "What is known about the project and a task.",
+        lambda a: memory.recall(a.query, a.limit),
     )
-    p.add_argument("--read-only", action="store_true", help="Block writes and backups from Savia2")
+    p.add_argument("query", nargs="?")
+    limited(p, 5)
+    add(c, "flush", "Deliver what is waiting to be saved.", lambda a: memory.flush())
     for verb, desc in [("search", "Literal search."), ("find", "Search by relevance.")]:
         p = add(c, verb, desc, lambda a: memory.search(a.query, a.limit, a.action == "find"))
         p.add_argument("query")
@@ -90,8 +192,7 @@ def cortex(branch):
     p.add_argument("--start", type=int, default=0)
     p.add_argument("--length", type=int, default=1200)
     for verb, desc in [
-        ("save", "Add the text from standard input."),
-        ("batch", "Add a JSON list of up to ten notes from standard input."),
+        ("save", "Add the text from standard input. It is never lost: if needed, it waits."),
         ("correct", "Replace in one transaction. New text from standard input."),
         ("withdraw", "Withdraw a note at the version you read."),
     ]:
@@ -103,11 +204,19 @@ def cortex(branch):
         if verb in ("save", "correct"):
             p.add_argument("--source", required=True)
             p.add_argument("--date", help="UTC instant of observation, ending in Z")
-        p.add_argument(
-            "--reconcile",
-            action="store_true",
-            help="Recover the same operation after an uncertain result",
-        )
+            p.add_argument("--kind", choices=memory.KINDS)
+        if verb != "save":
+            p.add_argument(
+                "--reconcile",
+                action="store_true",
+                help="Recover the same operation after an uncertain result",
+            )
+    add(
+        c,
+        "batch",
+        "Add a JSON list of up to ten notes from standard input.",
+        lambda a: memory.remember(parse(stdin(262144))),
+    )
     limited(
         add(
             c,
@@ -211,34 +320,75 @@ def capabilities(branch):
     p.add_argument("case", choices=["archive", "plan"])
 
 
-def sources(branch):
-    c = sub(add(branch, "catalog", "Connect the Open Capability Catalog."))
-    add(c, "status", "Connection, edition and size.", lambda a: open_catalog.status())
+def parts(branch):
+    c = sub(add(branch, "component", "The catalogue and Cortex, which evolve outside Savia2."))
+    add(c, "status", "Edition in use and last check.", lambda a: components.status())
     p = add(
         c,
-        "connect",
-        "Connect a clone and pin its client. Looks in the usual places by default.",
-        lambda a: open_catalog.connect(a.repo, a.clone, a.offline),
-    )
-    p.add_argument("--repo", help="Path to an existing clone")
-    p.add_argument("--clone", action="store_true", help="Download it to ~/open-capability-catalog")
-    p.add_argument(
-        "--offline",
-        action="store_true",
-        help="Hide Capabilities whose text has to be downloaded from other repositories",
-    )
-    add(
-        c,
         "update",
-        "Fast-forward the clone and list the tasks it affects.",
-        lambda a: {**open_catalog.update(), **jobs.outdated()},
+        "Rehearse the latest editions and adopt those that pass.",
+        lambda a: components.update([a.name] if a.name else None),
     )
+    p.add_argument("name", nargs="?", choices=list(components.SPEC))
+    p = add(
+        c,
+        "use",
+        "Choose where a component comes from. By default, editions kept by Savia2.",
+        lambda a: components.use(a.name, a.repo, a.url, a.offline),
+    )
+    p.add_argument("name", choices=list(components.SPEC))
+    p.add_argument("--repo", help="A copy of yours, which you update")
+    p.add_argument("--url", help="A mirror or a fork")
+    p.add_argument("--offline", action="store_true", help="catalog: hide what needs a download")
+    for verb, desc, fn in [
+        ("rollback", "Return to the previous edition and skip the discarded one.", "rollback"),
+        ("drop", "Stop using it. Cortex returns to the built-in engine.", "drop"),
+    ]:
+        add(c, verb, desc, lambda a, fn=fn: getattr(components, fn)(a.name)).add_argument(
+            "name", choices=list(components.SPEC)
+        )
+    add(
+        c, "policy", "When to adopt new editions.", lambda a: components.set_policy(a.value)
+    ).add_argument("value", choices=["follow", "review", "offline"])
+    for verb, desc, fn in [
+        ("tools", "What a component offers in this edition.", tools),
+        ("call", "Call any of its tools. JSON arguments on standard input.", call),
+    ]:
+        p = add(branch, verb, desc, fn)
+        p.add_argument("part", choices=["catalog", "memory"])
+        p.add_argument("tool", nargs="?" if verb == "tools" else None)
+        if verb == "call":
+            p.add_argument("--write", action="store_true", help="Allow a tool that can change data")
+
+
+def workspaces(branch):
+    c = sub(add(branch, "project", "Repositories and memory of each project."))
     add(
         c,
-        "disconnect",
-        "Forget the connection. Keeps the clone.",
-        lambda a: open_catalog.disconnect(),
+        "list",
+        "Your projects.",
+        lambda a: {"active": projects.active(), "projects": projects.table()},
     )
+    p = add(
+        c,
+        "add",
+        "Create a project or add repositories to it.",
+        lambda a: projects.add(a.name, a.repo, a.memory),
+    )
+    p.add_argument("name")
+    p.add_argument("--repo", action="append", required=True, help="Repeat it for each one")
+    p.add_argument("--memory", help="A memory of its own, kept apart from the rest")
+    add(
+        c, "remove", "Forget a project. Keeps its files.", lambda a: projects.remove(a.name)
+    ).add_argument("name")
+    p = add(
+        branch,
+        "open",
+        "Start Claude Code with every repository of a project.",
+        lambda a: projects.open_client(a.name, a.extra),
+    )
+    p.add_argument("name", nargs="?")
+    p.add_argument("extra", nargs=argparse.REMAINDER, help="Options for the client")
 
 
 def tasks(branch):
@@ -311,7 +461,12 @@ def main():
     )
     parser.add_argument("--version", action="version", version=VERSION)
     root = sub(parser)
-    add(root, "start", "Minimal session summary.", lambda a: start.start())
+    parser.add_argument("--project", help="Work as this project, wherever you are")
+    p = add(root, "setup", "Finish or repair the configuration.", assistant)
+    p.add_argument("step", nargs="?", choices=["memory", "evolution", "project"])
+    p.add_argument("value", nargs="?")
+    p = add(root, "start", "What a session needs to know.", begin)
+    p.add_argument("--hook", action="store_true", help="Text for the start of a client session")
     add(root, "doctor", "Local diagnosis and requirements.", lambda a: start.doctor())
     add(root, "demo", "Isolated rehearsal with made-up data.", lambda a: start.demo())
     add(
@@ -322,14 +477,20 @@ def main():
     )
     cortex(root)
     capabilities(root)
-    sources(root)
+    parts(root)
+    workspaces(root)
     tasks(root)
     try:
-        args = parser.parse_args()
+        # A person who types just ./savia gets the assistant, or the state if there is nothing left.
+        args = parser.parse_args(sys.argv[1:] or (["setup"] if setup.pending() else ["start"]))
+        if args.project:
+            os.environ["SAVIA2_PROJECT"] = args.project
         result = args.handler(args)
+        if result is None:
+            return 0
         sys.stdout.buffer.write(encode(result))
         if isinstance(result, dict) and (
-            result.get("passed") is False or result.get("valid") is False
+            False in (result.get("passed"), result.get("valid"), result.get("verified"))
         ):
             return 3
         return 0

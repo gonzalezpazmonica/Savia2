@@ -1,0 +1,353 @@
+"""Components that evolve outside Savia2: the open catalogue and the Cortex engine.
+
+Savia2 depends on what a component does, never on its version. Each new edition is rehearsed in
+isolation against that contract. If it passes it is adopted, and the previous one stays at hand. If it
+fails, the working edition stays and the reason is reported.
+"""
+
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+
+from .base import ROOT, VERSION, Stop, encode, home, need, private, read, save, sha, utc
+
+SPEC = {
+    "catalog": {
+        "url": "https://github.com/gonzalezpazmonica/open-capability-catalog",
+        "code": ("tools/*.py",),
+        "sign": "tools/capabilities.py",
+    },
+    "cortex": {
+        "url": "https://github.com/gonzalezpazmonica/savia-cortex",
+        "code": ("src/*.ts", "src/stopwords/*.txt", "package.json", "package-lock.json"),
+        "sign": "src/store.ts",
+    },
+}
+BUILTIN = ROOT / "vendor" / "cortex"
+EVERY = 24 * 3600
+
+
+def state():
+    return read(home() / "components.json", {"policy": None, "in_use": {}, "news": []})
+
+
+def update_state(change):
+    """Its own lock: components are also checked while a memory operation holds the main one."""
+    with locked("components"):
+        data = state()
+        change(data)
+        save(home() / "components.json", data)
+        return data
+
+
+@contextmanager
+def locked(name, wait=True):
+    import fcntl
+
+    d = home()
+    d.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with private(d / f".{name}.lock").open("a") as stream:
+        try:
+            fcntl.flock(stream, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+        except BlockingIOError:
+            raise Stop("Another update is in progress.") from None
+        yield
+
+
+def pin(name, repo):
+    """Digest of every file of code that can run."""
+    files = sorted(p for pattern in SPEC[name]["code"] for p in repo.glob(pattern))
+    need(files and (repo / SPEC[name]["sign"]).is_file(), f"This is not a copy of {name}.")
+    need(all(p.resolve().is_relative_to(repo) for p in files), f"Links leave the copy of {name}.")
+    return sha(encode([(str(p.relative_to(repo)), sha(p.read_bytes())) for p in files]))
+
+
+def policy():
+    return os.environ.get("SAVIA2_POLICY") or state()["policy"] or "review"
+
+
+def ready(name):
+    """The edition in use, intact. A copy of yours that has changed is rehearsed again."""
+    entry = state()["in_use"].get(name)
+    if entry is None:
+        return None
+    repo = Path(entry["path"])
+    need(repo.is_dir(), f"The edition of {name} is missing. Run ./savia component update {name}.")
+    if pin(name, repo) != entry["pin"]:
+        need(
+            entry["source"] == "path",
+            f"The adopted edition of {name} was altered. Run ./savia component update {name}.",
+        )
+        need(
+            policy() == "follow",
+            f"Your copy of {name} has changed. Review it and run ./savia component use {name} "
+            f"--repo {repo}.",
+        )
+        entry = adopt(name, repo, entry)
+    return entry
+
+
+def rehearse(name, repo):
+    from . import contracts
+
+    try:
+        return contracts.CHECK[name](repo)
+    except Stop as e:
+        why = str(e)
+    except (OSError, ValueError, KeyError, TypeError, IndexError, subprocess.TimeoutExpired) as e:
+        why = f"unexpected answer ({type(e).__name__})"
+    raise Stop(f"This edition of {name} does not meet the contract: {why}")
+
+
+def adopt(name, repo, entry):
+    """Rehearse and switch in one step. Nothing changes if the rehearsal fails."""
+    digest = pin(name, repo)
+    traits = rehearse(name, repo)
+    if name == "cortex":
+        old = state()["in_use"].get(name)
+        # A copy of yours changes in place, so its former code is no longer there to export.
+        same = old and old["path"] == str(repo)
+        copies(repo if same else Path(old["path"]) if old else BUILTIN)
+    new = {
+        **{k: entry.get(k) for k in ("source", "url", "offline")},
+        "path": str(repo),
+        "pin": digest,
+        "commit": git("-C", repo, "rev-parse", "HEAD") if (repo / ".git").exists() else None,
+        "checked": time.time(),
+        **traits,
+    }
+
+    def change(data):
+        before = data["in_use"].get(name)
+        # Content can improve without a change of code, so the commit counts too.
+        moved = before and (before["pin"], before["commit"]) != (digest, new["commit"])
+        if moved and before["source"] == new["source"]:
+            gained = sorted(set(new["tools"]) - set(before["tools"]))
+            news = {"component": name, "from": short(before), "to": short(new), "date": utc()}
+            data["news"] = [*data["news"], {**news, **({"new_tools": gained} if gained else {})}][
+                -6:
+            ]
+            if before["path"] != new["path"]:
+                new["previous"] = {k: v for k, v in before.items() if k != "previous"}
+        elif before:
+            new["previous"] = before.get("previous")
+        data["in_use"][name] = new
+
+    return update_state(change)["in_use"][name]
+
+
+def short(entry):
+    return (entry.get("commit") or entry["pin"])[:8]
+
+
+def git(*args, seconds=600):
+    exe = shutil.which("git")
+    need(exe, "Git is required for this step.")
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    done = subprocess.run(
+        [exe, "-c", "core.hooksPath=/dev/null", *map(str, args)],
+        capture_output=True,
+        text=True,
+        timeout=seconds,
+        env=env,
+    )
+    return done.stdout.strip() if done.returncode == 0 else None
+
+
+def use(name, repo=None, url=None, offline=False):
+    """Choose where a component comes from: a copy of yours, or editions kept by Savia2."""
+    if repo:
+        root = Path(repo).expanduser().resolve()
+        adopt(name, root, {"source": "path", "offline": offline})
+        return status()
+    return update([name], url=url, offline=offline)
+
+
+def drop(name):
+    """Stop using a component. Cortex returns to the built-in engine, if it understands your data."""
+    if name == "cortex" and state()["in_use"].get(name):
+        rehearse(name, BUILTIN)
+        copies(BUILTIN)
+    update_state(lambda d: d["in_use"].pop(name, None))
+    return status()
+
+
+def copies(repo):
+    from . import memory
+
+    memory.safety_copies(repo)
+
+
+def set_policy(value):
+    update_state(lambda d: d.update(policy=value))
+    return status()
+
+
+def update(names=None, url=None, offline=None):
+    """Bring the latest edition of managed components. Each one succeeds or fails on its own."""
+    report = {}
+    with locked("update", wait=False):
+        for name in names or list(state()["in_use"]):
+            entry = state()["in_use"].get(name) or {}
+            try:
+                report[name] = bring(name, entry, url, offline, bool(names))
+            except (Stop, OSError, subprocess.TimeoutExpired) as e:
+                why = str(e) if isinstance(e, Stop) else "Local failure or timeout."
+                report[name] = {"updated": False, "reason": why}
+    return report
+
+
+def bring(name, entry, url, offline, insist):
+    if entry.get("source") == "path" and not url and offline is None:
+        ready(name)
+        return {"updated": False, "edition": short(state()["in_use"][name]), "source": "path"}
+    chosen = bool(url) or offline is not None
+    url = url or entry.get("url") or SPEC[name]["url"]
+    offline = entry.get("offline", False) if offline is None else offline
+    row = git("ls-remote", url, "HEAD", seconds=60)
+    need(row, "The source did not answer. The edition in use stays.")
+    commit = row.split()[0]
+    base = private(home() / "components" / name)
+    target, store = base / commit[:12], base / "repo"
+    same = entry.get("source") == "managed" and entry.get("commit") == commit
+    same = same and entry.get("offline", False) == offline
+    if same and target.is_dir() and pin(name, target) == entry["pin"]:
+        update_state(lambda d: d["in_use"][name].update(checked=time.time(), url=url))
+        return {"updated": False, "edition": commit[:8]}
+    # Naming a source again is a new decision; until then a discarded edition stays out.
+    if commit in entry.get("held", []) and not chosen:
+        return {"updated": False, "edition": short(entry), "held": commit[:8]}
+    failed = entry.get("rejected") or {}
+    if (failed.get("commit"), failed.get("savia2")) == (commit[:8], VERSION) and not insist:
+        return {"updated": False, "edition": short(entry), "reason": failed["reason"]}
+    base.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if target.exists():
+        git("-C", store, "worktree", "remove", "--force", target)
+        shutil.rmtree(target, ignore_errors=True)
+    if not store.exists():
+        need(git("init", "-q", "--bare", store) is not None, "Git could not prepare the folder.")
+    fetched = git("-C", store, "fetch", "-q", "--depth", "1", url, commit)
+    need(fetched is not None, "The download failed. The edition in use stays.")
+    git("-C", store, "worktree", "prune")
+    added = git("-C", store, "worktree", "add", "-q", "--detach", target, commit)
+    need(added is not None, "The edition could not be unpacked.")
+    if name == "cortex":
+        dependencies(target)
+    try:
+        new = adopt(name, target, {"source": "managed", "url": url, "offline": offline})
+    except Stop as e:
+        reason = str(e)
+
+        def reject(data):
+            if name in data["in_use"]:
+                data["in_use"][name].update(
+                    rejected={"commit": commit[:8], "reason": reason, "savia2": VERSION}
+                )
+                data["in_use"][name]["checked"] = time.time()
+
+        update_state(reject)
+        raise
+    finally:
+        tidy(name, base, store)
+    return {"updated": True, "edition": short(new), "tools": len(new["tools"])}
+
+
+def dependencies(target):
+    """Only the MCP server needs them. Without npm, memory works and its extra tools do not."""
+    npm = shutil.which("npm")
+    if npm:
+        cmd = [npm, "ci", "--omit=dev", "--ignore-scripts", "--silent", "--no-audit", "--no-fund"]
+        try:
+            subprocess.run(cmd, cwd=target, capture_output=True, timeout=300)
+        except subprocess.TimeoutExpired:
+            pass
+
+
+def tidy(name, base, store):
+    entry = state()["in_use"].get(name) or {}
+    keep = {entry.get("path"), (entry.get("previous") or {}).get("path"), str(store)}
+    for p in base.iterdir():
+        if str(p) not in keep:
+            git("-C", store, "worktree", "remove", "--force", p)
+            shutil.rmtree(p, ignore_errors=True)
+    git("-C", store, "worktree", "prune")
+
+
+def rollback(name):
+    """Return to the previous edition and do not take the discarded one again."""
+    entry = state()["in_use"].get(name) or {}
+    old = entry.get("previous")
+    need(old and Path(old["path"]).is_dir(), "There is no previous edition to return to.")
+    adopt(name, Path(old["path"]), {**old, "url": entry.get("url")})
+
+    def hold(data):
+        held = [*entry.get("held", []), *([entry["commit"]] if entry.get("commit") else [])]
+        data["in_use"][name].update(held=held[-10:], previous=None)
+
+    update_state(hold)
+    return status()
+
+
+def due():
+    data = state()
+    if (os.environ.get("SAVIA2_POLICY") or data["policy"]) != "follow":
+        return False
+    managed = [e for e in data["in_use"].values() if e["source"] == "managed"]
+    return any(time.time() - e.get("checked", 0) > EVERY for e in managed)
+
+
+def update_later():
+    """One short process that outlives this command. The session never waits for the network."""
+    if not due():
+        return False
+    subprocess.Popen(
+        [sys.executable, "-B", str(ROOT / "savia"), "component", "update"],
+        cwd=ROOT,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    # Do not start another one on every command if the network is down.
+    managed = [n for n, e in state()["in_use"].items() if e["source"] == "managed"]
+    later = time.time() - EVERY + 3600
+    update_state(lambda d: [d["in_use"][n].update(checked=later) for n in managed])
+    return True
+
+
+def news():
+    """What was adopted since the last session. Shown once."""
+    rows = state()["news"]
+    if rows:
+        update_state(lambda d: d.update(news=[]))
+    return [{k: v for k, v in r.items() if k != "date"} for r in rows]
+
+
+def status():
+    data = state()
+    out = {"policy": data["policy"] or "undecided"}
+    for name in SPEC:
+        entry = data["in_use"].get(name)
+        if entry is None:
+            out[name] = {"source": "builtin" if name == "cortex" else "none"}
+            continue
+        seen = datetime.fromtimestamp(entry["checked"], timezone.utc).isoformat(timespec="minutes")
+        out[name] = {"source": entry["source"], "edition": short(entry), "checked": seen}
+        for k in ("rejected", "offline"):
+            if entry.get(k):
+                out[name][k] = entry[k]
+        if entry.get("previous"):
+            out[name]["previous"] = short(entry["previous"])
+    return out
+
+
+@contextmanager
+def sandbox():
+    with tempfile.TemporaryDirectory(prefix="savia2-contract-") as d:
+        yield Path(d).resolve()

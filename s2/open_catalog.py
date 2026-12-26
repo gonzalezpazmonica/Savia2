@@ -1,67 +1,49 @@
-"""Bridge to a local clone of the Open Capability Catalog.
+"""The Open Capability Catalog in use.
 
-Search, map and load go through the catalogue's own client, pinned by digest when connected. What a
-mandate depends on is computed here from the clone, as data. A Capability is method: it never grants
-permission, whatever its text says.
+Search, map and load belong to the catalogue's own client: when it improves, so do the answers here.
+What a mandate depends on is computed from the files, as data. A Capability is method: it never
+grants permission, whatever its text says.
 """
 
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 from pathlib import Path
 
-from .base import ROOT, Stop, encode, home, line, lock, need, read, save, sha
+from . import components, mcp
+from .base import Stop, encode, line, need, sha
 
-URL = "https://github.com/gonzalezpazmonica/open-capability-catalog"
 FOLDER = "open-capability-catalog"
-CLIENT = ("tools/capabilities.py", "tools/taxonomy.py")
-CONNECT = "./savia catalog connect"
+CLIENT = "tools/capabilities.py"
+SETUP = "./savia setup"
 # Everything else in the environment stays here. Declared variables are passed by name only.
 PASS = (
     "HOME PATH LANG LC_ALL TMPDIR HTTPS_PROXY https_proxy NO_PROXY no_proxy SSL_CERT_FILE "
     "SSL_CERT_DIR SAVIA_WORKSPACE CAPABILITY_DATA"
 ).split()
 _cards = {}
+_manifests = {}
 
 
-def profile():
-    return read(home() / "open-catalog.json")
-
-
-def candidates():
-    chosen = os.environ.get("SAVIA2_CATALOG")
-    if chosen:
-        return [Path(chosen)]
-    return [ROOT.parent / FOLDER, Path.home() / FOLDER, Path.home() / "capability-catalog"]
+def available():
+    return "catalog" in components.state()["in_use"]
 
 
 def inside(repo, relative):
     p = repo / relative
     need(
         p.is_file() and p.resolve().is_relative_to(repo),
-        "The catalogue clone is incomplete or has links that leave it.",
+        "The catalogue is incomplete or has links that leave it.",
     )
     return p
 
 
-def client_pin(repo):
-    """Digest of the code that will run. The content is pinned per Capability."""
-    return sha(encode([(f, sha(inside(repo, f).read_bytes())) for f in CLIENT]))
-
-
 def connected():
-    cfg = profile()
-    need(cfg, "No open catalogue connected. Run " + CONNECT + ".")
-    repo = Path(cfg["repo"])
-    need(repo.is_dir(), "The catalogue clone has moved. Run " + CONNECT + " --repo PATH.")
-    need(
-        client_pin(repo) == cfg["client"],
-        "The catalogue client has changed. Review it and run " + CONNECT + " again.",
-    )
-    return cfg
+    entry = components.ready("catalog")
+    need(entry, "No open catalogue in use. Run " + SETUP + ".")
+    return {"repo": entry["path"], "offline": bool(entry.get("offline"))}
 
 
 def cards(cfg):
@@ -83,104 +65,28 @@ def cards(cfg):
     return _cards[key]
 
 
-def git(repo, *args, timeout=600):
-    exe = shutil.which("git")
-    need(exe, "Git is required for this step.")
-    done = subprocess.run(
-        [exe, "-C", str(repo), *args], capture_output=True, text=True, timeout=timeout
-    )
-    return done.stdout.strip() if done.returncode == 0 else None
-
-
-def record(repo, offline):
-    cfg = {"repo": str(repo), "client": client_pin(repo), "offline": offline}
-    found = cards(cfg)
-    need(found, "The catalogue has no active Capabilities.")
-    # A downloaded archive has no history: the commit is then unknown, not invented.
-    commit = git(repo, "rev-parse", "HEAD") if (repo / ".git").exists() else None
-    return {**cfg, "commit": commit, "capabilities": len(found)}
-
-
-def connect(repo=None, clone=False, offline=False):
-    need(not (repo and clone), "Choose --repo or --clone.")
-    if clone:
-        target = Path.home() / FOLDER
-        need(not target.exists(), "~/" + FOLDER + " already exists. Connect it with --repo.")
-        done = git(Path.home(), "clone", "-q", "--depth", "1", URL, str(target))
-        need(done is not None, "The catalogue could not be cloned. Check the network and Git.")
-        repo = target
-    options = [Path(repo)] if repo else candidates()
-    found = next((p for p in options if (p.expanduser() / CLIENT[0]).is_file()), None)
-    need(
-        found, "No catalogue clone found. Use --repo PATH, or --clone to download it with your OK."
-    )
-    with lock():
-        save(home() / "open-catalog.json", record(found.expanduser().resolve(), offline))
-    return status()
-
-
-def disconnect():
-    with lock():
-        (home() / "open-catalog.json").unlink(missing_ok=True)
-    return status()
-
-
-def status():
-    """Cheap on purpose: it runs at every session start and never calls the client."""
-    cfg = profile()
-    if cfg is None:
-        return {"state": "not_connected", "next": CONNECT}
-    out = {
-        "state": "connected",
-        "commit": (cfg["commit"] or "unknown")[:12],
-        "capabilities": cfg["capabilities"],
-    }
-    if cfg["offline"]:
-        out["offline"] = True
-    try:
-        connected()
-    except Stop as e:
-        out.update(state="blocked", reason=str(e))
-    return out
-
-
-def update():
-    """Fast-forward the clone and accept its client. What changed is reported, never assumed."""
-    with lock():
-        cfg = connected()
-        repo = Path(cfg["repo"])
-        before = {i: fingerprint(cfg, c) for i, c in cards(cfg).items()}
-        need((repo / ".git").exists(), "This copy has no Git history. Download it again.")
-        need(
-            git(repo, "pull", "-q", "--ff-only") is not None,
-            "The clone could not be fast-forwarded. Check the network and its local changes.",
-        )
-        new = record(repo, cfg["offline"])
-        save(home() / "open-catalog.json", new)
-        after = cards(new)
-        return {
-            "from": (cfg["commit"] or "unknown")[:12],
-            "to": (new["commit"] or "unknown")[:12],
-            "capabilities": len(after),
-            "added": len(set(after) - set(before)),
-            "removed": len(set(before) - set(after)),
-            "changed": sum(
-                i in after and fingerprint(new, after[i]) != d for i, d in before.items()
-            ),
-            "client_changed": new["client"] != cfg["client"],
-        }
-
-
-def run(cfg, *args, declared=()):
+def environment(cfg, declared=()):
     env = {k: os.environ[k] for k in PASS if k in os.environ}
     # The client only checks whether declared variables exist. Their values are never passed.
     env.update({k: "set" for k in declared if k in os.environ and k not in env})
-    repo = Path(cfg["repo"])
+    return {**env, **cfg.get("env", {})}
+
+
+def command(cfg, *args):
+    return [sys.executable, "-I", "-B", str(Path(cfg["repo"]) / CLIENT), *args]
+
+
+def server(cfg=None):
+    cfg = cfg or connected()
+    return mcp.Session(command(cfg, "mcp"), cfg["repo"], environment(cfg), 120)
+
+
+def run(cfg, *args, declared=()):
     done = subprocess.run(
-        [sys.executable, "-I", "-B", str(repo / CLIENT[0]), *args],
+        command(cfg, *args),
         capture_output=True,
-        cwd=repo,
-        env=env,
+        cwd=cfg["repo"],
+        env=environment(cfg, declared),
         timeout=180,
     )
     if done.returncode:
@@ -196,8 +102,11 @@ def origin(card):
 
 
 def search(query, limit):
+    return ranked(connected(), query, limit)
+
+
+def ranked(cfg, query, limit):
     """(hits, weak). Ranking belongs to the catalogue; this only reads its short listing."""
-    cfg = connected()
     known = cards(cfg)
     wide = min(50, limit * 5) if cfg["offline"] else limit
     text = run(cfg, "search", "--brief", "--limit", str(wide), "--", line(query, 300))
@@ -246,9 +155,6 @@ def manifest(repo, relative):
     if key not in _manifests:
         _manifests[key] = json.loads(f.read_bytes())
     return _manifests[key]
-
-
-_manifests = {}
 
 
 def resolve(ident, text=False, arguments=""):
