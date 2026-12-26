@@ -8,7 +8,63 @@
       "Bash(*savia tool use * --write*)",
       "Bash(*savia --project * tool use * --write*)",
       "Bash(*savia tool bring * --digest*)",
-      "Bash(*savia --project * tool bring * --digest*)"
+      "Bash(*savia --project * tool bring * --digest*)",
+      "Bash(git push *)",
+      "Bash(git push)",
+      "Bash(git -C * push *)",
+      "Bash(git reset --hard *)",
+      "Bash(git reset --hard)",
+      "Bash(git clean *)",
+      "Bash(git branch -D *)",
+      "Bash(gh pr merge *)",
+      "Bash(gh pr review * --approve*)",
+      "Bash(gh release *)",
+      "Bash(gh repo delete *)",
+      "Bash(gh repo edit *)",
+      "Bash(terraform apply *)",
+      "Bash(terraform apply)",
+      "Bash(terraform destroy *)",
+      "Bash(terraform destroy)",
+      "Bash(az * delete *)",
+      "Bash(aws * delete* *)",
+      "Bash(gcloud * delete *)",
+      "Bash(kubectl delete *)",
+      "Bash(kubectl apply *)",
+      "Bash(helm uninstall *)",
+      "Bash(docker system prune*)",
+      "Bash(npm publish*)",
+      "Bash(dotnet nuget push *)",
+      "Bash(twine upload *)",
+      "Bash(cargo publish*)",
+      "Bash(dd *)",
+      "Bash(mkfs*)",
+      "Bash(chmod 777 *)",
+      "Bash(chmod -R *)",
+      "Bash(rm -r *)",
+      "Bash(rm -rf *)",
+      "Bash(rm -fr *)",
+      "Bash(sudo *)",
+      "Bash(bash)",
+      "Bash(sh)",
+      "Bash(bash -*)",
+      "Bash(sh -*)"
+    ],
+    "deny": [
+      "Bash(git push --force)",
+      "Bash(git push --force *)",
+      "Bash(git push * --force)",
+      "Bash(git push * --force *)",
+      "Bash(git push -f)",
+      "Bash(git push -f *)",
+      "Bash(git push * -f)",
+      "Bash(git push * -f *)",
+      "Bash(git -C * push -f*)",
+      "Bash(git -C * push --force)",
+      "Bash(git -C * push --force *)",
+      "Workflow",
+      "ScheduleWakeup",
+      "ReportFindings",
+      "ListAgents"
     ]
   },
   "hooks": {
@@ -19,6 +75,30 @@
             "type": "command",
             "command": "\"$CLAUDE_PROJECT_DIR\"/savia start --hook",
             "timeout": 45
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/savia brief --hook",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Agent|Task",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/savia task gate",
+            "timeout": 15
           }
         ]
       }

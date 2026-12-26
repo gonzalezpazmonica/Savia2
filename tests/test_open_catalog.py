@@ -27,7 +27,7 @@ op, *rest = sys.argv[1:]
 last = rest[-1] if rest else ""
 if op == "search":
     for c in caps.values():
-        print(c["id"] + ": " + c["purpose"])
+        print(c["id"] + c.get("marks", "") + ": " + c["purpose"])
     print("(Weak match. Look at the map.)")
 elif op == "map":
     ident = "demo-method" if last == "/former-name" else last
@@ -315,6 +315,16 @@ class Managed(Clone):
             self.assertFalse(components.update_later())
         self.assertEqual(run.call_count, 1)
         self.assertEqual(run.call_args.args[0][-2:], ["component", "update"])
+
+    def test_a_new_mark_in_the_listing_hides_nothing(self):
+        for marks in ("", " [route]", " (unconfirmed source)", " [route] (anything new)"):
+            self.caps[0]["marks"] = marks
+            self.index()
+            self.publish()
+            components.update()
+            hits = {h["id"]: h for h in cat.search("parsley")["results"]}
+            self.assertIn("demo-method", hits, marks)
+            self.assertEqual("route" in hits["demo-method"], "[route]" in marks)
 
     def test_an_edition_adopted_by_031_goes_on(self):
         self.repo.joinpath("tools/part").mkdir()

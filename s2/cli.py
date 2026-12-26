@@ -411,6 +411,12 @@ def workspaces(branch):
     p.add_argument("extra", nargs=argparse.REMAINDER, help="Options for the client")
 
 
+def shorten(a):
+    if a.hook:
+        return brief.hook(sys.stdin.buffer.read(1 << 27))
+    return brief.look(a.id, a.find, a.start) if a.id else brief.piped()
+
+
 def first(branch):
     p = add(
         branch,
@@ -423,8 +429,9 @@ def first(branch):
         branch,
         "brief",
         "Reduce a long output: COMMAND 2>&1 | ./savia brief. Or look inside a kept one.",
-        lambda a: brief.look(a.id, a.find, a.start) if a.id else brief.piped(),
+        shorten,
     )
+    p.add_argument("--hook", action="store_true", help="For the client: an event on standard input")
     p.add_argument("id", nargs="?")
     p.add_argument("--find", help="Only lines with this text")
     p.add_argument("--start", type=int, help="From this line")
@@ -500,6 +507,12 @@ def first(branch):
 
 def tasks(branch):
     c = sub(add(branch, "task", "Delegate and review one deliverable with a budget."))
+    add(
+        c,
+        "gate",
+        "For the client: an agent of Savia2 only starts with its assignment.",
+        lambda a: jobs.gate(sys.stdin.buffer.read(1 << 24)),
+    )
     p = add(
         c,
         "create",

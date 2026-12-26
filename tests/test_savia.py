@@ -66,7 +66,7 @@ class Basics(Fresh):
         self.assertTrue((ROOT / ".claude/skills/savia2/SKILL.md").is_file())
         self.assertEqual(len(list((ROOT / ".claude/agents").glob("*.md"))), 2)
         hooks = parse((ROOT / ".claude/settings.json").read_bytes())["hooks"]
-        self.assertEqual(list(hooks), ["SessionStart"])
+        self.assertEqual(list(hooks), ["SessionStart", "PostToolUse", "PreToolUse"])
 
     def test_never_writes_in_the_project(self):
         with patch.dict(os.environ, {"SAVIA2_HOME": str(ROOT / "data")}):

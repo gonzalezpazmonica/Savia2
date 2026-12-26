@@ -2,7 +2,7 @@
 
 Savia2 answers for the whole assignment. It decides when a query is enough, when to run a local function and when a clean context is worth opening. If a calculation is already proven, repeating it with another model adds cost and little evidence.
 
-Delegating to a model is [the last step](TOOLS.md). `task create` stops if a tool of yours or a task of the project may do the same, unless you say why with `--because`. A criterion that a program can decide takes `--check c1=TOOL`, and then no reviewer has to look at it.
+Delegating to a model is [the last step](TOOLS.md). `task create` stops if a tool of yours or a task of the project may do the same, unless you say why with `--because`. In Claude Code, `s2-executor` and `s2-reviewer` do not start without a task in the right state. A criterion that a program can decide takes `--check c1=TOOL`, and then no reviewer has to look at it.
 
 ## What travels
 
