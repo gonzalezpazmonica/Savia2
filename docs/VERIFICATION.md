@@ -6,7 +6,7 @@
 |---|---|
 | CLI and modules | 79 tests on Linux with synthetic data, locally on Python 3.13 and Node.js 22.24. [CI](../.github/workflows/test.yml) repeats them on Python 3.10 and 3.13, with Node.js 22 and 24 |
 | Do the tests notice? | Five faults were introduced on purpose. Four were caught; the fifth showed a missing test, now written |
-| The real case | The edition of the catalogue that blocked 0.2 (35c61b4b, semantic search) was adopted by 0.3 |
+| The case that led to 0.3 | The edition of the catalogue that blocked 0.2 (35c61b4b, semantic search) was adopted by 0.3 |
 | Cortex that evolves | On a copy of 745db9e: an internal rename moved reading to its MCP server; a broken edition was refused and saving went on; a later fix was adopted |
 | A tool from the future | Added to a copy of the catalogue, it could be listed and called without changing Savia2 |
 | A real dome | Savia Vaults 0.3.0 over MCP: save, search, recall, correct, withdraw, and a note written by hand used as a source |
@@ -50,7 +50,7 @@ Start times are the median of nine runs and the rehearsal is a single one, on a 
 - An instruction file guides the client. Effective permissions belong to the system, the client and the service. An agent with Read is not confined to certain paths by the operating system.
 - The private history can be edited by its owner. It is not an immutable audit log. A matching digest and two different names prove neither identity nor independence.
 - The rehearsal finds incompatible editions. It does not judge the quality or safety of a method or of new code.
-- Manage mode covers the selected scope. A remote server that only reads or proposes needs its own authorised way of writing.
+- Savia2 can write in a memory unless it was added with `--read-only`. See the [security notes](../SECURITY.md).
 - Restoring a real installation and changing schemas belong to the Cortex project.
 
 [Project instructions](https://code.claude.com/docs/en/memory) · [Skills](https://code.claude.com/docs/en/skills) · [Agents](https://code.claude.com/docs/en/sub-agents) · [CLI](https://code.claude.com/docs/en/cli-reference) · [Status line](https://code.claude.com/docs/en/statusline) · [Cortex batch contract](https://github.com/gonzalezpazmonica/savia-cortex/blob/745db9eadbbe2218c49775869588b14169758c96/src/batch.ts)
