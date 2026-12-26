@@ -1,0 +1,22 @@
+{
+  "id": "evaluar-capacidad",
+  "version": "0.1.0",
+  "estado": "piloto",
+  "modo": "criterio",
+  "guia": "SKILL.md",
+  "entradas": [
+    "base",
+    "metodo"
+  ],
+  "salida": "Veredicto por receptor con línea de base, casos adversos y coste desconocido explícito.",
+  "criterio": "No se ha demostrado mejora ni ahorro. El coste sigue desconocido.",
+  "limite": "Propuesta sin escritura, red ni publicación desde la capacidad.",
+  "efectos": [
+    "leer_expediente",
+    "proponer_clasificacion"
+  ],
+  "modelos_calificados": [],
+  "procedencia": [
+    "https://github.com/gonzalezpazmonica/savia/blob/8cf541cf0a3ceb37fa66ee3d27f4ca03a8571ecd/.claude/skills/skill-evaluation/SKILL.md"
+  ]
+}

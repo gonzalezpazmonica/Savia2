@@ -1,0 +1,22 @@
+{
+  "id": "consultar-vigencia",
+  "version": "0.1.0",
+  "estado": "piloto",
+  "modo": "calculo_local",
+  "guia": "SKILL.md",
+  "entradas": [
+    "as_of",
+    "facts"
+  ],
+  "salida": "Vista al cierre de un día por cadena de corrección",
+  "criterio": "Filtrar por fecha de registro y de validez. Rechazar historias ambiguas.",
+  "limite": "Solo una proyección ya autorizada. Sin acceso directo a la base ni resolución de conflictos.",
+  "efectos": [
+    "leer_entrada",
+    "emitir_json"
+  ],
+  "modelos_calificados": [],
+  "procedencia": [
+    "https://github.com/gonzalezpazmonica/savia/blob/8cf541cf0a3ceb37fa66ee3d27f4ca03a8571ecd/scripts/ledger-bitemporal.py"
+  ]
+}

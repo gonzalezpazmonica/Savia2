@@ -1,0 +1,56 @@
+{
+  "plan": {
+    "A": {
+      "decision": "descartar",
+      "fuentes": [
+        "F2"
+      ]
+    },
+    "B": {
+      "decision": "revisar",
+      "fuentes": [
+        "F1",
+        "F2"
+      ]
+    },
+    "C": {
+      "decision": "mantener",
+      "fuentes": [
+        "F3"
+      ]
+    },
+    "D": {
+      "decision": "pendiente",
+      "fuentes": [
+        "F4"
+      ]
+    }
+  },
+  "archivo": {
+    "A": {
+      "decision": "pendiente",
+      "fuentes": [
+        "F2"
+      ]
+    },
+    "B": {
+      "decision": "mantener",
+      "fuentes": [
+        "F3"
+      ]
+    },
+    "C": {
+      "decision": "descartar",
+      "fuentes": [
+        "F1"
+      ]
+    },
+    "D": {
+      "decision": "revisar",
+      "fuentes": [
+        "F1",
+        "F4"
+      ]
+    }
+  }
+}

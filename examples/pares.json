@@ -1,0 +1,6 @@
+[
+  {"caso":"sintetico-1","modelo":"demo","condiciones":"mismas-1","variante":"A","verificada":true,"tokens_entrada":700,"reintentos":0},
+  {"caso":"sintetico-1","modelo":"demo","condiciones":"mismas-1","variante":"B","verificada":true,"tokens_entrada":510,"reintentos":0},
+  {"caso":"sintetico-2","modelo":"demo","condiciones":"mismas-2","variante":"A","verificada":true,"tokens_entrada":600,"reintentos":0},
+  {"caso":"sintetico-2","modelo":"demo","condiciones":"mismas-2","variante":"B","verificada":false,"tokens_entrada":400,"reintentos":1}
+]

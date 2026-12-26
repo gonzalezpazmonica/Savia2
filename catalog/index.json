@@ -1,0 +1,44 @@
+{
+  "acuerdos-reunion": {
+    "id": "acuerdos-reunion",
+    "version": "0.1.0",
+    "modo": "criterio",
+    "descripcion": "Extraer un acta de reunión desde una transcripción autorizada, con acuerdos, tareas, fechas y reservas de confidencialidad.",
+    "huella": "430b83e9201a678cb06a2be508f88af877dca875fb343dc5e10849293bb43c49"
+  },
+  "cambio-revisable": {
+    "id": "cambio-revisable",
+    "version": "0.1.0",
+    "modo": "criterio",
+    "descripcion": "Preparar un cambio de código, prueba o parche mínimo reproducible, con límites y revisión ligada a la versión.",
+    "huella": "57b21a19b8074226a4ba219e80115184a954dc9bda13b5161769ff404d37bb73"
+  },
+  "consultar-vigencia": {
+    "id": "consultar-vigencia",
+    "version": "0.1.0",
+    "modo": "calculo_local",
+    "descripcion": "Reconstruye qué constaba como vigente al cierre de un día en una selección autorizada de decisiones con correcciones fechadas. Úsala para comparar lo conocido en fechas distintas.",
+    "huella": "3e864a96d316fc20edab390df45a28f4d6d50a58c6bf003a8422323fe5d3b18b"
+  },
+  "contrastar-fuentes": {
+    "id": "contrastar-fuentes",
+    "version": "0.1.0",
+    "modo": "criterio",
+    "descripcion": "Contrastar una hipótesis de investigación con fuentes, objeciones y fechas. Distingue veracidad, opinión, evidencia y novedad.",
+    "huella": "c6ec50d45e1215624093e26f0a383afde1efe5ee28db527e4cb87254c25f7496"
+  },
+  "evaluar-capacidad": {
+    "id": "evaluar-capacidad",
+    "version": "0.1.0",
+    "modo": "criterio",
+    "descripcion": "Comparar una capability con un ejecutor limpio y medir ahorro, utilidad, portabilidad, falsos éxitos y carga humana.",
+    "huella": "f8ea184e9293efc86ea6a62032e546839dd499e4db54d2f4bf87792c4136a0fc"
+  },
+  "revisar-premisas": {
+    "id": "revisar-premisas",
+    "version": "0.1.0",
+    "modo": "criterio",
+    "descripcion": "Revisa qué conclusiones cambian al recibir nueva evidencia, qué datos deben quedar pendientes y qué decisiones mantienen su fundamento. Úsala al retomar una investigación, al corregir una fuente o al cambiar de proveedor.",
+    "huella": "b3f57c0d8f028ff27f52a9b791cbe997f8474dfd8aa13743df1508b8972fd29f"
+  }
+}

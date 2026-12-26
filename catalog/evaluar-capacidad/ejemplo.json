@@ -1,0 +1,11 @@
+{
+  "base": {
+    "aciertos": 4,
+    "casos": 5
+  },
+  "metodo": {
+    "aciertos": 4,
+    "casos": 5,
+    "coste": null
+  }
+}

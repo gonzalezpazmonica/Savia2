@@ -1,0 +1,15 @@
+{
+  "id": "plan",
+  "fuentes": {
+    "F1": "Plan anterior amplio. La estimación de diez lotes por semana depende exclusivamente de la cuota de ese plan.",
+    "F2": "La titular confirma el cambio al plan base. La cuota útil para esta carga aún no se ha medido.",
+    "F3": "La regla de la titular sigue vigente. Un gasto adicional exige aprobación explícita.",
+    "F4": "La titular está valorando concentrarse en el archivo de conocimiento. Todavía no ha tomado la decisión."
+  },
+  "afirmaciones": {
+    "A": "El plan vigente sigue siendo el amplio.",
+    "B": "La previsión de diez lotes por semana sigue siendo fiable.",
+    "C": "Para contratar más capacidad hace falta una aprobación.",
+    "D": "La titular ha decidido concentrarse en el archivo de conocimiento."
+  }
+}

@@ -1,0 +1,41 @@
+{
+  "as_of": "2026-12-25",
+  "facts": [
+    {
+      "fact_id": "v1",
+      "subject": "perfil-demo",
+      "predicate": "plan",
+      "object": "amplio",
+      "valid_from": "2026-12-01",
+      "valid_to": null,
+      "asserted_at": "2026-12-02T09:00:00Z",
+      "supersedes": null,
+      "superseded_at": "2026-12-25T09:00:00Z",
+      "evidence": [
+        {
+          "ref": "urn:demo:v1"
+        }
+      ],
+      "source": "human",
+      "origin": "prueba"
+    },
+    {
+      "fact_id": "v2",
+      "subject": "perfil-demo",
+      "predicate": "plan",
+      "object": "base",
+      "valid_from": "2026-12-24",
+      "valid_to": null,
+      "asserted_at": "2026-12-25T09:00:00Z",
+      "supersedes": "v1",
+      "superseded_at": null,
+      "evidence": [
+        {
+          "ref": "urn:demo:v2"
+        }
+      ],
+      "source": "human",
+      "origin": "prueba"
+    }
+  ]
+}
