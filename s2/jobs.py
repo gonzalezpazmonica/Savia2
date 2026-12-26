@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
 
-from . import catalog, memory
+from . import brains, catalog, memory, projects
 from . import transport as ct
 from .base import (
     Stop,
@@ -66,32 +66,37 @@ def freeze(guide):
 
 
 def capability_guard(cap):
+    """The mandate keeps its own copy, so a better edition elsewhere does not break it.
+
+    What does stop it is a method withdrawn, retired or altered here. Returns whether it is current.
+    """
+    found = catalog.resolve(cap["id"])
     need(
-        catalog.resolve(cap["id"])["digest"] == cap["digest"]
-        and catalog.generation(cap["id"]) == cap["generation"],
-        "The Capability or its availability has changed. A new mandate is needed.",
+        catalog.generation(cap["id"]) == cap["generation"],
+        "The Capability was retired or restored. A new mandate is needed.",
     )
     need(
         artifact(cap["method"]["file"]) == cap["method"]["sha256"],
         "The stored copy of the method has changed.",
     )
+    return found["digest"] == cap["digest"]
 
 
 def guard(job, check_output=True):
-    capability_guard(job["capability"])
+    current = capability_guard(job["capability"])
     for item in job["inputs"]:
         need(artifact(item["file"]) == item["sha256"], "An input has changed. Rethink the task.")
     if job["sources"]:
-        need(
-            job["sources"] == memory.references([f["id"] for f in job["sources"]]),
-            "Cortex or its source has changed.",
-        )
+        with brains.using(job["memory"]):
+            now = memory.references([f["id"] for f in job["sources"]])
+        need(job["sources"] == now, "The memory or its source has changed.")
     if check_output and job.get("delivery"):
         need(
             artifact(job["delivery"]["file"]) == job["delivery"]["sha256"],
             "The current result differs from the one reviewed.",
         )
     need(datetime.now(timezone.utc) < datetime.fromisoformat(job["until"]), "Mandate expired.")
+    return current
 
 
 def create(cap, goal, criteria, refs=(), inputs=(), minutes=90, budget=1):
@@ -111,6 +116,8 @@ def create(cap, goal, criteria, refs=(), inputs=(), minutes=90, budget=1):
         need(rec["card"]["mode"] == "judgement", "Use compute for the deterministic method.")
         job = {
             "id": "t-" + uuid4().hex[:16],
+            "project": projects.active(),
+            "memory": brains.current(),
             "goal": line(goal, 500),
             "criteria": {"c" + str(i + 1): c for i, c in enumerate(rules)},
             "capability": {
@@ -225,11 +232,25 @@ def review(ident, digest, reviewer, proofs, failure=None):
             "failure": failure,
             "assurance": "local statement without independent authentication",
         }
-        return {
+        out = {
             **record(job, "refuted" if failure else "reviewed", **job["review"]),
             "authorises_publication": False,
             "assurance": job["review"]["assurance"],
         }
+    out["learned"] = lesson(job, failure)
+    return out
+
+
+def lesson(job, failure):
+    """Each review leaves its outcome in memory, where the next choice of method will find it."""
+    cap, verdict = job["capability"], "failed" if failure else "passed"
+    how = "without its guide" if job["free"] else f"{cap['version']} from {cap['origin']}"
+    text = f"{cap['id']} ({how}) {verdict} review for: {job['goal'][:200]}"
+    text += f". Failure: {failure}" if failure else f". Criteria: {len(job['criteria'])}"
+    tags = f" [method:{cap['id']}] [{verdict}]"
+    with brains.using(job["memory"]):
+        done = memory.learn(text, tags, "savia2:" + job["id"], job["project"])
+    return "saved" if done and done.get("verified") else "waiting" if done else "refused"
 
 
 def cancel(ident, reason):
@@ -244,36 +265,27 @@ def show(ident):
     if job["state"] == "cancelled":
         return {**job, "valid": False}
     try:
-        guard(job)
+        current = guard(job)
     except (Stop, ValueError, OSError, KeyError, subprocess.TimeoutExpired) as exc:
         return {
             **job,
             "valid": False,
             "blocked": str(exc) if isinstance(exc, Stop) else "Revalidation unavailable.",
         }
-    return {**job, "valid": True}
+    return {**job, "valid": True, **({} if current else {"newer_method": True})}
 
 
 def pending(limit=3):
-    out = []
+    """Of the active project, if there is one."""
+    out, project = [], projects.active()
     for job in every():
+        if project and job.get("project") != project:
+            continue
         if job["state"] not in ("cancelled", "reviewed"):
-            out.append({k: job[k] for k in ("id", "state", "until")})
+            out.append({k: job[k] for k in ("id", "project", "state", "until")})
             if len(out) == limit:
                 break
     return out
-
-
-def outdated():
-    """Tasks whose Capability no longer matches, for instance after updating the catalogue."""
-    rows = []
-    for job in every():
-        if job["state"] != "cancelled":
-            try:
-                capability_guard(job["capability"])
-            except (Stop, OSError, KeyError):
-                rows.append(job["id"])
-    return {"tasks_affected": len(rows), "review": rows[:10]}
 
 
 def impact(ident):
@@ -309,7 +321,8 @@ def maintenance():
         and any(ref["scope"] == domain and ref["id"] in withdrawn for ref in job["sources"])
     ]
     return {
-        "cortex": status,
+        "memory": status,
+        "waiting_to_be_saved": len(list(private(home() / memory.OUTBOX).glob("*.json"))),
         "local_operations": total,
         "unconfirmed": len(pending_ops),
         "pending": sorted(pending_ops, key=lambda r: r["date"], reverse=True)[:5],

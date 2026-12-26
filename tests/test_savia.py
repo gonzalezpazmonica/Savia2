@@ -24,7 +24,13 @@ class Fresh(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         env = patch.dict(
-            os.environ, {"SAVIA2_HOME": str(self.root / "state"), "CORTEX_STATE_DIR": ""}
+            os.environ,
+            {
+                "SAVIA2_HOME": str(self.root / "state"),
+                "CORTEX_STATE_DIR": "",
+                "SAVIA2_PROJECT": "",
+                "HOME": str(self.root),
+            },
         )
         env.start()
         self.addCleanup(env.stop)
@@ -49,16 +55,18 @@ class Fresh(unittest.TestCase):
 class Basics(Fresh):
     def test_start_without_data(self):
         info = self.cli("start")
-        self.assertEqual(info["local_capabilities"], 6)
+        self.assertEqual(len(cat.browse()), 6)
+        self.assertEqual(info["setup"]["next"]["step"], "memory")
         self.assertEqual(mem.search("workshop")["state"], "new")
         self.assertFalse(home().exists())
-        self.assertLess(len(encode(info)), 600)
+        self.assertLess(len(encode(info)), 1200)
 
     def test_claude_project(self):
         self.assertLess((ROOT / "CLAUDE.md").stat().st_size, 3000)
         self.assertTrue((ROOT / ".claude/skills/savia2/SKILL.md").is_file())
         self.assertEqual(len(list((ROOT / ".claude/agents").glob("*.md"))), 2)
-        self.assertFalse((ROOT / ".claude/settings.json").exists())
+        hooks = parse((ROOT / ".claude/settings.json").read_bytes())["hooks"]
+        self.assertEqual(list(hooks), ["SessionStart"])
 
     def test_never_writes_in_the_project(self):
         with patch.dict(os.environ, {"SAVIA2_HOME": str(ROOT / "data")}):
@@ -252,7 +260,8 @@ class Cortex(Fresh):
         self.assertEqual(mem.search("tuesday")["references"], [])
 
     def test_batch_and_sealed_backup(self):
-        received = self.cli("cortex", "batch", raw=(ROOT / "examples/batch.json").read_bytes())
+        self.cli("memory", "init")
+        received = self.cli("memory", "batch", raw=(ROOT / "examples/batch.json").read_bytes())
         self.assertEqual(len(received["observe"]), 2)
         meta = mem.backup()
         p = Path(meta["file"])
@@ -282,20 +291,22 @@ class Cortex(Fresh):
             timeout=18,
         )
         self.assertEqual(proc.returncode, 0)
-        ct.switch(database=target, scope_file=scope, keys=cfg["keys"])
+        ct.attach("main", "cortex", True, database=target, scope_file=scope, keys=cfg["keys"])
         self.assertFalse(mem.search("tuesday")["references"])
         self.assertEqual(len(mem.search("stable")["references"]), 1)
 
     def test_read_only_and_changed_scope(self):
         ct.init(ct.configuration())
         d = home() / "cortex"
-        ct.switch(directory=d, readonly=True)
+        ct.attach("main", "cortex", True, True, directory=d)
         self.assertRaises(Stop, mem.change, self.note)
         self.assertRaises(Stop, mem.backup)
         save(d / "scope.json", {"principal": "other", "namespace": "personal"})
         self.assertRaises(Stop, ct.configuration)
-        save(home() / "cortex.json", {})
-        self.assertRaises(Stop, ct.configuration)
+        (home() / "memory.json").unlink()
+        for old in ({}, {"local": False, "dir": str(d)}):
+            save(home() / "cortex.json", old)
+            self.assertRaises(Stop, ct.configuration)
 
     def test_expired_scope(self):
         ct.init(ct.configuration())
@@ -303,7 +314,7 @@ class Cortex(Fresh):
         q = home() / "expired.json"
         save(q, {"principal": "manager", "namespace": "test", "expires_at": "2000-01-01T00:00:00Z"})
         with self.assertRaisesRegex(Stop, "IDENTITY_EXPIRED"):
-            ct.switch(scope_file=q, database=d / "cortex.sqlite")
+            ct.attach("main", "cortex", True, scope_file=q, database=d / "cortex.sqlite")
         self.assertTrue(ct.configuration()["local"])
 
     def test_never_replaces_a_lost_database(self):
@@ -331,7 +342,7 @@ class Cortex(Fresh):
 
     def test_bad_input_does_not_leak_text(self):
         bad = dict(self.note[0], despite_withdrawal=True)
-        out = self.cli("cortex", "batch", raw=encode([bad]), rc=2)
+        out = self.cli("memory", "batch", raw=encode([bad]), rc=2)
         self.assertNotIn("tuesday", str(out))
         self.assertFalse(home().exists())
 

@@ -37,6 +37,7 @@ class Sink(BaseHTTPRequestHandler):
                 sizes,
                 definitions=len(body["tools"]),
                 project=b"You are Savia2" in part,
+                hook=b"State of Savia2, from ./savia start" in part,
                 guide=b"T2 is an agreement and T1 stays a proposal" in part,
             )
         )
@@ -96,18 +97,14 @@ def run():
         work.mkdir()
         for variant in ["A", "B"]:
             if variant == "B":
-                for pattern in (
-                    "CLAUDE.md",
-                    "AGENTS.md",
-                    ".claude/agents/s2-*.md",
-                    ".claude/skills/savia2/SKILL.md",
-                    ".claude/skills/cortex/SKILL.md",
-                    "catalog/meeting-agreements/SKILL.md",
-                ):
-                    for path in ROOT.glob(pattern):
-                        target = work / path.relative_to(ROOT)
+                names = subprocess.check_output(
+                    ["git", "ls-files", "-co", "--exclude-standard"], cwd=ROOT, text=True
+                )
+                for row in filter(None, names.splitlines()):
+                    target = work / row
+                    if (ROOT / row).is_file():
                         target.parent.mkdir(parents=True, exist_ok=True)
-                        shutil.copyfile(path, target)
+                        shutil.copy(ROOT / row, target)
             with tempfile.TemporaryDirectory() as user:
                 env = {
                     "HOME": user,

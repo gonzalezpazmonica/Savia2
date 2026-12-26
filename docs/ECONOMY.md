@@ -13,7 +13,8 @@ The unit of comparison is **one checked, useful result**. A short turn that forc
 | Freedom of method | Compare `task delegate ID --free` with the same assignment including the guide |
 | Recoverable context | `task package ID` recovers the assignment without copying a conversation |
 | One budget | One assignment by default, two at most with a grounded correction |
-| No waiting loops | No daemon, polling, background calls or nested sessions from the CLI |
+| Recall with a budget | At most about 1,600 characters of memory at each start |
+| No waiting loops | No daemon or nested sessions. One short process a day looks for new editions, only with `follow` |
 
 ## See consumption
 

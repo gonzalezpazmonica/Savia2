@@ -4,6 +4,8 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  schedule:
+    - cron: "17 5 * * 1"
 permissions:
   contents: read
 jobs:
@@ -26,8 +28,8 @@ jobs:
       - run: ./savia doctor
       - run: ./savia demo
       - run: python -B -m unittest discover -s tests
-  catalogue:
-    # The current edition of the catalogue, to notice when its client or format changes.
+  components:
+    # The latest editions of the real components, to notice a break in the contract every week.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -37,8 +39,28 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
-      - run: git clone -q --depth 1 https://github.com/gonzalezpazmonica/open-capability-catalog "$RUNNER_TEMP/catalogue"
-      - run: python -B -m unittest tests/test_open_catalog.py -v
+      - name: Get the components
+        working-directory: ${{ runner.temp }}
+        run: |
+          own=https://github.com/gonzalezpazmonica
+          git clone -q --depth 1 $own/open-capability-catalog catalogue
+          git clone -q --depth 1 $own/savia-cortex cortex
+          git clone -q --depth 1 --filter=blob:none --sparse $own/savia savia
+          git -C savia sparse-checkout set projects/savia-vaults
+          (cd cortex && npm ci --omit=dev --ignore-scripts --silent)
+          (cd savia/projects/savia-vaults && npm ci --ignore-scripts --silent && npm run -s build)
+      - name: Check the contract
+        run: |
+          python -B tests/probe_real.py --catalog "$RUNNER_TEMP/catalogue" \
+            --cortex "$RUNNER_TEMP/cortex" --vaults "$RUNNER_TEMP/savia/projects/savia-vaults"
+      - name: Set up from the real sources
+        run: |
+          ./savia setup evolution follow
+          ./savia setup memory own
+          ./savia setup project none
+          ./savia cap show debug-root-cause > /dev/null
+          ./savia start
+      - run: python -B -m unittest tests/test_open_catalog.py
         env:
           SAVIA2_CATALOG: ${{ runner.temp }}/catalogue
           PYTHONPATH: tests

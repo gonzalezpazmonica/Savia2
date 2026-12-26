@@ -1,5 +1,6 @@
 // Uses only the Store interface of Cortex. No SQL, and model data is never imported as code.
-// `get` also takes a list, so that several records cost one engine start.
+// `get` takes a list and `recall` searches and reads, so that several steps cost one engine start.
+// If a new edition of Cortex changes this inside, Savia2 reads through its MCP server instead.
 import {pathToFileURL} from 'node:url'
 import {join} from 'node:path'
 import {readFileSync} from 'node:fs'
@@ -12,14 +13,22 @@ try {
   const {readBudget} = await load('mcp_budget')
   const who = loadIdentity(scope)
   if (isExpired(who)) throw {code:'IDENTITY_EXPIRED'}
-  if (!['get','search','find','status','init'].includes(action)) throw {code:'INVALID_INPUT'}
+  if (!['get','search','find','recall'].includes(action)) throw {code:'INVALID_INPUT'}
   const args = JSON.parse(readFileSync(0,'utf8'))
-  const store = new Store(db, action !== 'init')
+  const store = new Store(db, true)
   try {
     if (isExpired(who)) throw {code:'IDENTITY_EXPIRED'}
-    if (Array.isArray(args) && action !== 'get') throw {code:'INVALID_INPUT'}
-    const one = a => store.execute(who.scope, action==='init'?'status':action, a, readBudget(process.env))
-    const result = Array.isArray(args) ? args.map(one) : one(args)
+    const run = (op, a) => store.execute(who.scope, op, a, readBudget(process.env))
+    // `recall`: several searches and the text of what they find, in the same start.
+    const recall = () => {
+      const ids = args.queries.flatMap(([op, query]) => {
+        if (!['search','find'].includes(op)) throw {code:'INVALID_INPUT'}
+        return run(op, {query, limit:args.limit}).hits.map(h => h.record_id)
+      })
+      return {records:[...new Set(ids)].map(record_id => run('get', {record_id}))}
+    }
+    const result = action === 'recall' ? recall() :
+      action === 'get' ? args.map(a => run('get', a)) : run(action, args)
     process.stdout.write(JSON.stringify(result)+'\n')
     for (const w of store.warnings) process.stderr.write(JSON.stringify(w)+'\n')
   } finally {store.close()}

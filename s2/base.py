@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 
 
 def sha(blob):
@@ -20,13 +20,23 @@ def sha(blob):
 
 
 def home_path():
-    root = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
-    fallback = root / "savia2" / sha(os.fsencode(ROOT))[:16]
-    return Path(os.environ.get("SAVIA2_HOME") or fallback).expanduser().resolve()
+    """One profile per person. A copy of Savia2 in another folder finds the same memory."""
+    chosen = os.environ.get("SAVIA2_HOME")
+    if chosen:
+        return Path(chosen).expanduser().resolve()
+    root = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "savia2"
+    old = root / sha(os.fsencode(ROOT))[:16]
+    # Until 0.2 the profile depended on the folder of the project. Keep using it if it exists.
+    here = old if old.is_dir() and not (root / "main").exists() else root / "main"
+    return here.expanduser().resolve()
 
 
 class Stop(Exception):
     """A refusal or a missing dependency. The detail never contains the input."""
+
+
+class Refused(Stop):
+    """The destination answered and said no. Trying again later would not help."""
 
 
 def need(condition, why):
@@ -99,7 +109,7 @@ def home():
         # Savia2 0.1 kept the same files under Spanish names. Mixing both would lose deduplication keys.
         need(
             not any((d / old).exists() for old in ("tareas", "recibos")),
-            "This state belongs to Savia2 0.1. Choose a new SAVIA2_HOME and see docs/CORTEX.md#coming-from-01.",
+            "This state belongs to Savia2 0.1. Choose a new SAVIA2_HOME and see docs/MEMORY.md#coming-from-01.",
         )
     return d
 

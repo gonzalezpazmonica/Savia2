@@ -11,7 +11,7 @@ Six Capabilities that work without a connection. For the rest, see [the open cat
 | `reviewable-change` | Designs a patch and a specific check | The change must respect the scope of the card |
 | `evaluate-capability` | Compares usefulness and cost per receiver | Missing cost data do not prove a saving |
 
-Five are guides for a receiver. `view-as-of` is the only one that runs code. None of them restricts how Savia2 maintains Cortex.
+Five are guides for a receiver. `view-as-of` is the only one that runs code. None of them restricts how Savia2 maintains memory.
 
 ## Import a method of your own
 
