@@ -212,7 +212,14 @@ def settle(rec, where=None):
         # The same edition, whose note still waits: asked word for word, the memory gets one.
         rec, date = same, last["date"]
         again = {**rec, "again": date}
-    elif last.get("withdrawn") or not answers(rec):
+    elif last.get("withdrawn"):
+        rec = again
+    elif not answers(rec):
+        if saved_before(same, before):
+            # Asked again, a note the memory already confirmed would arrive as its twin.
+            with lock():
+                save(path, {**same, "proof": proof, "kept": utc(), "note": last})
+            return report(same, proof, "saved before, not checked now")
         rec = again
     try:
         done = store(rec)
@@ -225,14 +232,61 @@ def settle(rec, where=None):
     found = done.get("id") or (rows[0]["record_id"] if rows else None)
     where = brains.current() if brains.table()["default"] else None
     link(rec, memory=where, **({"id": found} if found else {}))
+    if done.get("verified"):
+        release(rec, where)
+    return report(rec, proof, "saved" if done.get("verified") else "waiting")
+
+
+def report(rec, proof, in_memory):
     return {
-        "tool": ident,
-        "project": project,
+        "tool": rec["name"],
+        "project": rec["project"],
         "digest": rec["digest"],
         "rehearsed": proof is not None,
-        "in_memory": "saved" if done.get("verified") else "waiting",
+        "in_memory": in_memory,
         "use": usage(rec),
     }
+
+
+def saved_before(rec, before):
+    """Whether the memory in use once confirmed this very card, and it was not withdrawn here."""
+    last = before.get("note") or {}
+    with contextlib.suppress(*SILENT):
+        where = brains.current() if brains.table()["default"] else None
+        if last.get("memory") != where or draft(before)["text"] != draft(rec)["text"]:
+            return False
+        found = last.get("id") or delivered(ct.configuration(), rec, last["date"])
+        return bool(found) and not withdrawn_here(found)
+    return False
+
+
+def withdrawn_here(ident):
+    """A withdrawal made on this computer leaves its receipt, even if the memory is silent now."""
+    for path in (home() / "receipts").glob("*/op-*.json"):
+        with contextlib.suppress(Stop, KeyError, TypeError, AttributeError):
+            if any(row["record_id"] == ident for row in read(path)["receipt"]["retire"]):
+                return True
+    return False
+
+
+def queued(project, ident):
+    """The notes of a tool that wait in the outbox, each with its file."""
+    asked = mark(project, ident + "]")
+    for path in (home() / memory.OUTBOX).glob("*.json"):
+        with contextlib.suppress(Stop, KeyError, IndexError, TypeError, AttributeError):
+            entry = read(path)
+            if entry["notes"][0]["text"].startswith(asked):
+                yield path, entry
+
+
+def release(rec, where):
+    """The memory confirmed the card of a script, so no other card of that script waits for it."""
+    with lock():
+        for path, entry in queued(rec["project"], rec["name"]):
+            with contextlib.suppress(ValueError, IndexError, KeyError, TypeError):
+                card = json.loads(entry["notes"][0]["text"].split("\n", 1)[1])
+                if card["digest"] == rec["digest"] and entry["memory"] == where:
+                    path.unlink(missing_ok=True)
 
 
 def available(ident):
@@ -630,11 +684,12 @@ def listing():
 
 def unsend(project, ident):
     """Set aside the notes of a tool that still wait, so they never reach the memory."""
-    asked = mark(project, ident + "]")
-    for path in (home() / memory.OUTBOX).glob("*.json"):
-        with contextlib.suppress(Stop, KeyError, IndexError, TypeError, AttributeError):
-            if read(path)["notes"][0]["text"].startswith(asked):
-                path.rename(path.with_suffix(".dropped"))
+    aside = []
+    for path, _ in queued(project, ident):
+        # Gone meanwhile, another session delivered it: it is withdrawn with the others.
+        with contextlib.suppress(FileNotFoundError):
+            aside.append(path.rename(path.with_suffix(".dropped")))
+    return aside
 
 
 def drop(ident, reason):
@@ -643,10 +698,17 @@ def drop(ident, reason):
     rec = find(ident, project)
     with lock():
         (folder(rec["project"]) / (ident + ".json")).unlink()
-        unsend(rec["project"], ident)
+        aside = unsend(rec["project"], ident)
+    out = {"dropped": ident}
+    if aside:
+        files = [str(p) for p in aside]
+        out["set_aside"] = (
+            f"What waited for the memory is kept, with the script, in {', '.join(files)}. "
+            f"To delete: {shlex.join(['rm', '--', *files])}"
+        )
     try:
         for row in notes(rec["project"], ident):
             memory.change([], row["record_id"], row["version"], reason)
     except (Stop, OSError, ValueError, subprocess.TimeoutExpired):
-        return {"dropped": ident, "in_memory": "still there. Withdraw it when the memory answers."}
-    return {"dropped": ident}
+        return {**out, "in_memory": "still there. Withdraw it when the memory answers."}
+    return out
