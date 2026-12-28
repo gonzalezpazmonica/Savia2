@@ -4,6 +4,7 @@ import contextlib
 import json
 import os
 import subprocess
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -293,9 +294,9 @@ class Proposed(Fresh):
         self.assertEqual(len(self.pending()), 2)
 
     @contextlib.contextmanager
-    def damaged(self):
-        """Meanwhile nobody knows to which project a note belongs."""
-        path = home() / "projects.json"
+    def damaged(self, name="projects.json"):
+        """Meanwhile nobody knows to which project a note belongs, or to which memory."""
+        path = home() / name
         good = path.read_bytes()
         path.write_bytes(b"{")
         try:
@@ -355,6 +356,46 @@ class Proposed(Fresh):
                     self.assertEqual([r["id"] for r in proposals.waiting()], [first["id"]])
                     left = read(home() / "proposals" / (first["id"] + ".json"))
                     self.assertEqual(left["before"], ["Parrot"])
+        self.assertGreater(stop, 2)
+
+    def said_apart(self, *texts):
+        """Proposals of one project, none of them final yet, in the order they were said."""
+        with self.damaged("memory.json"):
+            rows = []
+            for text in texts:
+                time.sleep(0.002)  # their dates give the order in which they are settled
+                rows.append(self.propose(text))
+                self.brief(encode(rows[-1]))
+        self.assertEqual(len({r["id"] for r in rows}), len(texts))
+        return rows
+
+    def test_two_that_wait_for_the_same_become_one_with_both_texts(self):
+        self.project("alpha")
+        for word, tagged_first in (("Zebra", False), ("Okapi", True)):
+            with self.subTest(tagged_first=tagged_first):
+                texts = [f"{word} parrot", f"[project:alpha] {word} parrot"]
+                with patch.dict(os.environ, {"SAVIA2_PROJECT": "alpha"}):
+                    self.said_apart(*(texts[::-1] if tagged_first else texts))
+                    (left,) = self.pending()
+                    self.cli("memory", "reject", left["id"])
+                self.assertEqual(self.in_profile(f"{word} parrot"), [])
+
+    def test_a_cut_while_two_that_wait_become_one_forgets_neither(self):
+        self.project("alpha")
+        with patch.dict(os.environ, {"SAVIA2_PROJECT": "alpha"}):
+            self.said_apart("Parrot", "[project:alpha] Parrot")
+        files = {p: read(p) for p in (home() / "proposals").glob("p-*.json")}
+        stop, more = 0, True
+        while more:
+            stop += 1
+            for after in (False, True):
+                for path, rec in files.items():
+                    save(path, rec)
+                more = self.cut_at(stop, after, proposals.gather)
+                with self.subTest(step=stop, after=after):
+                    (row,) = proposals.waiting()
+                    left = read(home() / "proposals" / (row["id"] + ".json"))
+                    self.assertIn("Parrot", left["before"])
         self.assertGreater(stop, 2)
 
     def test_what_joins_an_approved_text_on_its_way_is_not_forgotten(self):
