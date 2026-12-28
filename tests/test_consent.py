@@ -184,6 +184,24 @@ class Asked(Fresh):
         self.ask(self.question(row), answer=None)
         self.refused(row)
 
+    def test_with_a_later_question_that_could_not_be_read(self):
+        row, other = self.propose("The gate is green"), self.propose("The door is blue")
+        event = {"hook_event_name": "PreToolUse", "tool_name": "AskUserQuestion"}
+        asked = self.question(row)
+        no_text = {k: v for k, v in asked.items() if k != "question"}
+        whole = encode({**event, "tool_use_id": "z", "tool_input": {"questions": [asked]}})
+        for raw in (
+            encode({**event, "tool_use_id": "z", "tool_input": {"questions": [no_text]}}),
+            encode({**event, "tool_input": {"questions": [asked]}}),
+            whole[:-9],
+        ):
+            with self.subTest(raw):
+                self.ask(asked, self.question(other))
+                self.assertEqual(self.raw("memory", "gate", raw=raw), b"")
+                self.refused(row)
+        # The others keep theirs.
+        self.approve(other)
+
     def test_with_the_yes_of_another_proposal(self):
         row, other = self.propose("The gate is green"), self.propose("The door is blue")
         self.ask(self.question(other))
@@ -330,9 +348,102 @@ class Declared(Asked):
         self.assertIn(DECLARED, self.approve(row)["consent"])
 
 
-# What only makes sense where the hook runs.
+@needs_node
+class DeclaredInCortex(Declared):
+    def choose(self):
+        setup.answer("memory", "own")
+
+
+class Mixed(Asked):
+    """One memory for every client: the hook checked one yes and the assistant declared the other."""
+
+    ORDERS = (("1", ""), ("", "1"))
+
+    def using(self, client):
+        return patch.dict("os.environ", {"CLAUDECODE": client})
+
+    def agree(self, row, client, rc=0):
+        """The person says yes to it in that client."""
+        with self.using(client):
+            if client:
+                shown = row.get("text")
+                if "replaces" in row:
+                    old = row["replaces"]["text"]
+                    shown = f"{old}\n→\n{shown}" if shown else f"{old}\n→ ∅"
+                self.assertIsNone(self.ask(self.question(row, shown)))
+            return self.approve(row, rc=rc)["approved"][0]
+
+    def withdraw(self, saved, client):
+        ident = saved["observe"][0]["record_id"]
+        change = ("--version", "1", "--reason", "Old")
+        self.agree(self.cli("memory", "withdraw", ident, *change)["proposals"][0], client)
+
+    def assert_refused(self, out, row):
+        """It did not come back, and the person is told."""
+        self.assertFalse(out["verified"])
+        self.assertTrue(out["pending"])
+        (back,) = self.cli("memory", "pending")["proposals"]
+        self.assertEqual((back["id"], back["source"]), (row["id"], "test"))
+        self.assertIn("refused", back)
+        self.cli("memory", "reject", row["id"])
+
+    def test_the_same_note_again_is_the_same_note(self):
+        for first, second in self.ORDERS:
+            with self.subTest(first=first, second=second):
+                text = f"The gate is green {first}"
+                saved = self.agree(self.propose(text), first)
+                again = self.agree(self.propose(text), second)
+                self.assertTrue(again["already_recorded"])
+                self.assertEqual(again["observe"], saved["observe"])
+                # It says how it was saved, whoever repeats it.
+                self.assertEqual(DECLARED in self.source(again), not first)
+
+    def test_what_was_withdrawn_does_not_come_back(self):
+        for first, second in self.ORDERS:
+            with self.subTest(first=first, second=second):
+                text = f"The gate is green {first}"
+                self.withdraw(self.agree(self.propose(text), first), second)
+                row = self.propose(text)
+                self.assert_refused(self.agree(row, second, rc=3), row)
+
+    def test_what_was_corrected_does_not_come_back(self):
+        for first, second in self.ORDERS:
+            with self.subTest(first=first, second=second):
+                text = f"The gate is green {first}"
+                ident = self.agree(self.propose(text), first)["observe"][0]["record_id"]
+                change = ("--version", "1", "--reason", "Painted", "--source", "test")
+                raw = f"The gate is red {first}".encode()
+                out = self.cli("memory", "correct", ident, *change, raw=raw)
+                self.agree(out["proposals"][0], second)
+                row = self.propose(text)
+                self.assert_refused(self.agree(row, second, rc=3), row)
+
+    def test_nor_when_it_had_to_wait_for_the_memory(self):
+        for first, second in self.ORDERS:
+            with self.subTest(first=first, second=second):
+                text = f"The gate is green {first}"
+                self.withdraw(self.agree(self.propose(text), first), second)
+                row = self.propose(text)
+                with self.using(second):
+                    if second:
+                        self.ask(self.question(row))
+                    with patch("s2.transport.configuration", side_effect=OSError):
+                        out = proposals.approve([(row["id"], row["digest"])])
+                self.assertTrue(out["approved"][0]["queued"])
+                self.assertEqual(mem.flush()["delivered"], 0)
+                self.assert_refused({"verified": False, "pending": True}, row)
+
+
+@needs_node
+class MixedInCortex(Mixed):
+    def choose(self):
+        setup.answer("memory", "own")
+
+
+# What only makes sense where the hook runs, or where it always does.
 for name in [n for n in vars(Asked) if n.startswith("test_")]:
     setattr(Declared, name, None)
+    setattr(Mixed, name, None)
 
 
 class Settings(unittest.TestCase):
