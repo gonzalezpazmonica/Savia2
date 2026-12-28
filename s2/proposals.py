@@ -295,6 +295,7 @@ def approve(pairs):
             if not checked:
                 rec = consent.declared(rec)
                 memory.normalize(rec["notes"])
+            rec = as_before(rec)
             entries.append({**rec, "approved": memory.fingerprint(rec)})
         # Used up first: cut here, the person is asked again.
         consent.spend(pairs) if checked else consent.forget([i for i, _ in pairs])
@@ -310,6 +311,26 @@ def approve(pairs):
         rows.append({"id": entry["id"], **row})
     said = consent.CHECKED if checked else f"{consent.DECLARED}: no program checked it"
     return {"verified": all(r["verified"] for r in rows), "approved": rows, "consent": said}
+
+
+def as_before(entry):
+    """The mark of who stated the yes is in the source, and the memory tells one operation from
+    another also by its source. If this note was already sent in its other form, it goes in that one:
+    it is the same note, saved or withdrawn since. Call it with the lock taken.
+    """
+    if entry["retire"]:
+        # It names the version it changes, so nobody can propose it again once it is done.
+        return entry
+    other = consent.other(entry)
+    with contextlib.suppress(Exception):  # it cannot be known now: gather() asks again
+        with brains.using(memory.destination(entry) or brains.current()):
+            cfg = ct.configuration()
+            if not ct.is_new(cfg):
+                # The name that memory.apply() gives to its receipt.
+                op = memory.key_for(cfg)([memory.normalize(other["notes"]), []])
+                if (home() / "receipts" / ct.space(cfg) / f"op-{op}.json").exists():
+                    return other
+    return entry
 
 
 def finish(entry):
@@ -392,6 +413,9 @@ def gather():
                     continue
                 if memory.approved(entry):
                     place(entry["id"]).unlink(missing_ok=True)
+                    form = as_before(entry)
+                    if form["notes"] != entry["notes"]:
+                        save(path, {**form, "approved": memory.fingerprint(form)})
                 elif not trusted(entry):
                     recs = put(unapproved(entry))
                     path.unlink(missing_ok=True)

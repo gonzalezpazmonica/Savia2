@@ -8,6 +8,7 @@ In any other client nobody can check it: approving works, and what is saved says
 An assistant that can run commands as the person can get around this. It stops mistakes, not malice.
 """
 
+import contextlib
 import json
 import os
 import re
@@ -80,6 +81,14 @@ def plain(rec):
     """What was proposed, without that mark."""
     rows = [{**n, "source": n["source"].removesuffix(SUFFIX)} for n in rec["notes"]]
     return {**rec, "notes": rows}
+
+
+def other(rec):
+    """The same operation without the mark if it has it, and with it if it does not."""
+    bare = plain(rec)
+    if bare["notes"] != rec["notes"]:
+        return bare
+    return {**rec, "notes": [{**n, "source": n["source"] + SUFFIX} for n in rec["notes"]]}
 
 
 def shows(question, rec):
@@ -171,7 +180,9 @@ def after(event, asked):
 
 
 def gate(raw):
-    """For the client, around each question. A failure here never stops it: it only gives no yes."""
+    """For the client, around each question. A failure here never stops it: it only gives no yes,
+    and takes away the one that any proposal it names had.
+    """
     try:
         event = json.loads(raw)
         if event["tool_name"] != TOOL:
@@ -187,6 +198,8 @@ def gate(raw):
                 return
             why = before(event, asked)
     except (Stop, OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
+        with contextlib.suppress(Stop, OSError), lock():
+            forget(PROPOSAL.findall(raw.decode(errors="replace")))
         return
     if why:
         out = {"hookEventName": moment, "permissionDecision": "deny"}
