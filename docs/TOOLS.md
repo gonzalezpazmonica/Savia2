@@ -59,7 +59,9 @@ Tools receive a short list of environment variables, so your tokens and keys sta
 
 Withdraw the note of a tool and the tool stops. `tool use` does not run it and says why, `how` and the start of a session no longer offer it, `tool list` shows it apart, and it cannot check a delivery. It stays off even if the memory stops answering later.
 
-Nothing is deleted or written back on its own. The script stays in your private profile, and the message says where. To remove it, `./savia tool drop NAME --reason "…"`. To keep it again, save the script that `./savia tool show NAME` prints to a file and run `tool keep` as the message writes it, with its sample: you approve it as the first time. Cortex does not take back a withdrawn text, so the new note says when it was kept again. So does the note of any tool kept while the memory does not answer, because it could not refuse it until later.
+Nothing is deleted or written back on its own. The script stays in your private profile, and the message says where. To remove it, `./savia tool drop NAME --reason "…"`. To keep it again, save the script that `./savia tool show NAME` prints to a file and run `tool keep` as the message writes it, with its sample: you approve it as the first time. Cortex does not take back a withdrawn text, so the new note says when it was kept again. So does the note of any tool kept while the memory does not answer, because it could not refuse it until later. A Savia2 from before this change cannot recover a note that says so.
+
+`tool drop` also sets aside a note of the tool that still waits, so it does not reach the memory afterwards.
 
 Only a withdrawal turns it off. In these cases it runs and `tool use` says so in `memory`:
 
@@ -71,7 +73,7 @@ Only a withdrawal turns it off. In these cases it runs and `tool use` says so in
 | The tool was kept before notes were linked, and no note has its exact text | Its note is not known. Keep it again to link it |
 | The memory has a newer edition than this profile | `tool recover` brings it |
 
-Only a note later than the withdrawn one counts as a newer edition. An older one left alive, as when an edition reached the memory late and did not replace it, does not keep the tool on.
+Only a note later than the withdrawn one counts. An older one left alive, of the same script or of another, as when a note reached the memory late and did not replace it, does not keep the tool on, and `tool list` does not offer to recover it.
 
 The profile where you keep a newer edition is already up to date, so replacing the old note does not stop anything there. Tools of the catalogue have no note: they follow [the catalogue](#bring-one-from-the-catalogue).
 
