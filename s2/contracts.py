@@ -73,8 +73,12 @@ def reading(cfg, ident):
     for op in ("search", "find"):
         hits = ct.invoke(cfg, op, {"query": "parsley", "limit": 3})[0]["hits"]
         need(hits[0]["record_id"] == ident, f"{op} does not find a note")
-    found = ct.recall(cfg, [("search", "parsley")], 3)
+    # The start reads up to fifty at a time and says whether something was left out.
+    found = ct.recall(cfg, [("search", "parsley")], 50)
     need(found["records"][0]["text"], "recall returns no text")
+    for query, limit, more in (("The", 1, True), ("parsley", 50, False)):
+        said = ct.invoke(cfg, "search", {"query": query, "limit": limit})[0]
+        need(said.get("truncated") is more, "search does not say whether it left hits out")
 
 
 def batch(texts, retire=()):

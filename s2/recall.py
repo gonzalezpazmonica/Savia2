@@ -106,7 +106,11 @@ def gather(cfg, queries):
     by_id = {r["record_id"]: r for r in records}
     found = said.get("found")
     if found:
-        out = [([by_id[i] for i in f["ids"] if i in by_id], f["truncated"]) for f in found]
+        out = []
+        for f in found:
+            # An edition that does not say it: a full window may hide more.
+            more = f.get("truncated", len(f["ids"]) >= WINDOW)
+            out.append(([by_id[i] for i in f["ids"] if i in by_id], more))
     else:
         # Through the MCP server only the records come back. A full window may hide more.
         out = []
