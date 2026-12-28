@@ -21,7 +21,7 @@ So in Savia2 the model orchestrates and tools solve. If one command it knows is 
 ./savia how "count open orders"
 ```
 
-It answers without a model: in about 0.6 s with the catalogue in use, and in 1.8 s if nothing fits and it has to search by meaning. The project is read as data: nothing runs until your client allows the command. It compares words, so name the task briefly. English works everywhere; tools of the catalogue are also found in Spanish.
+It answers without a model: in about 0.6 s with the catalogue in use, and in 1.8 s if nothing fits and it has to search by meaning. With tools of your own, it also reads your memory to leave out the withdrawn ones. The project is read as data: nothing runs until your client allows the command. It compares words, so name the task briefly. English works everywhere; tools of the catalogue are also found in Spanish.
 
 ## Bring one from the catalogue
 
@@ -54,6 +54,24 @@ The first time, a problem may need a model that writes a script. The second time
 - **If it changes something**, keep it with `--changes`. It is not rehearsed, and every use needs `--write` and your permission.
 
 Tools receive a short list of environment variables, so your tokens and keys stay out. Do not write secrets in a script: your memory would hold them. `tool list`, `tool show` and `tool drop` manage them.
+
+### Withdraw it
+
+Withdraw the note of a tool and the tool stops. `tool use` does not run it and says why, `how` and the start of a session no longer offer it, `tool list` shows it apart, and it cannot check a delivery. It stays off even if the memory stops answering later.
+
+Nothing is deleted or written back on its own. The script stays in your private profile, and the message says where. To remove it, `./savia tool drop NAME --reason "…"`. To keep it again, save the script that `./savia tool show NAME` prints to a file and run `tool keep`: you approve it as the first time. Cortex does not take back a withdrawn text, so the new note says when it was kept again.
+
+Only a withdrawal turns it off. In these cases it runs and `tool use` says so in `memory`:
+
+| What happens | Why it still runs |
+|---|---|
+| The memory does not answer | The note could not be checked |
+| The note is still waiting to reach the memory | It was not delivered yet |
+| The note is not in the memory in use, for instance its file was deleted by hand from a folder of notes | That is not a withdrawal |
+| The tool was kept before notes were linked, and no note has its exact text | Its note is not known. Keep it again to link it |
+| The memory has a newer edition than this profile | `tool recover` brings it |
+
+The profile where you keep a newer edition is already up to date, so replacing the old note does not stop anything there. Tools of the catalogue have no note: they follow [the catalogue](#bring-one-from-the-catalogue).
 
 ## Read less
 

@@ -69,6 +69,17 @@ class Turned(Bench):
         self.assert_off()
         kept.drop("csv-rows", "Gone for good")
         self.assertFalse(self.record().exists())
+        self.assertEqual(self.keep()["in_memory"], "saved")
+        # Kept again, another profile can still recover it.
+        self.record().unlink()
+        kept.recover("csv-rows", kept.recover("csv-rows")["digest"])
+        self.assertNotIn("memory", self.run_it())
+
+    def test_an_edition_replaced_before_can_be_kept_again(self):
+        self.keep()
+        self.keep(ROWS + "print('two')\n")
+        self.assertEqual(self.keep()["in_memory"], "saved")
+        self.assertNotIn("memory", self.run_it())
 
     def test_a_memory_that_does_not_answer_leaves_it_working(self):
         self.keep()
