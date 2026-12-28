@@ -182,6 +182,9 @@ def answer(recs, texts=()):
 def shown(rec, texts):
     """What the person has to see. Without the whole text there is no digest to approve."""
     out = {k: rec[k] for k in ("id", "operation", "project", "kind")}
+    out["memory"] = rec["memory"]
+    with contextlib.suppress(Damaged):
+        out["memory"] = memory.destination(rec)
     out["since"] = rec["date"]
     for note in rec["notes"]:
         out.update(text=note["text"], source=note["source"])

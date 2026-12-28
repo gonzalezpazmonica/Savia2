@@ -381,8 +381,13 @@ def tag(notes, project):
     return rows
 
 
+def destination(entry):
+    """The memory an operation goes to, or None if none was chosen yet."""
+    return entry["memory"] or projects.memory_of(entry["project"]) or brains.table()["default"]
+
+
 def deliver(entry):
-    brain = entry["memory"] or projects.memory_of(entry["project"]) or brains.table()["default"]
+    brain = destination(entry)
     need(brain, "No memory chosen yet. Run ./savia setup.")
     with brains.using(brain):
         return apply(entry)
