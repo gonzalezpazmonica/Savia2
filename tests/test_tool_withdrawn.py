@@ -50,6 +50,14 @@ class Turned(Bench):
         self.assert_off()
         self.cli("tool", "use", "csv-rows", "--", "x.csv", rc=2)
 
+    def test_a_withdrawn_tool_cannot_check_a_delivery(self):
+        self.keep()
+        self.assertEqual(kept.get("csv-rows", "shop")["name"], "csv-rows")
+        self.withdraw()
+        # A check of a task takes its tool from here.
+        with self.assertRaisesRegex(Stop, "withdrawn"):
+            kept.get("csv-rows", "shop")
+
     def test_it_is_off_before_anything_lists_it_and_stays_off_without_memory(self):
         self.keep()
         self.withdraw()
