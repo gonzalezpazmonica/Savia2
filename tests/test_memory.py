@@ -55,6 +55,12 @@ class Kept(Fresh):
         self.assertRaises(Stop, self.save, "x", kind="gossip")
         self.assertEqual(list((home() / mem.OUTBOX).glob("*")), [])
 
+    def test_saying_it_is_not_saving_it(self):
+        mem.remember([{"text": "The parrot sings", "source": "test"}])
+        mem.learn("The parrot failed", " [method:parrot] [failed]", "test")
+        self.cli("memory", "save", "--source", "test", raw=b"A parrot from the terminal")
+        self.assertEqual([t for t in self.texts("parrot") if "parrot" in t], [])
+
     def test_nothing_is_lost_while_the_memory_is_away(self):
         with patch("s2.transport.invoke", side_effect=Stop("away")):
             out = self.save("Said during the outage", date="2026-12-01T10:00:00Z")
