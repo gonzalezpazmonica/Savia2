@@ -1,0 +1,196 @@
+"""The start says what it leaves out and does not hide what waits for a decision."""
+
+import io
+import os
+import unittest
+from contextlib import redirect_stdout
+from unittest.mock import patch
+
+from test_savia import Fresh
+
+from s2 import catalog as cat
+from s2 import memory as mem
+from s2 import projects, setup, start
+from s2.base import encode, home, save
+
+
+class Counts(Fresh):
+    """Over a folder of Markdown. The class below repeats it over Cortex."""
+
+    def setUp(self):
+        super().setUp()
+        self.choose()
+
+    def choose(self):
+        (self.root / "dome").mkdir()
+        setup.answer("memory", f"dome:{self.root / 'dome'}")
+
+    def save(self, text, **kw):
+        return mem.remember([{"text": text, "source": "test", **kw}])
+
+    def project(self, name):
+        repo = self.root / name
+        repo.mkdir(exist_ok=True)
+        projects.add(name, [repo])
+        return patch.dict(os.environ, {"SAVIA2_PROJECT": name})
+
+    def many(self, texts, kind="decision", day=1):
+        for i, text in enumerate(texts):
+            self.save(text, kind=kind, date=f"2026-{day:02d}-{i % 28 + 1:02d}T10:00:00Z")
+
+    def put(self, texts, kind="decision", year=2026):
+        """Many notes, in batches, without the outbox."""
+        rows = [
+            {
+                "text": f"[shared] [{kind}] {t}",
+                "source": "test",
+                "date": f"{year}-{i % 12 + 1:02d}-01T00:00:00Z",
+            }
+            for i, t in enumerate(texts)
+        ]
+        for i in range(0, len(rows), 10):
+            mem.change(rows[i : i + 10])
+
+    def said(self):
+        return start.start()["memory"]
+
+    def test_counts_what_is_left_out(self):
+        self.many([f"Rule number {i}" for i in range(6)])
+        self.many(["Tea, not coffee"], kind="preference")
+        for out in (self.said(), mem.recall()):
+            shown = [n for n in out["notes"] if "[decision]" in n["text"]]
+            row = out["counts"]["decision"]
+            self.assertEqual((row["total"], row["omitted"]), (6, 6 - len(shown)))
+            self.assertEqual(out["counts"]["preference"], {"total": 1, "omitted": 0})
+            self.assertIn("memory recall", out["see_rest"])
+
+    def test_the_rest_can_be_seen(self):
+        self.many([f"Rule number {i}" for i in range(14)])
+        out = mem.recall("[decision]")
+        self.assertEqual(len({n["id"] for n in out["notes"]}), 14)
+        self.assertEqual(out["counts"]["decision"], {"total": 14, "omitted": 0})
+
+    def test_above_the_window_it_says_at_least(self):
+        # A folder can be counted whole, so its figure stays exact.
+        self.put([f"Numbered rule {i}" for i in range(60)])
+        out = self.said()
+        shown = sum("[decision]" in n["text"] for n in out["notes"])
+        self.assertEqual(out["counts"]["decision"], {"total": 60, "omitted": 60 - shown})
+
+    def test_old_norms_are_not_covered_by_new_ones(self):
+        # Same shape and same number of old and new ones: taking the latest or the longest fails.
+        self.put([f"Old norm {i:02d} of the house" for i in range(12)], year=2024)
+        self.put([f"New norm {i:02d} of the house" for i in range(12)], year=2026)
+        self.put([f"Old taste {i:02d}" for i in range(6)], kind="preference", year=2024)
+        self.put([f"New taste {i:02d}" for i in range(6)], kind="preference", year=2026)
+        for out in (self.said(), mem.recall()):
+            texts = " ".join(n["text"] for n in out["notes"])
+            for wanted in ("Old norm", "New norm", "Old taste", "New taste"):
+                self.assertIn(wanted, texts)
+
+    def test_every_kind_has_room_and_a_cut_note_says_so(self):
+        for kind in mem.KINDS:
+            self.put([f"{kind} old " + "x" * 400], kind=kind, year=2024)
+            self.put([f"{kind} new " + "y" * 400], kind=kind, year=2026)
+        notes = self.said()["notes"]
+        for kind in mem.KINDS:
+            self.assertEqual(sum(f"[{kind}]" in n["text"] for n in notes), 2, kind)
+        for note in notes:
+            self.assertTrue(note["more"])
+            self.assertGreater(note["length"], 400)
+
+    def test_notes_of_other_projects_are_only_mentioned(self):
+        with self.project("alpha"):
+            self.save("Alpha secret plan", kind="decision")
+        with self.project("beta"):
+            out = self.said()
+            self.assertNotIn("lpha", str(out))
+            self.assertIn("other projects", out["other_projects"])
+        self.assertNotIn("lpha secret", str(self.said()))
+
+    def refuse(self, text):
+        with patch("s2.transport.invoke", side_effect=mem.Stop("away")):
+            self.save(text)
+        for path in (home() / mem.OUTBOX).glob("*.json"):
+            path.rename(path.with_suffix(".refused"))
+
+    def test_refused_and_damaged_notes_are_announced_without_their_text(self):
+        self.refuse("Hidden words refused")
+        (home() / mem.OUTBOX / "a.damaged").write_text("Hidden words damaged")
+        out = start.start()
+        waits = out["awaiting_decision"]
+        self.assertEqual((waits["refused"], waits["damaged"]), (1, 1))
+        self.assertIn(mem.OUTBOX, waits["see"])
+        self.assertNotIn("Hidden words", str(out))
+
+    def test_a_single_refusal_on_this_start_is_announced(self):
+        with patch("s2.transport.invoke", side_effect=mem.Stop("away")):
+            self.save("Turned down")
+        with patch("s2.transport.invoke", side_effect=mem.Refused("no")):
+            out = start.start()
+        self.assertEqual(out["awaiting_decision"]["refused"], 1)
+
+    def test_proposals_are_counted_only_if_there_are_any(self):
+        self.assertNotIn("awaiting_decision", start.start())
+        rows = [
+            {"number": 2, "date": "2026-12-20T00:00:00Z", "project": None, "kind": "fact"},
+            {"number": 1, "date": "2026-12-03T00:00:00Z", "project": None, "kind": "fact"},
+        ]
+        with patch("s2.start.proposals", return_value=rows):
+            waits = start.start()["awaiting_decision"]
+        self.assertEqual(waits["proposals"], {"count": 2, "since": "2026-12-03"})
+
+    def test_after_compacting_it_asks_to_propose(self):
+        with redirect_stdout(io.StringIO()) as said:
+            start.hook({"session_id": "one", "source": "compact"})
+        last = said.getvalue().strip().splitlines()[-1]
+        self.assertIn("propose", last)
+        self.assertNotIn("save with ./savia memory save", last)
+
+    def test_a_lesson_of_a_withdrawn_source_is_not_shown_as_valid(self):
+        source = self.save("The minutes go on Mondays")["observe"][0]["record_id"]
+        task = self.task(refs=[source])
+        self.learned(task)
+        self.assertIn("passed", cat.show("meeting-agreements")["experience"][0])
+        mem.change([], source, 1, "Wrong")
+        past = cat.show("meeting-agreements")["experience"]
+        self.assertIn("lost its source", past[0])
+        self.assertNotIn("Summarise", str(past))
+
+    def test_withdrawing_the_lesson_removes_it(self):
+        task = self.task()
+        self.learned(task)
+        lesson = mem.search("[method:meeting-agreements]")["references"][0]["record_id"]
+        mem.change([], lesson, 1, "Wrong")
+        self.assertNotIn("experience", cat.show("meeting-agreements"))
+
+    def learned(self, task):
+        note = "[shared] [method:meeting-agreements] [passed] Summarise the minutes"
+        mem.change([{"text": note, "source": "savia2:" + task}])
+
+    def test_two_hundred_notes_stay_small(self):
+        self.put([f"Norm {i} " + "w" * 200 for i in range(100)])
+        self.put([f"Fact {i} " + "w" * 200 for i in range(100)], kind="fact")
+        self.assertLess(len(encode(start.start())), 7000)
+
+
+@unittest.skipUnless(start.probe(), "Node.js 22.16+ with SQLite FTS5 is needed")
+class CountsOverCortex(Counts):
+    def choose(self):
+        setup.answer("memory", "own")
+
+    def test_above_the_window_it_says_at_least(self):
+        self.put([f"Numbered rule {i}" for i in range(60)])
+        out = self.said()
+        row = out["counts"]["decision"]
+        shown = sum("[decision]" in n["text"] for n in out["notes"])
+        self.assertEqual(row["total"], "at least 50")
+        self.assertEqual(row["omitted"], f"at least {50 - shown}")
+
+    def test_exactly_the_window_is_exact(self):
+        self.put([f"Numbered rule {i}" for i in range(50)])
+        self.assertEqual(self.said()["counts"]["decision"]["total"], 50)
+
+
+if __name__ == "__main__":
+    unittest.main()
