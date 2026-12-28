@@ -94,7 +94,13 @@ def settled(rec):
     except Damaged:
         return rec
     rec = {k: v for k, v in rec.items() if k != "folder"}
-    return {**rec, "project": project, "notes": memory.tag(rec["notes"], project)}
+    return labelled({**rec, "project": project})
+
+
+def labelled(rec):
+    """Its final text. The one it had is written down, because outputs may hold it as it was."""
+    notes = memory.tag(rec["notes"], rec["project"])
+    return {**rec, "notes": notes, "before": [n["text"] for n in rec["notes"]]}
 
 
 def same(a, b):
@@ -308,7 +314,7 @@ def reject(idents):
         recs = [find(i) for i in idents]
         for rec in recs:
             place(rec["id"]).unlink()
-        erase([n["text"] for r in recs for n in r["notes"]])
+        erase([t for r in recs for t in [*(n["text"] for n in r["notes"]), *r.get("before", [])]])
     return {"rejected": idents}
 
 
@@ -381,7 +387,7 @@ def unapproved(entry):
         if entry.get("folder"):
             rec = settled({**rec, "folder": entry["folder"]})
         else:
-            rec["notes"] = memory.tag(rec["notes"], project)
+            rec = labelled(rec)
         # Sent together, nobody knows whether they arrived. A single one leaves its receipt.
         if len(entry["notes"]) > 1:
             rec["attempted"] = True
