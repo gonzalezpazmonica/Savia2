@@ -588,6 +588,24 @@ class Proposed(Fresh):
         self.approve(row, rc=2)
         self.cli("memory", "reject", row["id"], rc=2)
 
+    def test_a_cut_while_rejecting_leaves_a_way_to_finish(self):
+        stop, more = 0, True
+        while more:
+            stop += 1
+            for after in (False, True):
+                text = f"Parrot {stop} {after}"
+                done = proposals.propose([{"text": text, "source": "t"}])
+                ident = done["proposals"][0]["id"]
+                self.brief(encode(done))
+                more = self.cut_at(stop, after, lambda ident=ident: proposals.reject(ident))
+                with self.subTest(step=stop, after=after):
+                    # While something is left of the text, the same order still works.
+                    if self.in_profile(text):
+                        proposals.reject(ident)
+                    self.assertEqual(self.in_profile(text), [])
+                    self.assertEqual(proposals.waiting(), [])
+        self.assertGreater(stop, 2)
+
     def test_rejecting_deletes_the_text_as_it_was_before_its_project_was_known(self):
         (self.root / "alpha").mkdir()
         projects.add("alpha", [self.root / "alpha"], None)
