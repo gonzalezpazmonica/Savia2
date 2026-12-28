@@ -98,9 +98,10 @@ def settled(rec):
 
 
 def labelled(rec):
-    """Its final text. The one it had is written down, because outputs may hold it as it was."""
+    """Its final text. The one it had joins those written down: outputs may hold any of them."""
     notes = memory.tag(rec["notes"], rec["project"])
-    return {**rec, "notes": notes, "before": [n["text"] for n in rec["notes"]]}
+    had = [*rec.get("before", []), *(n["text"] for n in rec["notes"])]
+    return {**rec, "notes": notes, "before": list(dict.fromkeys(had))}
 
 
 def same(a, b):
@@ -386,15 +387,16 @@ def settle():
     """Give their final text to those that waited for their project. Only then is it known whether
     another one says the same. Call it with the lock taken.
     """
-    for rec in stored()[0]:
-        final = settled(rec) if "folder" in rec else rec
-        if "folder" in rec and "folder" not in final:
-            others = [r for r in stored()[0] if r["id"] != rec["id"]]
+    for ident in [r["id"] for r in stored()[0] if "folder" in r]:
+        # As it is now: one settled before may have joined it since the list was read.
+        final = settled(read(place(ident), keys=FIELDS))
+        if "folder" not in final:
+            others = [r for r in stored()[0] if r["id"] != ident]
             if join(final, others, list(queued())):
-                place(rec["id"]).unlink()
+                place(ident).unlink()
             else:
                 # Its digest exists from now on.
-                save(place(rec["id"]), final)
+                save(place(ident), final)
 
 
 def trusted(entry):
