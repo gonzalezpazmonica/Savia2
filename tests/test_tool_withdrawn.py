@@ -1,0 +1,145 @@
+"""Withdrawing the note of a tool turns the tool off. Anything short of that does not."""
+
+import shutil
+import unittest
+from unittest.mock import patch
+
+from test_memory import needs_node
+from test_tools import ROWS, Bench
+
+from s2 import kept, setup, start, ways
+from s2 import memory as mem
+from s2.base import Stop, home, read, save
+
+AWAY = {"side_effect": Stop("away")}
+
+
+class Turned(Bench):
+    def record(self):
+        return home() / "tools/shop/csv-rows.json"
+
+    def withdraw(self):
+        (row,) = kept.notes("shop", "csv-rows")
+        mem.change([], row["record_id"], row["version"], "No longer wanted")
+
+    def run_it(self):
+        out = kept.use("csv-rows", ["x.csv"])
+        self.assertEqual((out["passed"], out["output"]), (True, "2"))
+        return out
+
+    def assert_off(self):
+        with self.assertRaises(Stop) as said:
+            kept.use("csv-rows", ["x.csv"])
+        why = str(said.exception)
+        for part in ("withdrawn", str(self.record()), "tool keep csv-rows", "tool drop csv-rows"):
+            self.assertIn(part, why)
+
+    def test_a_withdrawn_note_turns_the_tool_off(self):
+        self.keep()
+        self.assertNotIn("memory", self.run_it())
+        self.withdraw()
+        listed = kept.listing()
+        self.assertEqual(listed["tools"], [])
+        self.assertEqual([r["name"] for r in listed["withdrawn"]], ["csv-rows"])
+        self.assertNotIn("use", listed["withdrawn"][0])
+        self.assertNotIn("tools", ways.how("count the rows of a csv"))
+        self.assertNotIn("your_tools", start.start())
+        self.assert_off()
+        self.cli("tool", "use", "csv-rows", "--", "x.csv", rc=2)
+
+    def test_it_is_off_before_anything_lists_it_and_stays_off_without_memory(self):
+        self.keep()
+        self.withdraw()
+        self.assert_off()
+        with patch("s2.transport.invoke", **AWAY):
+            self.assert_off()
+
+    def test_the_script_stays_and_only_a_yes_brings_it_back(self):
+        self.keep()
+        self.withdraw()
+        self.assert_off()
+        kept.listing()
+        ways.how("count the rows of a csv")
+        mem.flush()
+        self.assertEqual(kept.notes("shop", "csv-rows"), [])
+        self.assertEqual(kept.show("csv-rows")["script"], ROWS)
+        self.assertEqual(self.keep()["in_memory"], "saved")
+        self.assertNotIn("memory", self.run_it())
+        self.withdraw()
+        self.assert_off()
+        kept.drop("csv-rows", "Gone for good")
+        self.assertFalse(self.record().exists())
+
+    def test_a_memory_that_does_not_answer_leaves_it_working(self):
+        self.keep()
+        with patch("s2.transport.invoke", **AWAY):
+            self.assertIn("did not answer", self.run_it()["memory"])
+            self.assertIn("tools", ways.how("count the rows of a csv"))
+
+    def test_a_note_that_waits_leaves_it_working(self):
+        with patch("s2.transport.invoke", **AWAY):
+            self.keep()
+        self.assertIn("waiting", self.run_it()["memory"])
+        mem.flush()
+        self.assertNotIn("memory", self.run_it())
+
+    def test_a_note_delivered_later_and_then_withdrawn_turns_it_off(self):
+        with patch("s2.transport.invoke", **AWAY):
+            self.keep()
+        mem.flush()
+        self.withdraw()
+        self.assert_off()
+
+    def older(self):
+        self.keep()
+        rec = read(self.record())
+        rec.pop("note", None)
+        save(self.record(), rec)
+
+    def test_an_older_tool_whose_note_is_not_known_keeps_working(self):
+        self.older()
+        self.withdraw()
+        self.assertIn("kept before", self.run_it()["memory"])
+
+    def test_an_older_tool_finds_its_note_while_it_is_there(self):
+        self.older()
+        self.assertNotIn("memory", self.run_it())
+        self.withdraw()
+        self.assert_off()
+
+    def test_a_newer_edition_does_not_turn_off_the_updated_tool(self):
+        self.keep()
+        old = self.record().read_bytes()
+        self.keep(ROWS + "print('two')\n")
+        out = kept.use("csv-rows", ["x.csv"])
+        self.assertEqual((out["output"], "memory" in out), ("2\ntwo", False))
+        new = self.record().read_bytes()
+        # Another profile, which still has the old edition.
+        self.record().write_bytes(old)
+        self.assertIn("tool recover csv-rows", self.run_it()["memory"])
+        self.assertIn("tool recover csv-rows", kept.listing()["tools"][0]["memory"])
+        kept.recover("csv-rows", kept.recover("csv-rows")["digest"])
+        self.assertNotIn("memory", kept.use("csv-rows", ["x.csv"]))
+        # And once the newer note is withdrawn, the updated profile stops too.
+        self.record().write_bytes(new)
+        self.withdraw()
+        self.assert_off()
+
+
+class Folder(Turned):
+    def test_a_note_that_is_not_there_leaves_it_working(self):
+        self.keep()
+        shutil.rmtree(self.root / "dome/savia2")
+        self.assertIn("not in the memory", self.run_it()["memory"])
+
+
+@needs_node
+class Cortex(Turned):
+    def choose(self):
+        setup.answer("memory", "own")
+
+
+del Turned
+
+if __name__ == "__main__":
+    unittest.main()
