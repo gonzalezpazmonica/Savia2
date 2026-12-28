@@ -9,7 +9,7 @@ import hmac
 import json
 import os
 
-from . import brains, memory, projects
+from . import brains, consent, memory, projects
 from . import transport as ct
 from .base import (
     Damaged,
@@ -28,8 +28,10 @@ from .base import (
 FOLDER = "proposals"
 FIELDS = ("id", "date", "notes", "project", "memory", "operation", "kind", "retire")
 NEXT = (
-    "Nothing is saved yet. Show the person this exact text. If they say yes: "
-    "./savia memory approve ID --digest DIGEST. If not: ./savia memory reject ID."
+    "Nothing is saved yet. The person decides, at a moment that does not cut their work. "
+    f"{consent.HOW} Without that tool, write the same with numbered options and wait. "
+    "✓: ./savia memory approve ID --digest DIGEST. ✎: propose the new text and reject this one. "
+    "✗: ./savia memory reject ID. No answer is not a yes."
 )
 
 
@@ -106,6 +108,7 @@ def labelled(rec):
 
 def same(a, b):
     def what(r):
+        r = consent.plain(r)
         rows = [{k: v for k, v in n.items() if v is not None} for n in r["notes"]]
         # Without a project yet, only what was said in the same folder is known to be the same.
         where = r["project"] or r.get("folder")
@@ -146,6 +149,12 @@ def put(recs):
     return out
 
 
+def room(text):
+    """A yes that nobody checked is written beside the source, or the reason of a withdrawal."""
+    size = len(text.strip().encode()) + len(consent.SUFFIX.encode())
+    need(size <= 1024, "The source or the reason is too long.")
+
+
 def propose(notes, project=None, kind=None):
     """One proposal for each note. All of them are valid, or none is stored."""
     need(type(notes) is list and notes, "Give at least one note.")
@@ -157,6 +166,7 @@ def propose(notes, project=None, kind=None):
     for rec in recs:
         # Its final text, which carries the project.
         memory.normalize(memory.tag(rec["notes"], rec["project"]))
+        room(rec["notes"][0]["source"])
     gather()
     with lock():
         return answer(put(recs))
@@ -184,6 +194,7 @@ def amend(notes, ident, version, reason):
     rec = draft(notes[0] if notes else None, None, retire=target)
     need("folder" not in rec, "The configuration is damaged. Run ./savia setup.")
     memory.normalize(rec["notes"])
+    room(rec["notes"][0]["source"] if notes else target["reason"])
     need(
         not notes or rec["notes"][0]["text"] != row["text"],
         "A correction must bring new content.",
@@ -261,13 +272,15 @@ def pending():
 
 
 def approve(pairs):
-    """Save exactly what was shown. Every digest is checked before anything is written."""
+    """Save exactly what was shown. Every digest is checked before anything is written, and where
+    the client runs the hook, also that the person said yes to it.
+    """
     need(
         pairs and len({i for i, _ in pairs}) == len(pairs),
         "Give each proposal once, with a digest.",
     )
     gather()
-    entries = []
+    entries, checked = [], consent.watched()
     with lock():
         for ident, digest in pairs:
             rec = find(ident)
@@ -278,7 +291,12 @@ def approve(pairs):
                 f"{ident} is not what was approved. Show it again with ./savia memory pending.",
             )
             rec.pop("refused", None)
-            entries.append({**rec, "approved": digest})
+            if not checked:
+                rec = consent.declared(rec)
+                memory.normalize(rec["notes"])
+            entries.append({**rec, "approved": memory.fingerprint(rec)})
+        # Used up first: cut here, the person is asked again.
+        consent.spend(pairs) if checked else consent.forget([i for i, _ in pairs])
         for entry in entries:
             # In the outbox first: cut here, the next call finishes the move.
             save(memory.outbox(entry), entry)
@@ -289,7 +307,8 @@ def approve(pairs):
         if row.get("queued"):
             down[entry["memory"]] = row
         rows.append({"id": entry["id"], **row})
-    return {"verified": all(r["verified"] for r in rows), "approved": rows}
+    said = consent.CHECKED if checked else f"{consent.DECLARED}: no program checked it"
+    return {"verified": all(r["verified"] for r in rows), "approved": rows, "consent": said}
 
 
 def finish(entry):
@@ -314,7 +333,7 @@ def give_back(path, entry, why):
     if path.exists():
         # As it is now: another proposal may have joined it since it was read.
         rec = {k: v for k, v in read(path, entry).items() if k != "approved"}
-        save(place(entry["id"]), {**rec, "refused": why})
+        save(place(entry["id"]), {**consent.plain(rec), "refused": why})
         path.unlink()
 
 
@@ -335,6 +354,7 @@ def reject(idents):
     with lock():
         recs = [find(i) for i in idents]
         erase([t for r in recs for t in [*(n["text"] for n in r["notes"]), *r.get("before", [])]])
+        consent.forget(idents)
         # Last: cut before, the same order can be given again.
         for rec in recs:
             place(rec["id"]).unlink()

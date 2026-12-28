@@ -12,6 +12,7 @@ from . import (
     brief,
     catalog,
     components,
+    consent,
     jobs,
     kept,
     memory,
@@ -244,11 +245,18 @@ def cortex(branch):
     p = add(
         c,
         "approve",
-        "Save what the person approved: ID --digest DIGEST, repeated for each proposal.",
+        "Save what the person approved: ID --digest DIGEST, repeated for each proposal. "
+        "In Claude Code it needs the yes that the question left.",
         approve,
     )
     # argparse cannot tie each option to the word before it.
     p.add_argument("pairs", nargs=argparse.REMAINDER, metavar="ID --digest DIGEST")
+    add(
+        c,
+        "gate",
+        "For the client: note what a question showed and what the person chose.",
+        lambda a: consent.gate(sys.stdin.buffer.read(1 << 24)),
+    )
     p = add(c, "reject", "Discard proposals and their text.", lambda a: proposals.reject(a.id))
     p.add_argument("id", nargs="+")
     limited(

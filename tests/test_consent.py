@@ -53,15 +53,17 @@ class Asked(Fresh):
             "multiSelect": False,
         }
 
-    def fire(self, event, questions, answers=None, use=None, notes=None, **more):
+    def fire(self, event, questions, answers=None, use=None, notes=None):
         """One event of the client. Returns why it was denied, or None."""
         data = {"questions": questions}
         name = {"hook_event_name": event, "tool_name": "AskUserQuestion", "tool_use_id": use}
+        if event == "PreToolUse" and answers:
+            data["answers"] = answers
         if event == "PostToolUse":
             marks = {q: {"notes": n} for q, n in (notes or {}).items()}
             data = {**data, "answers": answers, "annotations": marks}
             name["tool_response"] = data
-        out = self.raw("memory", "gate", raw=encode({**name, "tool_input": {**data, **more}}))
+        out = self.raw("memory", "gate", raw=encode({**name, "tool_input": data}))
         if not out:
             return None
         said = json.loads(out)["hookSpecificOutput"]
