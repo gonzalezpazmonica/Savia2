@@ -221,13 +221,18 @@ class CountsOverCortex(Counts):
     def test_without_flags_per_search_a_full_window_still_says_at_least(self):
         # Through the MCP server only the records come back.
         self.put([f"Numbered rule {i}" for i in range(60)])
-        real = ct.recall
+        real, stripped = ct.invoke, []
 
-        def bare(*args):
-            return {"records": real(*args)["records"]}
+        def bare(cfg, op, args):
+            data, warnings = real(cfg, op, args)
+            if op == "recall":
+                stripped.append(op)
+                data = {"records": data["records"]}
+            return data, warnings
 
-        with patch("s2.transport.recall", side_effect=bare):
+        with patch("s2.transport.invoke", side_effect=bare):
             self.assertEqual(mem.recall()["counts"]["decision"]["total"], "at least 50")
+        self.assertEqual(stripped, ["recall"])
 
     def test_exactly_the_window_is_exact(self):
         self.put([f"Numbered rule {i}" for i in range(50)])

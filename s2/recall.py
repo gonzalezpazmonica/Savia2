@@ -113,7 +113,9 @@ def gather(cfg, queries):
                     rows.append(seen[ident])
                 out.append(([r for r in rows if r["text"]], len(paths) > window))
         return out, None
-    said = ct.recall(cfg, [("search", q) for q in queries], WINDOW, SHOWN)
+    # With `cut`, the adapter returns that much of each text, and its `length`.
+    asked = {"queries": [["search", q] for q in queries], "limit": WINDOW, "cut": SHOWN}
+    said = ct.invoke(cfg, "recall", asked)[0]
     records = [r for r in said["records"] if r["text"]]
     by_id = {r["record_id"]: r for r in records}
     found = said.get("found")
