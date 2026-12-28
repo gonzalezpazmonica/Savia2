@@ -101,6 +101,18 @@ class Turned(Bench):
         self.withdraw()
         self.assert_off()
 
+    def test_an_older_note_left_alive_does_not_keep_a_withdrawn_edition_on(self):
+        self.keep()
+        with patch("s2.transport.invoke", **AWAY):
+            self.keep(ROWS + "print('two')\n")
+        # Delivered later, the second edition did not replace the first: both notes are alive.
+        mem.flush()
+        new, _ = kept.notes("shop", "csv-rows")
+        self.assertEqual(kept.use("csv-rows", ["x.csv"])["output"], "2\ntwo")
+        mem.change([], new["record_id"], new["version"], "No longer wanted")
+        self.assertEqual(kept.listing()["tools"], [])
+        self.assert_off()
+
     def older(self):
         self.keep()
         rec = read(self.record())
