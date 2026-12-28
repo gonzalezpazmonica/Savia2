@@ -287,6 +287,47 @@ class Turned(Bench):
                     self.assertEqual(len(alive(ident, TWO)), 1)
                     self.assertEqual(kept.use(ident, ["x.csv"])["output"], "2\ntwo")
 
+    def test_going_back_to_an_edition_neither_brings_it_back_nor_leaves_two(self):
+        rows = itertools.product((False, True), (False, True), ("before", "after"))
+        for n, (first, back, withdrawn) in enumerate(rows):
+            ident = f"back-{n}"
+            with self.subTest(silent=(first, True, back), withdrawn=withdrawn):
+                self.kept_as(first, ident, ROWS)
+                self.kept_as(True, ident)
+                self.kept_as(back, ident, ROWS)
+                if withdrawn == "after":
+                    mem.flush()
+                    self.assertEqual(len(kept.notes("shop", ident)), 1)
+                    self.assertEqual(len(alive(ident, ROWS)), 1)
+                seen = alive(ident, ROWS)
+                forget(seen)
+                mem.flush()
+                self.assertEqual(queued(), [])
+                if seen:
+                    self.assertEqual(kept.notes("shop", ident), [])
+                    with self.assertRaisesRegex(Stop, "withdrawn"):
+                        kept.use(ident, ["x.csv"])
+                else:
+                    self.assertEqual(len(kept.notes("shop", ident)), 1)
+                    self.assertEqual(kept.use(ident, ["x.csv"])["output"], "2")
+
+    def test_going_back_after_the_other_edition_arrived_sends_the_note_again(self):
+        self.keep()
+        self.kept_as(True, "csv-rows")
+        # Delivered: the memory now holds the second edition, newer than the first.
+        mem.flush()
+        self.assertEqual(self.kept_as(True, "csv-rows", ROWS)["in_memory"], "waiting")
+        mem.flush()
+        self.assertEqual(kept.recover("csv-rows")["script_without_authority"], ROWS)
+
+    def test_keeping_says_where_the_replaced_waiting_note_is(self):
+        self.kept_as(True, "csv-rows")
+        out = self.kept_as(True, "csv-rows", ROWS)
+        (aside,) = (home() / mem.OUTBOX).glob("*.replaced")
+        self.assertIn(str(aside), out["set_aside"])
+        command = shlex.split(out["set_aside"].split("To delete: ", 1)[1])
+        self.assertEqual(command, ["rm", "--", str(aside)])
+
     def test_a_card_that_says_other_words_of_the_same_script_stops_waiting(self):
         self.kept_as(True, "csv-rows", does="Count rows")
         self.assertEqual(self.keep(TWO)["in_memory"], "saved")
