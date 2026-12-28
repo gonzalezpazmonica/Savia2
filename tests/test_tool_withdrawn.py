@@ -124,6 +124,45 @@ class Turned(Bench):
         self.assertEqual(kept.listing()["tools"], [])
         self.assert_off()
 
+    def assert_one_note_that_turns_it_off(self):
+        mem.flush()
+        self.assertEqual(len(kept.notes("shop", "csv-rows")), 1)
+        self.assertNotIn("memory", self.run_it())
+        self.withdraw()
+        self.assert_off()
+
+    def test_kept_again_once_the_memory_answers_it_leaves_one_note(self):
+        with patch("s2.transport.invoke", **AWAY):
+            self.keep()
+        self.assertEqual(self.keep()["in_memory"], "saved")
+        self.assert_one_note_that_turns_it_off()
+
+    def test_kept_twice_while_the_memory_is_silent_it_leaves_one_note(self):
+        with patch("s2.transport.invoke", **AWAY):
+            self.keep()
+            self.assertEqual(self.keep()["in_memory"], "waiting")
+        self.assert_one_note_that_turns_it_off()
+
+    def test_an_older_note_of_the_same_script_does_not_keep_it_on_or_offer_it(self):
+        self.keep()
+        record = self.record()
+        with patch("s2.transport.invoke", **AWAY):
+            self.keep()
+        # Delivered later, the second note did not replace the first: both are alive.
+        mem.flush()
+        new, _ = kept.notes("shop", "csv-rows")
+        mem.change([], new["record_id"], new["version"], "No longer wanted")
+        listed = kept.listing()
+        self.assertEqual(listed["tools"], [])
+        self.assertNotIn("in_memory", listed)
+        self.assert_off()
+        # A note made after the withdrawn one, as another profile would, is offered.
+        gone = record.read_bytes()
+        record.unlink()
+        self.keep()
+        record.write_bytes(gone)
+        self.assertEqual([r["name"] for r in kept.listing()["in_memory"]], ["csv-rows"])
+
     def assert_delivered(self):
         with patch("s2.transport.invoke", **AWAY):
             self.assertEqual(self.keep()["in_memory"], "waiting")
