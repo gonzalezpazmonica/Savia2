@@ -1,5 +1,6 @@
 """The start says what it leaves out and does not hide what waits for a decision."""
 
+import inspect
 import io
 import os
 import shutil
@@ -291,6 +292,21 @@ class CountsOverCortex(Counts):
         for out in (self.said(), mem.recall(), mem.recall("[decision]")):
             self.assertIn("neither shown nor counted", out["older_notes"])
             self.assertIn("memory recall", out["older_notes"])
+
+    def test_the_cut_is_asked_without_changing_the_transport(self):
+        # s2/transport.py is outside this piece: the start asks its adapter for the cut itself.
+        self.assertEqual(list(inspect.signature(ct.recall).parameters), ["cfg", "queries", "limit"])
+        self.put(["Norm " + "w" * 400], kind="fact")
+        real, asked = ct.invoke, []
+
+        def spy(cfg, op, args):
+            if op == "recall":
+                asked.append(args.get("cut"))
+            return real(cfg, op, args)
+
+        with patch("s2.transport.invoke", side_effect=spy):
+            self.said()
+        self.assertEqual(asked, [300])
 
     def test_no_empty_class_is_listed(self):
         self.put([f"Numbered rule {i}" for i in range(60)])
