@@ -203,8 +203,9 @@ def settle(rec, where=None):
         return remember(rec, date)
 
     # Cortex does not take back a withdrawn text. Kept again on purpose, the note says when.
+    # A silent memory cannot refuse it now, only later, so then the note says it from the start.
     again = {**rec, "again": date}
-    if before.get("note", {}).get("withdrawn"):
+    if before.get("note", {}).get("withdrawn") or not answers(rec):
         rec = again
     try:
         done = store(rec)
@@ -325,6 +326,14 @@ def notes(project, ident=None):
     rows = ct.recall(cfg, [("search", asked)], 20)["records"]
     rows = [r for r in rows if r["text"].startswith(asked)]
     return sorted(rows, key=lambda r: r["observed_at"] or "", reverse=True)
+
+
+def answers(rec):
+    try:
+        notes(rec["project"], rec["name"])
+    except SILENT:
+        return False
+    return True
 
 
 def draft(rec, date=None):
