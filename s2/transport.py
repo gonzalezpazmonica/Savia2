@@ -347,8 +347,10 @@ def records(cfg, idents):
     return rows, w
 
 
-def recall(cfg, queries, limit):
-    return invoke(cfg, "recall", {"queries": [list(q) for q in queries], "limit": limit})[0]
+def recall(cfg, queries, limit, cut=None):
+    """With `cut`, the adapter returns that much of each text, and its `length`."""
+    args = {"queries": [list(q) for q in queries], "limit": limit}
+    return invoke(cfg, "recall", {**args, "cut": cut} if cut else args)[0]
 
 
 def status(cfg):

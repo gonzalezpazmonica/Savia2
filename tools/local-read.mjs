@@ -27,7 +27,15 @@ try {
         return {ids:hits.map(h => h.record_id), truncated}
       })
       const ids = [...new Set(found.flatMap(f => f.ids))]
-      return {records:ids.map(record_id => run('get', {record_id})), found, capacity:run('status', {}).backup}
+      // With `cut`, only the start of each text comes back, with its length. Whole notes by the
+      // hundred would not fit in one answer. Cut by characters, never through one.
+      const read = record_id => {
+        const row = run('get', {record_id})
+        if (!args.cut || row.text === null) return row
+        const chars = Array.from(row.text)
+        return {...row, text:chars.slice(0, args.cut).join(''), length:chars.length}
+      }
+      return {records:ids.map(read), found, capacity:run('status', {}).backup}
     }
     const result = action === 'recall' ? recall() :
       action === 'get' ? args.map(a => run('get', a)) : run(action, args)

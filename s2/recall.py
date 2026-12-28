@@ -73,6 +73,8 @@ def owned(text, project):
 
 # The order in which the classes take the room of the start. `other` is a note without a class.
 CLASSES = ("decision", "preference", "lesson", "fact", "hypothesis", "other")
+# The most the start shows of one note.
+SHOWN = 300
 # The built-in Cortex returns up to fifty hits for one search, and has no way to page past them.
 WINDOW = 50
 CLASS = re.compile(
@@ -101,7 +103,7 @@ def gather(cfg, queries):
                     rows.append(seen[ident])
                 out.append(([r for r in rows if r["text"]], len(paths) > window))
         return out, None
-    said = ct.recall(cfg, [("search", q) for q in queries], WINDOW)
+    said = ct.recall(cfg, [("search", q) for q in queries], WINDOW, SHOWN)
     records = [r for r in said["records"] if r["text"]]
     by_id = {r["record_id"]: r for r in records}
     found = said.get("found")
@@ -178,10 +180,10 @@ def choose(rows, room, budget):
         q[i] for i in range(2, max(map(len, queues), default=0)) for q in queues if len(q) > i
     ]
     # Both ends of every class always enter: with many classes each text is cut shorter.
-    cut = min(300, max(80, budget // max(must, 1)))
+    cut = min(SHOWN, max(80, budget // max(must, 1)))
     chosen = []
     for i, row in enumerate(order):
-        size = min(len(row["text"]), cut)
+        size = min(length(row), cut)
         if i >= must and (len(chosen) >= room or budget < size):
             break
         budget -= size
@@ -189,12 +191,17 @@ def choose(rows, room, budget):
     return chosen
 
 
-def shown(row, cut=300):
+def length(row):
+    """The length of the whole text, also when only its start was read."""
+    return row.get("length", len(row["text"]))
+
+
+def shown(row, cut=SHOWN):
     note = {"id": row["record_id"], "text": row["text"][:cut], "source": row["source_ref"]}
     if row["observed_at"]:
         note["date"] = row["observed_at"][:10]
-    if len(row["text"]) > cut:
-        note.update(more=True, length=len(row["text"]))
+    if length(row) > cut:
+        note.update(more=True, length=length(row))
     return note
 
 
@@ -237,7 +244,7 @@ def recall(query=None, limit=5, budget=1600):
     rows, partial, elsewhere, capacity = known_notes(cfg, project)
     if listed:
         # The whole class, as far as it can be read: this is how the rest is seen.
-        chosen = [(r, 300) for r in rows[listed[1]]]
+        chosen = [(r, SHOWN) for r in rows[listed[1]]]
         rows = {listed[1]: rows[listed[1]]}
     else:
         chosen = choose(rows, 2 * limit, budget)
