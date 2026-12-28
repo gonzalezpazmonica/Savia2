@@ -1,5 +1,6 @@
 """Savia2 proposes and the person approves: nothing reaches a memory without a yes to that text."""
 
+import contextlib
 import json
 import os
 import subprocess
@@ -290,6 +291,92 @@ class Proposed(Fresh):
         # Approved and waiting for the memory: it is not proposed again either.
         self.assertEqual(self.propose("Parrot")["id"], first["id"])
         self.assertEqual(len(self.pending()), 2)
+
+    @contextlib.contextmanager
+    def damaged(self):
+        """Meanwhile nobody knows to which project a note belongs."""
+        path = home() / "projects.json"
+        good = path.read_bytes()
+        path.write_bytes(b"{")
+        try:
+            yield
+        finally:
+            path.write_bytes(good)
+
+    def project(self, name):
+        folder = self.root / name
+        folder.mkdir()
+        projects.add(name, [folder], None)
+        return folder
+
+    def brief(self, said):
+        """An output of an earlier command, kept by Savia2."""
+        self.cli("brief", raw=said + b"line\n" * 2000)
+
+    def test_the_same_twice_is_one_proposal_also_if_its_project_was_not_known(self):
+        self.project("alpha")
+        for state in ("pending", "approved"):
+            with self.subTest(state):
+                text = f'The {state} parrot\nis called "Verde"'
+                first = self.propose(text)
+                if state == "approved":
+                    with patch("s2.transport.invoke", **AWAY):
+                        proposals.approve([(first["id"], first["digest"])])
+                with self.damaged():
+                    again = self.propose(text)
+                self.assertIn("blocked", again)
+                self.brief(encode(again))
+                if state == "approved":
+                    self.assertEqual(self.pending(), [])
+                    with patch("s2.transport.invoke", side_effect=Refused("not like this")):
+                        mem.flush()
+                # The one that was shown stays, with the digest that was shown.
+                (left,) = self.pending()
+                self.assertEqual((left["id"], left["digest"]), (first["id"], first["digest"]))
+                # And it answers for the text of the other one.
+                self.cli("memory", "reject", first["id"])
+                self.assertEqual(self.in_profile(f"The {state} parrot"), [])
+
+    def test_a_cut_while_two_become_one_forgets_neither(self):
+        self.project("alpha")
+        (first,) = proposals.propose([{"text": "Parrot", "source": "t"}])["proposals"]
+        with self.damaged():
+            proposals.propose([{"text": "Parrot", "source": "t"}])
+        files = {p: read(p) for p in (home() / "proposals").glob("p-*.json")}
+        self.assertEqual(len(files), 2)
+        stop, more = 0, True
+        while more:
+            stop += 1
+            for after in (False, True):
+                for path, rec in files.items():
+                    save(path, rec)
+                more = self.cut_at(stop, after, proposals.gather)
+                with self.subTest(step=stop, after=after):
+                    self.assertEqual([r["id"] for r in proposals.waiting()], [first["id"]])
+                    left = read(home() / "proposals" / (first["id"] + ".json"))
+                    self.assertEqual(left["before"], ["Parrot"])
+        self.assertGreater(stop, 2)
+
+    def test_the_same_words_in_two_projects_are_two_proposals(self):
+        alpha, beta = self.project("alpha"), self.project("beta")
+        (alpha / "docs").mkdir()
+        with self.damaged():
+            for folder in (alpha, beta, alpha / "docs", beta):
+                with patch("os.getcwd", return_value=str(folder)):
+                    proposals.propose([{"text": "The budget is ten", "source": "t"}])
+        rows = proposals.pending()["proposals"]
+        self.assertEqual(
+            sorted(r["text"] for r in rows),
+            ["[project:alpha] The budget is ten", "[project:beta] The budget is ten"],
+        )
+
+    def test_what_an_earlier_version_left_joins_its_twin_with_its_text(self):
+        first = self.propose("Verde is the parrot")
+        self.legacy({"text": "Verde is the parrot", "source": "test"})
+        self.brief(b"Verde is the parrot\n")
+        self.assertEqual([r["id"] for r in self.pending()], [first["id"]])
+        self.cli("memory", "reject", first["id"])
+        self.assertEqual(self.in_profile("Verde is the parrot"), [])
 
     # C4: nothing is lost, nothing is repeated.
 
