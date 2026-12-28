@@ -219,6 +219,12 @@ def change(notes, ident=None, version=None, reason=None, reconcile=False, when=N
                     not observations or old["text"] != observations[0]["text"],
                     "A correction must bring new content.",
                 )
+                # Once withdrawn the text is gone, and a second try still has to know the tool.
+                from . import kept  # which builds on this module
+
+                card = None if observations else kept.card_of(old["text"])
+                if card:
+                    prev["tool"] = {**card, "since": old["observed_at"]}
             save(path, prev)
             try:
                 result, w = ct.invoke(cfg, "batch", body)
@@ -235,16 +241,28 @@ def change(notes, ident=None, version=None, reason=None, reconcile=False, when=N
             prev.pop("warning", None)
             save(path, prev)
         warnings = check(cfg, prev["receipt"], body)
+        gone = None
         if prev["state"] != "verified":
             prev.update(state="verified", verified_at=utc())
             save(path, prev)
-        return {
+            # Only the first time: asked again, it must not undo what was kept since.
+            gone = prev.get("tool")
+            where = brains.current() if brains.table()["default"] else None
+        out = {
             "operation": op,
             "verified": True,
             "already_recorded": cached,
             **prev["receipt"],
             "warnings": list(dict.fromkeys(prev["warnings"] + warnings)),
         }
+    if gone:
+        # Outside the lock, which cannot be taken twice.
+        from . import kept  # which builds on this module
+
+        aside = kept.cancel(gone, gone["since"], where)
+        if aside:
+            out["set_aside"] = aside
+    return out
 
 
 def history(limit=10):
