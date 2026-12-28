@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.1 · 2026-12-28
+
+- `how` and `cap search` take the person's own words in `--said`, beside the task in English. If the task arrives in another language, the answer asks to translate it first. It needs an edition of the catalogue from this date to recognise it.
+
 ## 0.6.0 · 2026-12-26
 
 What depended on the model remembering an instruction is now decided by programs, without tokens. It comes from studying what was worth bringing from [Savia](https://github.com/gonzalezpazmonica/savia); its methods were already in the catalogue.

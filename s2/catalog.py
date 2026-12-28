@@ -187,17 +187,24 @@ def browse(query=""):
     ]
 
 
-def search(query, limit=5):
+TRANSLATE = (
+    "TRANSLATE FIRST: search again naming the task in English, with the person's words in --said."
+)
+
+
+def search(query, limit=5, said=None):
     """One list, local methods first. Without a connection the answer says what is missing."""
     query = line(query, 300)
     out = {"results": browse(query)[: max(1, limit // 2)]}
     if not open_catalog.available():
         return {**out, "open_catalog": "not_connected", "next": open_catalog.SETUP}
     retired = registry()["retired"]
-    hits, weak = open_catalog.search(query, limit + len(retired))
+    hits, note = open_catalog.search(query, limit + len(retired), said)
     hits = [h for h in hits if h["id"] not in retired]
     out["results"] += hits[: limit - len(out["results"])]
-    if weak or not hits:
+    if note == "translate":
+        out["hint"] = TRANSLATE
+    elif note or not hits:
         out["hint"] = "Weak match. Name the task as a specialist would, in English, or use cap map."
     return out
 

@@ -153,15 +153,16 @@ def origin(card):
     return "savia" if card.get("origin") else FOLDER
 
 
-def search(query, limit):
-    return ranked(connected(), query, limit)
+def search(query, limit, said=None):
+    return ranked(connected(), query, limit, said)
 
 
-def ranked(cfg, query, limit):
-    """(hits, weak). Ranking belongs to the catalogue; this only reads its short listing."""
+def ranked(cfg, query, limit, said=None):
+    """(hits, note). Ranking belongs to the catalogue; this only reads its short listing and its notice."""
     known = cards(cfg)
     wide = min(50, limit * 5) if cfg["offline"] else limit
-    text = run(cfg, "search", "--brief", "--limit", str(wide), "--", line(query, 300))
+    own = ("--said", line(said, 300)) if said else ()
+    text = run(cfg, "search", "--brief", "--limit", str(wide), *own, "--", line(query, 300))
     hits = []
     for row in text.splitlines():
         # The first word says which one it is. The marks after it may change with each edition, so
@@ -175,7 +176,14 @@ def ranked(cfg, query, limit):
             if "[route]" in marks:
                 hit["route"] = "declares a tool for its mechanical part"
             hits.append(hit)
-    return hits[:limit], "(Weak match." in text
+    note = (
+        "translate"
+        if text.startswith("TRANSLATE FIRST")
+        else "weak"
+        if "(Weak match." in text
+        else ""
+    )
+    return hits[:limit], note
 
 
 def show_map(where=""):
