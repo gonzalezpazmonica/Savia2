@@ -1,9 +1,12 @@
 """Withdrawing the note of a tool turns the tool off. Anything short of that does not."""
 
+import itertools
+import json
 import re
 import shlex
 import shutil
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from test_memory import needs_node
@@ -12,9 +15,25 @@ from test_tools import ROWS, Bench
 from s2 import contracts, kept, setup, start, ways
 from s2 import memory as mem
 from s2 import transport as ct
-from s2.base import Stop, home, read, save
+from s2.base import Stop, home, read, save, sha
 
 AWAY = {"side_effect": Stop("away")}
+TWO = ROWS + "print('two')\n"
+
+
+def alive(ident, script):
+    """The notes in the memory that hold this script."""
+    cards = [(r, json.loads(r["text"].split("\n", 1)[1])) for r in kept.notes("shop", ident)]
+    return [r for r, card in cards if card["digest"] == sha(script.encode())]
+
+
+def queued():
+    return sorted((home() / mem.OUTBOX).glob("*.json"))
+
+
+def forget(rows):
+    for row in rows:
+        mem.change([], row["record_id"], row["version"], "No longer wanted")
 
 
 class Turned(Bench):
@@ -146,6 +165,8 @@ class Turned(Bench):
     def test_an_older_note_of_the_same_script_does_not_keep_it_on_or_offer_it(self):
         self.keep()
         record = self.record()
+        # Kept from another profile, which does not know of the first note.
+        record.unlink()
         with patch("s2.transport.invoke", **AWAY):
             self.keep()
         # Delivered later, the second note did not replace the first: both are alive.
@@ -233,6 +254,85 @@ class Turned(Bench):
         self.record().write_bytes(new)
         self.withdraw()
         self.assert_off()
+
+    def kept_as(self, silent, ident, text=TWO, **kw):
+        if not silent:
+            return self.keep(text, ident, **kw)
+        with patch("s2.transport.invoke", **AWAY):
+            return self.keep(text, ident, **kw)
+
+    def test_no_sequence_brings_back_a_withdrawn_note_or_leaves_two(self):
+        rows = itertools.product((False, True), (False, True), (False, True), ("before", "after"))
+        for n, (previous, first, second, withdrawn) in enumerate(rows):
+            ident = f"rows-{n}"
+            row = {"previous": previous, "silent": (first, second), "withdrawn": withdrawn}
+            with self.subTest(**row):
+                if previous:
+                    self.keep(ident=ident)
+                self.kept_as(first, ident)
+                self.kept_as(second, ident)
+                if withdrawn == "after":
+                    mem.flush()
+                    self.assertEqual(len(alive(ident, TWO)), 1)
+                seen = alive(ident, TWO)
+                forget(seen)
+                mem.flush()
+                self.assertEqual(queued(), [])
+                if seen:
+                    self.assertEqual(alive(ident, TWO), [])
+                    with self.assertRaisesRegex(Stop, "withdrawn"):
+                        kept.use(ident, ["x.csv"])
+                else:
+                    # Not there yet when the person looked: nothing was withdrawn, nothing is lost.
+                    self.assertEqual(len(alive(ident, TWO)), 1)
+                    self.assertEqual(kept.use(ident, ["x.csv"])["output"], "2\ntwo")
+
+    def test_a_card_that_says_other_words_of_the_same_script_stops_waiting(self):
+        self.kept_as(True, "csv-rows", does="Count rows")
+        self.assertEqual(self.keep(TWO)["in_memory"], "saved")
+        mem.flush()
+        self.assertEqual(len(alive("csv-rows", TWO)), 1)
+
+    def test_a_save_that_is_not_confirmed_loses_nothing(self):
+        real = ct.invoke
+
+        def no_writing(cfg, op, args):
+            if op == "batch":
+                raise Stop("away")
+            return real(cfg, op, args)
+
+        self.keep()
+        self.kept_as(True, "csv-rows")
+        (first,) = queued()
+        with patch("s2.transport.invoke", side_effect=no_writing):
+            self.assertEqual(self.keep(TWO)["in_memory"], "waiting")
+        self.assertIn(first, queued())
+        mem.flush()
+        self.assertEqual(len(alive("csv-rows", TWO)), 1)
+
+    def test_dropping_says_where_the_waiting_note_is_and_how_to_delete_it(self):
+        self.kept_as(True, "csv-rows")
+        out = kept.drop("csv-rows", "Not wanted")
+        (aside,) = (home() / mem.OUTBOX).glob("*.dropped")
+        self.assertIn(str(aside), out["set_aside"])
+        command = shlex.split(out["set_aside"].split("To delete: ", 1)[1])
+        self.assertEqual(command, ["rm", "--", str(aside)])
+
+    def test_dropping_while_the_note_is_being_delivered_finishes(self):
+        self.kept_as(True, "csv-rows")
+        (path,) = queued()
+        # Another session saved it and is about to take it out of the outbox.
+        mem.deliver(read(path))
+        rename = Path.rename
+
+        def gone(source, target):
+            source.unlink()
+            return rename(source, target)
+
+        with patch.object(Path, "rename", gone):
+            out = kept.drop("csv-rows", "Not wanted")
+        self.assertEqual(out, {"dropped": "csv-rows"})
+        self.assertEqual(kept.notes("shop", "csv-rows"), [])
 
 
 class Folder(Turned):
