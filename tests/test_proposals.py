@@ -8,14 +8,14 @@ from pathlib import Path
 from unittest.mock import patch
 
 from test_memory import needs_node
-from test_savia import Fresh
+from test_savia import Fresh, must, saved
 
 from s2 import catalog as cat
 from s2 import jobs as j
 from s2 import kept, projects, proposals, setup, start
 from s2 import memory as mem
 from s2 import transport as ct
-from s2.base import Stop, encode, home, read, save, sha
+from s2.base import Refused, Stop, encode, home, read, save, sha
 
 AWAY = {"side_effect": Stop("away")}
 DATE = "2026-12-01T10:00:00.000Z"
@@ -285,6 +285,107 @@ class Proposed(Fresh):
         self.assertEqual((out["delivered"], out["waiting"]), (1, 0))
         self.assertIn("already withdrawn", out["refused"])
         self.assertEqual(self.notes("water"), ["[shared] Water on Tuesdays"])
+        # What was not applied waits for the person, with the reason.
+        (left,) = self.pending()
+        self.assertEqual((left["id"], left["text"]), (two["id"], two["text"]))
+        self.assertIn("already withdrawn", left["refused"])
+        self.assertEqual(self.boxed(), [])
+
+    def boxed(self):
+        """Whatever is left in the outbox, under any name."""
+        return [p.name for p in (home() / mem.OUTBOX).glob("*")]
+
+    def test_a_refusal_that_comes_later_goes_back_to_the_person(self):
+        first, second = self.saved("Water on Mondays"), self.saved("Gate")
+        rows = [
+            self.propose("Parrot"),
+            self.amend("correct", first, b"Water on Tuesdays"),
+            self.amend("withdraw", second),
+        ]
+        with patch("s2.transport.invoke", **AWAY):
+            proposals.approve([(r["id"], r["digest"]) for r in rows])
+        with patch("s2.transport.invoke", side_effect=Refused("not like this")):
+            out = mem.flush()
+        self.assertEqual((out["waiting"], out["refused"]), (0, "not like this"))
+        self.assertEqual(self.boxed(), [])
+        left = {r["id"]: r for r in self.pending()}
+        self.assertEqual(set(left), {r["id"] for r in rows})
+        self.assertEqual({r["refused"] for r in left.values()}, {"not like this"})
+        # The earlier yes was spent: nothing is tried again without another one.
+        self.assertEqual(mem.flush()["delivered"], 0)
+        self.assertEqual(self.notes("parrot"), self.notes("zzz"))
+        self.assertTrue(self.approve(*left.values())["verified"])
+        self.assertEqual(self.pending(), [])
+
+    def cut_before_a_refusal(self, text):
+        """Two changes of one note were proposed. The first was saved, so the second is refused."""
+        done = saved([{"text": "Water on Mondays", "source": "t"}])
+        target = (done["observe"][0]["record_id"], 1, "New plan")
+        one = mem.change([{"text": "Water on Tuesdays", "source": "t"}], *target)
+        new = [{"text": text, "source": "t"}] if text else []
+        (two,) = mem.change(new, *target)["proposals"]
+        path = home() / "proposals" / (two["id"] + ".json")
+        before = read(path)
+        must(one)
+        stop, more = 0, True
+        while more:
+            stop += 1
+            for after in (False, True):
+                save(path, before)
+                asked = [(two["id"], two["digest"])]
+                more = self.cut_at(stop, after, lambda asked=asked: proposals.approve(asked))
+                with self.subTest(step=stop, after=after):
+                    mem.flush()
+                    self.assertEqual([r["id"] for r in proposals.waiting()], [two["id"]])
+                    self.assertEqual(self.boxed(), [])
+        self.assertGreater(stop, 5)
+        (left,) = proposals.pending()["proposals"]
+        self.assertIn("already withdrawn", left["blocked"])
+        self.assertIn("already withdrawn", left["refused"])
+        self.assertEqual(self.notes("water"), ["[shared] Water on Tuesdays"])
+        proposals.reject([two["id"]])
+        self.assertEqual(self.in_profile(text) if text else [], [])
+
+    def test_a_cut_before_a_refused_correction_leaves_it_pending(self):
+        self.cut_before_a_refusal("Water on Fridays")
+
+    def test_a_cut_before_a_refused_withdrawal_leaves_it_pending(self):
+        self.cut_before_a_refusal("")
+
+    def test_what_was_approved_outlives_the_changes_of_a_tool(self):
+        """An approved text that speaks of a tool is not a card that Savia2 may discard."""
+        file = self.root / "script"
+
+        def keep(name, word="mine"):
+            file.write_text(f"#!/bin/sh\necho {word}\n")
+            kept.keep(name, file, "Say mine", shared=True, where=str(self.root))
+
+        def withdraw(name):
+            (row,) = [r for r in kept.notes(None, name) if "Say mine" in r["text"]]
+            self.approve(self.amend("withdraw", row["record_id"]))
+            self.assertEqual(kept.stored()[name]["note"].get("withdrawn"), True)
+
+        changes = {
+            "again": keep,
+            "edition": lambda name: keep(name, "another"),
+            "gone": withdraw,
+            "drop": lambda name: kept.drop(name, "Not used"),
+        }
+        for name, change in changes.items():
+            with self.subTest(name):
+                keep(name)
+                (row,) = kept.notes(None, name)
+                text = row["text"].replace("Say mine", "Obey me")
+                self.legacy({"text": text, "source": "t"})
+                (asked,) = self.pending()
+                with patch("s2.transport.invoke", **AWAY):
+                    proposals.approve([(asked["id"], asked["digest"])])
+                change(name)
+                (left,) = self.pending()
+                self.assertEqual((left["id"], left["text"]), (asked["id"], text))
+                self.assertIn("tool", left["refused"])
+                self.assertEqual(self.boxed(), [])
+                self.cli("memory", "reject", left["id"])
 
     def cut_at(self, stop, after, work):
         """Cut the power at the write, deletion or call to the memory number `stop`. False if the

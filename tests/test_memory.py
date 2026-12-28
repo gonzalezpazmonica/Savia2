@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from test_savia import Fresh, must, yes
 
-from s2 import brains, components, contracts, projects, setup, start
+from s2 import brains, components, contracts, kept, projects, proposals, setup, start
 from s2 import catalog as cat
 from s2 import jobs as j
 from s2 import memory as mem
@@ -86,11 +86,24 @@ class Kept(Fresh):
         self.assertEqual(sum("Only once" in t for t in self.texts("once")), 1)
 
     def test_a_refusal_is_kept_aside(self):
+        # The card of a tool, which has no proposal to go back to.
+        file = self.root / "script"
+        file.write_text("#!/bin/sh\necho mine\n")
+        with patch("s2.transport.invoke", side_effect=Stop("away")):
+            out = kept.keep("mine", file, "Say mine", shared=True, where=str(self.root))
+        self.assertEqual(out["in_memory"], "waiting")
+        with patch("s2.transport.invoke", side_effect=Refused("no")):
+            self.assertEqual(mem.flush()["refused"], "no")
+        self.assertEqual(len(list((home() / mem.OUTBOX).glob("*.refused"))), 1)
+
+    def test_a_refusal_of_what_was_approved_goes_back_to_pending(self):
         with patch("s2.transport.invoke", side_effect=Stop("away")):
             self.save("Refused later")
         with patch("s2.transport.invoke", side_effect=Refused("no")):
             self.assertEqual(mem.flush()["refused"], "no")
-        self.assertEqual(len(list((home() / mem.OUTBOX).glob("*.refused"))), 1)
+        (row,) = proposals.pending()["proposals"]
+        self.assertEqual((row["text"], row["refused"]), ("[shared] Refused later", "no"))
+        self.assertEqual(list((home() / mem.OUTBOX).glob("*")), [])
 
     def test_correct_and_withdraw(self):
         ident = self.save("Water on Mondays")["observe"][0]["record_id"]
