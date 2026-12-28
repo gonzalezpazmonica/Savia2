@@ -1,0 +1,383 @@
+"""Proposals: what Savia2 would save, correct or withdraw, waiting for the person to say yes.
+
+One file for each, with one fact. The yes belongs to the digest of what was shown: if anything
+changes, it no longer counts. Approving moves the file to the outbox, and rejecting deletes it.
+"""
+
+import contextlib
+import hmac
+import json
+import os
+
+from . import brains, memory, projects
+from . import transport as ct
+from .base import (
+    Damaged,
+    Refused,
+    Stop,
+    encode,
+    home,
+    lock,
+    need,
+    private,
+    read,
+    save,
+    sha,
+)
+
+FOLDER = "proposals"
+FIELDS = ("id", "date", "notes", "project", "memory", "operation", "kind", "retire")
+NEXT = (
+    "Nothing is saved yet. Show the person this exact text. If they say yes: "
+    "./savia memory approve ID --digest DIGEST. If not: ./savia memory reject ID."
+)
+
+
+def folder():
+    return private(home() / FOLDER)
+
+
+def place(ident):
+    return folder() / (ident + ".json")
+
+
+def stored():
+    """(proposals that can be read, names of those that cannot), oldest first."""
+    rows, damaged = [], []
+    for path in folder().glob("p-*.json"):
+        try:
+            rec = read(path, keys=FIELDS)
+            if rec:
+                rows.append(rec)
+        except Damaged:
+            damaged.append(path.stem)
+    return sorted(rows, key=lambda r: (r["date"], r["id"])), sorted(damaged)
+
+
+def queued():
+    """What was approved and the memory has not confirmed yet."""
+    for path in sorted(private(home() / memory.OUTBOX).glob("*.json")):
+        with contextlib.suppress(Stop, KeyError, TypeError, AttributeError):
+            entry = read(path)
+            if memory.approved(entry):
+                yield entry
+
+
+def draft(item, project, kind=None, retire=None):
+    """A proposal for one note, with the text exactly as it would be saved."""
+    rec = {
+        "date": memory.instant(),
+        "notes": [{k: v for k, v in item.items() if v is not None}] if item else [],
+        "project": project,
+        "memory": None,
+        "operation": "save" if retire is None else "correct" if item else "withdraw",
+        "kind": kind or (item or {}).get("kind"),
+        "retire": retire,
+    }
+    try:
+        rec["project"] = project or projects.active()
+        rec["memory"] = brains.current() if brains.table()["default"] else None
+    except Damaged:
+        # The configuration is broken, not the note. Where it belongs is settled later.
+        rec["project"] = project or os.environ.get("SAVIA2_PROJECT") or None
+        return {**rec, "folder": os.getcwd()}
+    return {**rec, "notes": memory.tag(rec["notes"], rec["project"])}
+
+
+def settled(rec):
+    """Give its project to what was said while the configuration was broken. Until then it has no
+    digest: nobody can approve a text that is not final.
+    """
+    try:
+        brains.table()
+        project = rec["project"] or projects.at(rec["folder"])
+    except Damaged:
+        return rec
+    rec = {k: v for k, v in rec.items() if k != "folder"}
+    return {**rec, "project": project, "notes": memory.tag(rec["notes"], project)}
+
+
+def same(a, b):
+    def what(r):
+        rows = [{k: v for k, v in n.items() if v is not None} for n in r["notes"]]
+        return [rows, *(r.get(k) for k in ("operation", "project", "retire"))]
+
+    return what(a) == what(b) and (a["memory"] == b["memory"] or None in (a["memory"], b["memory"]))
+
+
+def put(recs):
+    """Store what is new. Call it with the lock taken."""
+    out, known, sent = [], stored()[0], list(queued())
+    for rec in recs:
+        twin = next((r for r in known if same(r, rec)), None)
+        waits = None if twin else next((r for r in sent if same(r, rec)), None)
+        if twin is None and waits is None:
+            taken = {r["id"] for r in known + sent}
+            seed = sha(encode(rec))
+            ids = ("p-" + sha(f"{seed}{n}".encode())[:8] for n in range(1000))
+            rec["id"] = next(i for i in ids if i not in taken and not place(i).exists())
+            save(place(rec["id"]), rec)
+            known.append(rec)
+        out.append(twin or waits or rec)
+    return out
+
+
+def propose(notes, project=None, kind=None):
+    """One proposal for each note. All of them are valid, or none is stored."""
+    need(type(notes) is list and notes, "Give at least one note.")
+    for item in notes:
+        need(type(item) is dict and type(item.get("text")) is str, "Each note needs a text.")
+        need(item.get("kind") is None or item["kind"] in memory.KINDS, "Unknown kind of note.")
+    memory.normalize(memory.tag(notes, project))
+    recs = [draft(item, project, kind) for item in notes]
+    for rec in recs:
+        # Its final text, which carries the project.
+        memory.normalize(memory.tag(rec["notes"], rec["project"]))
+    gather()
+    with lock():
+        return answer(put(recs))
+
+
+def amend(notes, ident, version, reason):
+    """Propose to correct or withdraw a note. It is read now: the yes covers its text too."""
+    need(
+        type(version) is int and 1 <= version <= 2**53 - 1 and len(notes) <= 1,
+        "Use the version you read and at most one replacement.",
+    )
+    target = {"id": memory.rid(ident), "version": version}
+    target["reason"] = memory.text_field(reason, 1024)
+    cfg = ct.configuration()
+    need(not cfg["read_only"], "Read-only profile.")
+    row, w = memory.get(cfg, ident)
+    need(
+        row["text"] is not None and row["version"] == version and not w,
+        "Record withdrawn, with warnings or at an old version. Read it again.",
+    )
+    target["text"] = sha(row["text"].encode())
+    for item in notes:
+        need(type(item) is dict and type(item.get("text")) is str, "Each note needs a text.")
+        need(item.get("kind") is None or item["kind"] in memory.KINDS, "Unknown kind of note.")
+    rec = draft(notes[0] if notes else None, None, retire=target)
+    need("folder" not in rec, "The configuration is damaged. Run ./savia setup.")
+    memory.normalize(rec["notes"])
+    need(
+        not notes or rec["notes"][0]["text"] != row["text"],
+        "A correction must bring new content.",
+    )
+    gather()
+    with lock():
+        return answer(put([rec]), {ident: row["text"]})
+
+
+def answer(recs, texts=()):
+    return {"proposals": [shown(r, dict(texts)) for r in recs], "next": NEXT}
+
+
+def shown(rec, texts):
+    """What the person has to see. Without the whole text there is no digest to approve."""
+    out = {k: rec[k] for k in ("id", "operation", "project", "kind")}
+    out["since"] = rec["date"]
+    for note in rec["notes"]:
+        out.update(text=note["text"], source=note["source"])
+        out["date"] = memory.instant(note["date"]) if note.get("date") else rec["date"]
+    if rec.get("refused"):
+        out["refused"] = rec["refused"]
+    if rec.get("approved"):
+        return {**out, "approved": "It waits for the memory. It needs no other yes."}
+    if "folder" in rec:
+        return {**out, "blocked": "Its project is not known. Run ./savia setup."}
+    target = rec["retire"]
+    if target:
+        found = texts.get(target["id"])
+        out["reason"] = target["reason"]
+        out["replaces"] = {"id": target["id"], "version": target["version"], "text": found}
+        if found is None:
+            return {**out, "blocked": "The note it changes cannot be shown now."}
+    return {**out, "digest": memory.fingerprint(rec)}
+
+
+def waiting():
+    """For other modules: what waits for the person, never its text."""
+    gather()
+    keys = ("id", "date", "project", "kind", "operation")
+    return [{k: r[k] for k in keys} for r in stored()[0]]
+
+
+def pending():
+    """What waits for the person, since when, with its exact text and its digest."""
+    gather()
+    recs, damaged = stored()
+    rows, down = [], set()
+    for rec in recs:
+        texts, why = {}, None
+        target = rec["retire"]
+        if target and rec["memory"] not in down:
+            try:
+                with brains.using(rec["memory"] or brains.current()):
+                    found = memory.current(ct.configuration(), target)
+                texts[target["id"]] = found["text"]
+            except Refused as e:
+                why = str(e)
+            except Exception as e:  # one memory that fails must not hide the rest
+                down.add(rec["memory"])
+                why = memory.reason_of(e)
+        rows.append({**shown(rec, texts), **({"blocked": why} if why else {})})
+    out = {"proposals": rows}
+    if rows:
+        out["next"] = NEXT
+    sent = len(list(queued()))
+    if sent:
+        out["approved_and_waiting"] = sent
+    if damaged:
+        out["damaged"] = damaged
+    return out
+
+
+def approve(pairs):
+    """Save exactly what was shown. Every digest is checked before anything is written."""
+    need(
+        pairs and len({i for i, _ in pairs}) == len(pairs),
+        "Give each proposal once, with a digest.",
+    )
+    gather()
+    entries = []
+    with lock():
+        for ident, digest in pairs:
+            rec = find(ident)
+            need(
+                "folder" not in rec
+                and type(digest) is str
+                and hmac.compare_digest(memory.fingerprint(rec).encode(), digest.encode()),
+                f"{ident} is not what was approved. Show it again with ./savia memory pending.",
+            )
+            rec.pop("refused", None)
+            entries.append({**rec, "approved": digest})
+        for entry in entries:
+            # In the outbox first: cut here, the next call finishes the move.
+            save(memory.outbox(entry), entry)
+            place(entry["id"]).unlink()
+    rows, down = [], {}
+    for entry in entries:
+        row = down.get(entry["memory"]) or finish(entry)
+        if row.get("queued"):
+            down[entry["memory"]] = row
+        rows.append({"id": entry["id"], **row})
+    return {"verified": all(r["verified"] for r in rows), "approved": rows}
+
+
+def finish(entry):
+    path = memory.outbox(entry)
+    try:
+        out = memory.deliver(entry)
+    except Refused as e:
+        with lock():
+            if path.exists():
+                rec = {k: v for k, v in entry.items() if k != "approved"}
+                save(place(entry["id"]), {**rec, "refused": str(e)})
+                path.unlink()
+        return {"verified": False, "pending": True, "reason": str(e)}
+    except Exception as e:  # whatever fails now, what was approved is already safe
+        return {"verified": False, "queued": True, "reason": memory.reason_of(e)}
+    path.unlink(missing_ok=True)
+    return out
+
+
+def find(ident):
+    need(type(ident) is str and ident.startswith("p-") and ident[2:].isalnum(), "Invalid proposal.")
+    rec = read(place(ident), keys=FIELDS)
+    if rec is None:
+        sent = any(e["id"] == ident for e in queued())
+        need(not sent, f"{ident} was already approved. It waits for the memory.")
+        raise Stop(f"There is no proposal {ident}. See ./savia memory pending.")
+    return rec
+
+
+def reject(idents):
+    """Discard proposals. Their text leaves the profile."""
+    idents = [idents] if type(idents) is str else list(dict.fromkeys(idents))
+    gather()
+    with lock():
+        recs = [find(i) for i in idents]
+        for rec in recs:
+            place(rec["id"]).unlink()
+        erase([n["text"] for r in recs for n in r["notes"]])
+    return {"rejected": idents}
+
+
+def erase(texts):
+    """Outputs of earlier commands that ./savia brief kept with one of these texts."""
+    marks = [m.encode() for t in texts for m in (t, json.dumps(t, ensure_ascii=False)[1:-1])]
+    for path in private(home() / "outputs").glob("o-*.log"):
+        with contextlib.suppress(OSError):
+            if any(m in path.read_bytes() for m in marks):
+                path.unlink()
+
+
+def gather():
+    """Put in order what a cut or an earlier Savia2 left. Returns what there is to tell.
+
+    What waited in the outbox without a yes becomes a proposal, one for each note.
+    """
+    box, out = private(home() / memory.OUTBOX), {}
+    cut = [p for d in (box, folder()) for p in d.glob("tmp*")]
+    if not cut and not any(box.glob("*.json")) and not any(folder().glob("p-*.json")):
+        return out
+    with lock():
+        for path in cut:
+            # Both folders are written with the lock taken, so nobody is still writing this one.
+            path.unlink(missing_ok=True)
+        for rec in stored()[0]:
+            if "folder" in rec and "folder" not in settled(rec):
+                # Its digest exists from now on.
+                save(place(rec["id"]), settled(rec))
+        for path in sorted(box.glob("*.json")):
+            try:
+                entry = read(path, keys=("date", "notes", "project", "memory"))
+                if entry is None:
+                    continue
+                if memory.approved(entry):
+                    place(entry["id"]).unlink(missing_ok=True)
+                elif not trusted(entry):
+                    recs = put(unapproved(entry))
+                    path.unlink(missing_ok=True)
+                    out["proposed"] = out.get("proposed", 0) + len(recs)
+            except (Stop, KeyError, TypeError, ValueError, AttributeError, IndexError):
+                with contextlib.suppress(FileNotFoundError):
+                    path.rename(path.with_suffix(".damaged"))
+                out["damaged"] = path.name
+    return out
+
+
+def trusted(entry):
+    from . import kept  # which imports memory
+
+    return not entry.get("retire") and bool(entry["notes"]) and kept.vouched(entry)
+
+
+def unapproved(entry):
+    """The proposals of an entry that nobody approved, with their original date."""
+    if "operation" in entry:
+        return [{k: v for k, v in entry.items() if k != "approved"}]
+    recs = []
+    for item in entry["notes"]:
+        project = entry["project"]
+        rec = {
+            "date": memory.instant(entry["date"]),
+            "notes": [{k: v for k, v in item.items() if v is not None}],
+            "project": project,
+            "memory": entry["memory"],
+            "operation": "save",
+            "kind": item.get("kind"),
+            "retire": None,
+        }
+        if entry.get("folder"):
+            rec = settled({**rec, "folder": entry["folder"]})
+        else:
+            rec["notes"] = memory.tag(rec["notes"], project)
+        # Sent together, nobody knows whether they arrived. A single one leaves its receipt.
+        if len(entry["notes"]) > 1:
+            rec["attempted"] = True
+        memory.normalize(memory.tag(rec["notes"], project))
+        recs.append(rec)
+    need(recs, "Unexpected content.")
+    return recs

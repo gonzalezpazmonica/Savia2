@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
 
-from . import brains, brief, catalog, kept, memory, projects, ways
+from . import brains, brief, catalog, kept, memory, projects, proposals, ways
 from . import transport as ct
 from .base import (
     Damaged,
@@ -326,7 +326,7 @@ def review(ident, digest, reviewer, proofs, failure=None, tools=False):
 
 
 def lesson(job, failure):
-    """Each review leaves its outcome in memory, where the next choice of method will find it."""
+    """Each review proposes its outcome. Once approved, the next choice of method will find it."""
     cap, verdict = job["capability"], "failed" if failure else "passed"
     how = "without its guide" if job["free"] else f"{cap['version']} from {cap['origin']}"
     text = f"{cap['id']} ({how}) {verdict} review for: {job['goal'][:200]}"
@@ -334,7 +334,7 @@ def lesson(job, failure):
     tags = f" [method:{cap['id']}] [{verdict}]"
     with brains.using(job["memory"]):
         done = memory.learn(text, tags, "savia2:" + job["id"], job["project"])
-    return "saved" if done and done.get("verified") else "waiting" if done else "refused"
+    return {"state": "proposed", **done}
 
 
 def cancel(ident, reason):
@@ -406,6 +406,7 @@ def maintenance():
     ]
     return {
         "memory": status,
+        "proposed": len(proposals.waiting()),
         "waiting_to_be_saved": len(list(private(home() / memory.OUTBOX).glob("*.json"))),
         "local_operations": total,
         "unconfirmed": len(pending_ops),

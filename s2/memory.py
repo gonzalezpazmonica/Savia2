@@ -1,11 +1,12 @@
-"""Memory: what is saved and how it is confirmed.
+"""Memory: how what was approved is saved, and how it is confirmed.
 
-A note waits in a private outbox until the memory confirms it, and is then deleted from there.
-How it comes back is in recall.py and its copies are in copies.py. Both stay reachable from here.
+Nothing here writes a note on its own. It is proposed (proposals.py), the person approves that exact
+text, and then it waits in a private outbox until the memory confirms it. The one exception is the
+card of a tool, whose script the person already approved with `tool keep`. How it comes back is in recall.py and its copies are in copies.py. Both stay reachable from here.
 """
 
+import contextlib
 import hmac
-import os
 import re
 import secrets
 from datetime import datetime, timezone
@@ -161,22 +162,41 @@ def confirm(condition, why):
         raise Refused(why)
 
 
-def change(notes, ident=None, version=None, reason=None, reconcile=False, when=None, resume=False):
-    """One verified operation. `when` and `resume` belong to deliveries from the outbox."""
-    observations = normalize(notes)
+DIGITS = 16
+
+
+def fingerprint(entry):
+    """What a yes covers: everything that is saved and what it replaces, word for word."""
+    rows = [
+        [n["text"], n["source"], instant(n["date"] if n.get("date") else entry["date"])]
+        for n in entry["notes"]
+    ]
+    keys = ("operation", "project", "kind", "memory", "retire")
+    return sha(encode([rows, *(entry.get(k) for k in keys)]))[:DIGITS]
+
+
+def approved(entry):
+    return type(entry.get("approved")) is str and entry["approved"] == fingerprint(entry)
+
+
+def apply(entry):
+    """One verified operation, only with the yes of the person to these very words.
+
+    Asked again with an unknown result, it recovers the same operation instead of repeating it.
+    """
+    from . import kept  # which builds on this module
+
+    # Checked on what is about to be written, not on what was seen earlier.
+    card = not approved(entry)
+    need(not card or kept.vouched(entry), "Nobody approved this. See ./savia memory pending.")
+    observations = normalize(entry["notes"])
+    target = entry.get("retire")
     retire = []
-    if ident is not None:
-        need(
-            type(version) is int and 1 <= version <= 2**53 - 1 and len(observations) <= 1,
-            "Use the version you read and at most one replacement.",
-        )
-        retire = [
-            {
-                "record_id": rid(ident),
-                "expected_version": version,
-                "reason": text_field(reason, 1024),
-            }
-        ]
+    if target:
+        ident, version = rid(target["id"]), target["version"]
+        need(len(observations) <= 1, "Use at most one replacement.")
+        reason = text_field(target["reason"], 1024)
+        retire = [{"record_id": ident, "expected_version": version, "reason": reason}]
     need(observations or retire, "Empty operation.")
     with lock():
         cfg = ct.configuration()
@@ -191,45 +211,37 @@ def change(notes, ident=None, version=None, reason=None, reconcile=False, when=N
         except Damaged:
             path.rename(path.with_suffix(".damaged"))
             prev = None
-        reconcile = reconcile or (resume and prev is not None)
-        if prev is None:
-            need(not reconcile, "There is no identical operation to reconcile in this destination.")
-            prev = {"operation": op, "date": when or instant(), "state": "pending"}
-        elif prev["state"] != "verified":
-            need(
-                reconcile,
-                "Earlier operation unconfirmed. Check the destination and repeat it exactly with --reconcile.",
-            )
+        again = prev is not None
+        if not again:
+            prev = {"operation": op, "date": entry["date"], "state": "pending"}
         body = {"schema_version": 1, "observe": [], "retire": []}
         for kind, items in (("observe", observations), ("retire", retire)):
-            for idx, entry in enumerate(items):
-                data = dict(entry, idempotency_key="s2-" + digest([op, kind, idx]))
+            for idx, item in enumerate(items):
+                data = dict(item, idempotency_key="s2-" + digest([op, kind, idx]))
                 if kind == "observe" and data["observed_at"] is None:
                     data["observed_at"] = prev["date"]
                 body[kind].append(data)
         cached = "receipt" in prev
         if not cached:
-            if ident and not reconcile:
-                old, w = get(cfg, ident)
+            if target:
+                old = current(cfg, target, observations, again)
                 need(
-                    old["text"] is not None and old["version"] == version and not w,
-                    "Record withdrawn, with warnings or at an old version. Read it again.",
-                )
-                need(
-                    not observations or old["text"] != observations[0]["text"],
-                    "A correction must bring new content.",
+                    not card or old["text"] is None or kept.card_of(old["text"]),
+                    "Only the card of a tool changes without a proposal.",
                 )
                 # Once withdrawn the text is gone, and a second try still has to know the tool.
-                from . import kept  # which builds on this module
-
-                card = None if observations else kept.card_of(old["text"])
-                if card:
-                    prev["tool"] = {**card, "since": old["observed_at"]}
+                tool = kept.card_of(old["text"]) if old["text"] and not observations else None
+                if tool:
+                    prev["tool"] = {**tool, "since": old["observed_at"]}
+            elif entry.get("attempted") and not again:
+                found = arrived(cfg, body["observe"][0])
+                if found:
+                    return {"verified": True, "already_recorded": True, "observe": [found]}
             save(path, prev)
             try:
                 result, w = ct.invoke(cfg, "batch", body)
             except Refused:
-                # Nothing was applied, so there is nothing to reconcile.
+                # Nothing was applied, so there is nothing to recover.
                 path.unlink(missing_ok=True)
                 raise
             except Stop as exc:
@@ -257,12 +269,44 @@ def change(notes, ident=None, version=None, reason=None, reconcile=False, when=N
         }
     if gone:
         # Outside the lock, which cannot be taken twice.
-        from . import kept  # which builds on this module
-
         aside = kept.cancel(gone, gone["since"], where)
         if aside:
             out["set_aside"] = aside
     return out
+
+
+def current(cfg, target, observations=(), again=False):
+    """The note to correct or withdraw, if it is still the one that was shown."""
+    try:
+        old, w = get(cfg, target["id"])
+    except Stop as e:
+        # Gone from a dome. Waiting for it would hold back everything else.
+        confirm("no such note" not in str(e), "The note is no longer there. Propose it again.")
+        raise
+    if old["text"] is None:
+        # On a second try, the first one may have withdrawn it.
+        confirm(again, "The note was already withdrawn. Read it again.")
+        return old
+    confirm(
+        old["version"] == target["version"]
+        and sha(old["text"].encode()) == target["text"]
+        and (again or not w),
+        "The note has changed since it was shown. Read it and propose it again.",
+    )
+    confirm(
+        not observations or old["text"] != observations[0]["text"],
+        "A correction must bring new content.",
+    )
+    return old
+
+
+def arrived(cfg, item):
+    """A note of a batch that an earlier Savia2 sent without learning whether it arrived."""
+    asked = [("search", item["text"].splitlines()[0][:200])]
+    for row in ct.recall(cfg, asked, 20)["records"]:
+        if all(row[k] == item[k] for k in ("text", "source_ref", "observed_at")):
+            return {"record_id": row["record_id"], "version": row["version"], "state": "active"}
+    return None
 
 
 def history(limit=10):
@@ -285,31 +329,45 @@ def label(text, kind=None, project=None, extra=""):
 
 
 def remember(notes, project=None):
-    """Save for good. If the memory cannot take it now, it waits here and is delivered later."""
-    need(type(notes) is list and notes, "Give at least one note.")
-    for item in notes:
-        need(type(item) is dict and type(item.get("text")) is str, "Each note needs a text.")
-        need(item.get("kind") is None or item["kind"] in KINDS, "Unknown kind of note.")
-    normalize(tag(notes, project))
-    entry = {"date": instant(), "notes": notes, "project": project, "memory": None}
-    try:
-        entry["project"] = project or projects.active()
-        entry["memory"] = brains.current() if brains.table()["default"] else None
-    except Damaged:
-        # The configuration is broken, not the note. Where it belongs is settled on delivery.
-        entry["folder"] = os.getcwd()
-    path = home() / OUTBOX / f"{entry['date'].replace(':', '')}-{sha(encode(notes))[:16]}.json"
-    save(path, entry)
+    """Propose one note for each item. Nothing is saved until the person approves it."""
+    from . import proposals  # which builds on this module
+
+    return proposals.propose(notes, project)
+
+
+def change(notes, ident, version, reason):
+    """Propose to correct a note, or to withdraw it if there is no new text."""
+    from . import proposals  # which builds on this module
+
+    return proposals.amend(notes, ident, version, reason)
+
+
+def outbox(entry):
+    """The file where an operation waits. An approved proposal keeps its number in the name."""
+    stem = entry.get("id") or sha(encode(entry["notes"]))[:16]
+    return home() / OUTBOX / f"{entry['date'].replace(':', '')}-{stem}.json"
+
+
+def keep_card(note, project=None):
+    """Save the card of a tool. If the memory cannot take it now, it waits and is delivered later."""
+    entry = {"date": instant(), "notes": [note], "project": project or projects.active()}
+    entry["memory"] = brains.current() if brains.table()["default"] else None
+    path = outbox(entry)
+    with lock():
+        save(path, entry)
     try:
         out = deliver(entry)
     except Refused:
         path.unlink(missing_ok=True)
         raise
-    except Exception as e:  # whatever fails now, the note is already safe
-        reason = str(e) if isinstance(e, Stop) else "The memory did not answer."
-        return {"verified": False, "queued": True, "reason": reason, "notes": len(notes)}
+    except Exception as e:  # whatever fails now, the card is already safe
+        return {"verified": False, "queued": True, "reason": reason_of(e)}
     path.unlink(missing_ok=True)
     return out
+
+
+def reason_of(e):
+    return str(e) if isinstance(e, Stop) else "The memory did not answer."
 
 
 def tag(notes, project):
@@ -324,20 +382,27 @@ def tag(notes, project):
 
 
 def deliver(entry):
-    project = entry["project"]
-    if entry.get("folder"):
-        project = projects.at(entry["folder"])
-    brain = entry["memory"] or projects.memory_of(project) or brains.table()["default"]
+    brain = entry["memory"] or projects.memory_of(entry["project"]) or brains.table()["default"]
     need(brain, "No memory chosen yet. Run ./savia setup.")
     with brains.using(brain):
-        return change(tag(entry["notes"], project), when=entry["date"], resume=True)
+        return apply(entry)
+
+
+def withdraws(path):
+    """A withdrawal goes first: it may stop another note that waits to say the same again."""
+    with contextlib.suppress(Stop, AttributeError):
+        return read(path).get("operation") == "withdraw"
+    return False
 
 
 def flush(limit=20):
-    """Deliver what was waiting, oldest first. One attempt per memory."""
+    """Deliver what was approved and still waits, oldest first. One attempt per memory."""
+    from . import proposals  # which builds on this module
+
+    found = proposals.gather()
     folder = private(home() / OUTBOX)
-    waiting = sorted(folder.glob("*.json"))
-    out = {"delivered": 0, "waiting": len(waiting)}
+    waiting = sorted(folder.glob("*.json"), key=lambda p: (not withdraws(p), p.name))
+    out = {"delivered": 0, "waiting": len(waiting), **found}
     down = set()
     for path in waiting[:limit]:
         try:
@@ -346,30 +411,31 @@ def flush(limit=20):
             path.rename(path.with_suffix(".damaged"))
             out["damaged"] = path.name
             continue
-        if entry["memory"] in down:
+        if entry is None or entry["memory"] in down:
+            # Delivered meanwhile by another session, or its memory does not answer.
             continue
         try:
             deliver(entry)
-            path.unlink()
+            path.unlink(missing_ok=True)
             out["delivered"] += 1
         except Refused as e:
             # Kept aside, never deleted: a person decides.
-            path.rename(path.with_suffix(".refused"))
+            with contextlib.suppress(FileNotFoundError):
+                path.rename(path.with_suffix(".refused"))
             out["refused"] = str(e)
         except Exception as e:
             down.add(entry["memory"])
-            out["reason"] = str(e) if isinstance(e, Stop) else "The memory did not answer."
+            out["reason"] = reason_of(e)
         out["waiting"] = len(list(folder.glob("*.json")))
     return out
 
 
 def learn(text, extra, source, project=None):
     """What the harness itself observes: outcomes of methods and changes in their use."""
-    try:
-        note = label(text, None, project or projects.active(), extra)
-        return remember([{"text": note, "source": source}], project)
-    except Refused:
-        return None
+    from . import proposals  # which builds on this module
+
+    note = label(text, None, project or projects.active(), extra)
+    return proposals.propose([{"text": note, "source": source}], project, kind="lesson")
 
 
 space = ct.space

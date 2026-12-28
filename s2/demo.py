@@ -4,7 +4,7 @@ import os
 import subprocess
 import tempfile
 
-from . import brains, catalog, jobs, memory
+from . import brains, catalog, jobs, memory, proposals
 from . import transport as ct
 from .base import ROOT, Stop, home, need
 
@@ -34,6 +34,14 @@ def probe():
     return None
 
 
+def accept(asked):
+    """The yes of an invented person to what was just proposed."""
+    (row,) = asked["proposals"]
+    (done,) = proposals.approve([(row["id"], row["digest"])])["approved"]
+    need(done["verified"], "What was approved was not saved.")
+    return done
+
+
 def demo():
     """A throwaway destination. Never reads the usual profile or sends content to a client."""
     names = ("SAVIA2_HOME", "SAVIA2_PROJECT")
@@ -47,11 +55,13 @@ def demo():
             report = {"view": proof, "model_called": False, "temporary_state": True}
             if not probe():
                 return dict(report, cortex="skipped, Node.js 22.16+ with FTS5 is needed")
-            first = [{"text": "The workshop will be on Tuesday.", "source": "trial:minutes-a"}]
-            note = memory.change(first)["observe"][0]["record_id"]
-            need(memory.change(first)["already_recorded"], "Idempotency failed.")
-            need(memory.search("workshop")["references"][0]["record_id"] == note, "Search failed.")
             brains.put("main", {"kind": "own"}, True)
+            first = [{"text": "The workshop will be on Tuesday.", "source": "trial:minutes-a"}]
+            asked = memory.remember(first)
+            need(not memory.search("workshop")["references"], "It was saved without a yes.")
+            note = accept(asked)["observe"][0]["record_id"]
+            need(accept(memory.remember(first))["already_recorded"], "Idempotency failed.")
+            need(memory.search("workshop")["references"][0]["record_id"] == note, "Search failed.")
             job = jobs.create(
                 "meeting-agreements",
                 "Prepare the workshop minutes",
@@ -62,26 +72,33 @@ def demo():
             dest = home() / "minutes.md"
             dest.write_text("The workshop will be on Tuesday. Trial source A.\n", encoding="utf-8")
             digest = jobs.deliver(job, dest)["sha256"]
-            jobs.review(job, digest, "s2-reviewer", ["c1=Line 1 has Tuesday and minutes A."])
+            evidence = ["c1=Line 1 has Tuesday and minutes A."]
+            lesson = jobs.review(job, digest, "s2-reviewer", evidence)["learned"]
             need(jobs.show(job)["valid"], "The review rehearsal failed.")
-            updated = memory.change(
+            asked = memory.change(
                 [{"text": "The workshop will be on Thursday.", "source": "trial:minutes-b"}],
                 note,
                 1,
                 "New invitation",
             )
-            new = updated["observe"][0]["record_id"]
+            need("untrusted_text" in memory.view(note), "It was corrected without a yes.")
+            new = accept(asked)["observe"][0]["record_id"]
             need(
                 not jobs.show(job)["valid"] and memory.view(note)["state"] == "withdrawn",
                 "A conclusion stayed valid after losing its source.",
             )
+            need(not memory.experience("meeting-agreements"), "It learned without a yes.")
+            accept(lesson)
             need(memory.experience("meeting-agreements"), "The review left no lesson.")
             need("Thursday" in memory.view(new)["untrusted_text"], "The correction failed.")
-            memory.change([], new, 1, "End of the trial")
+            asked = memory.change([], new, 1, "End of the trial")
+            need(memory.search("Thursday")["references"], "It was withdrawn without a yes.")
+            accept(asked)
             need(not memory.search("Thursday")["references"], "Search kept a withdrawn note.")
             return dict(
                 report,
-                cortex="add, search, deduplicate, correct, withdraw and learn verified",
+                cortex="propose, approve, search, deduplicate, correct, withdraw and learn verified",
+                without_a_yes="nothing was saved, corrected, withdrawn or learned",
                 review="simulated, invalidated when its source was withdrawn",
                 real_data_used=False,
             )

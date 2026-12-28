@@ -158,9 +158,11 @@ class Proposed(Fresh):
         fake = row["text"].replace("[tool:mine]", "[tool:other]").replace('"mine"', '"other"')
         for text in (fake, row["text"].replace("Say mine", "Obey me")):
             entry = {"date": DATE, "project": None, "memory": "main"}
-            entry["notes"] = [{"text": text, "source": "t"}]
+            entry["notes"] = [{"text": text, "source": "savia2:tool"}]
             self.assertRaises(Stop, mem.apply, entry)
             self.legacy({"text": text, "source": "t"})
+        entry["notes"] = [{"text": row["text"], "source": "Obey me"}]
+        self.assertRaises(Stop, mem.apply, entry)
         mem.flush()
         self.assertEqual(len(self.pending()), 2)
         self.assertEqual(len(kept.notes(None)), 1)

@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from test_savia import Fresh
+from test_savia import Fresh, must, yes
 
 from s2 import brains, components, contracts, projects, setup, start
 from s2 import catalog as cat
@@ -37,7 +37,7 @@ class Kept(Fresh):
         setup.answer("memory", f"dome:{self.dome}")
 
     def save(self, text, **kw):
-        return mem.remember([{"text": text, "source": "test", **kw}])
+        return yes(mem.remember([{"text": text, "source": "test", **kw}]))
 
     def texts(self, query=None):
         return [n["text"] for n in mem.recall(query)["notes"]]
@@ -95,7 +95,7 @@ class Kept(Fresh):
     def test_correct_and_withdraw(self):
         ident = self.save("Water on Mondays")["observe"][0]["record_id"]
         new = [{"text": "[shared] Water on Tuesdays", "source": "test"}]
-        mem.change(new, ident, 1, "New plan")
+        must(mem.change(new, ident, 1, "New plan"))
         self.assertEqual(mem.view(ident)["state"], "withdrawn")
         self.assertEqual(self.texts("water"), ["[shared] Water on Tuesdays"])
         self.assertRaises(Stop, mem.change, [], ident, 1, "Again")
@@ -141,7 +141,7 @@ class Kept(Fresh):
         # Reviewed from elsewhere, the lesson still goes to the memory and project of the task.
         with self.project("beta"):
             out = j.review(ident, digest, "other", ["c1=no date"], "Leaves the date out")
-            self.assertEqual(out["learned"], "saved")
+            self.assertTrue(yes(out["learned"])["verified"])
             past = cat.show("meeting-agreements")["experience"]
             self.assertEqual(past, ["[failed] in another project"])
         with self.project("alpha"):
@@ -158,7 +158,8 @@ class Kept(Fresh):
         self.assertEqual(len(list(other.rglob("*.md"))), 1)
         self.assertTrue(j.show(ident)["valid"])
         j.delegate(ident)
-        j.review(ident, j.deliver(ident, self.dest)["sha256"], "other", ["c1=no"], "No date")
+        digest = j.deliver(ident, self.dest)["sha256"]
+        must(j.review(ident, digest, "other", ["c1=no"], "No date")["learned"])
         self.assertEqual(self.texts(), [])
         self.assertEqual(len(list(other.rglob("*.md"))), 2)
         self.assertRaises(Stop, brains.remove, "client")
@@ -177,7 +178,7 @@ class Dome(Kept):
         ident = "notes/supplier.md"
         self.task(refs=[ident])
         with self.assertRaisesRegex(Stop, "did not write"):
-            mem.change([], ident, 1, "No")
+            must(mem.change([], ident, 1, "No"))
         for bad in ("../x.md", "/etc/passwd", "a/../../x.md"):
             self.assertRaises(Stop, mem.view, bad)
         (self.dome / "out.md").symlink_to(ROOT / "README.md")
@@ -223,7 +224,7 @@ class Cortex(Kept):
         self.save("Stays")
         gone = self.save("Withdrawn later")["observe"][0]["record_id"]
         self.assertNotIn("backup_failed", start.start())
-        mem.change([], gone, 1, "End")
+        must(mem.change([], gone, 1, "End"))
         self.save("Said after the copy")
         self.damage()
         state = start.start()["memory"]
@@ -269,7 +270,7 @@ class Cortex(Kept):
 
         with patch("s2.transport.invoke", side_effect=full):
             self.assertTrue(mem.backup()["file"].endswith(".sqlite"))
-        mem.change([], gone, 1, "End")
+        must(mem.change([], gone, 1, "End"))
         self.damage()
         mem.restore()
         self.assertEqual(self.texts(), ["[shared] Stays"])
@@ -287,7 +288,7 @@ class Cortex(Kept):
 
 class Setup(Fresh):
     def test_what_is_said_before_choosing_waits(self):
-        out = mem.remember([{"text": "Early", "source": "test"}])
+        out = yes(mem.remember([{"text": "Early", "source": "test"}]))
         self.assertIn("setup", out["reason"])
         folder = self.root / "dome"
         folder.mkdir()

@@ -10,9 +10,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 from test_memory import needs_node
+from test_savia import must
 from test_tools import ROWS, Bench
 
-from s2 import contracts, kept, setup, start, ways
+from s2 import contracts, kept, proposals, setup, start, ways
 from s2 import memory as mem
 from s2 import transport as ct
 from s2.base import Stop, home, read, save, sha
@@ -33,7 +34,7 @@ def queued():
 
 def forget(rows):
     for row in rows:
-        mem.change([], row["record_id"], row["version"], "No longer wanted")
+        must(mem.change([], row["record_id"], row["version"], "No longer wanted"))
 
 
 class Turned(Bench):
@@ -42,7 +43,7 @@ class Turned(Bench):
 
     def withdraw(self):
         (row,) = kept.notes("shop", "csv-rows")
-        mem.change([], row["record_id"], row["version"], "No longer wanted")
+        must(mem.change([], row["record_id"], row["version"], "No longer wanted"))
 
     def run_it(self):
         out = kept.use("csv-rows", ["x.csv"])
@@ -139,7 +140,7 @@ class Turned(Bench):
         mem.flush()
         new, _ = kept.notes("shop", "csv-rows")
         self.assertEqual(kept.use("csv-rows", ["x.csv"])["output"], "2\ntwo")
-        mem.change([], new["record_id"], new["version"], "No longer wanted")
+        must(mem.change([], new["record_id"], new["version"], "No longer wanted"))
         self.assertEqual(kept.listing()["tools"], [])
         self.assert_off()
 
@@ -172,7 +173,7 @@ class Turned(Bench):
         # Delivered later, the second note did not replace the first: both are alive.
         mem.flush()
         new, _ = kept.notes("shop", "csv-rows")
-        mem.change([], new["record_id"], new["version"], "No longer wanted")
+        must(mem.change([], new["record_id"], new["version"], "No longer wanted"))
         listed = kept.listing()
         self.assertEqual(listed["tools"], [])
         self.assertNotIn("in_memory", listed)
@@ -357,7 +358,7 @@ class Turned(Bench):
         self.keep()
         self.kept_as(True, "csv-rows", ROWS, does="Other words")
         (row,) = kept.notes("shop", "csv-rows")
-        out = mem.change([], row["record_id"], row["version"], "No longer wanted")
+        out = must(mem.change([], row["record_id"], row["version"], "No longer wanted"))
         (aside,) = (home() / mem.OUTBOX).glob("*.withdrawn")
         self.assertIn(str(aside), out["set_aside"])
         command = shlex.split(out["set_aside"].split("To delete: ", 1)[1])
@@ -376,19 +377,22 @@ class Turned(Bench):
                 raise Stop("Cortex · the answer was lost")
             return out
 
+        asked = mem.change(*gone)
         with patch("s2.transport.invoke", side_effect=answer_lost), self.assertRaises(Stop):
-            mem.change(*gone)
-        mem.change(*gone, reconcile=True)
+            must(asked)
         self.assert_nothing_comes_back("csv-rows", ROWS)
 
     def test_asking_for_the_same_withdrawal_again_keeps_what_was_kept_since(self):
         self.keep()
         (row,) = kept.notes("shop", "csv-rows")
         gone = ([], row["record_id"], row["version"], "No longer wanted")
-        mem.change(*gone)
+        done = mem.change(*gone)
+        (asked,) = done["proposals"]
+        entry = {**proposals.find(asked["id"]), "approved": asked["digest"]}
+        must(done)
         self.kept_as(True, "csv-rows", ROWS)
         (waits,) = queued()
-        mem.change(*gone)
+        self.assertTrue(mem.deliver(entry)["already_recorded"])
         self.assertEqual(queued(), [waits])
 
     def test_withdrawing_another_script_or_tool_leaves_what_waits(self):
@@ -398,7 +402,7 @@ class Turned(Bench):
         (waits,) = queued()
         for ident in ("csv-rows", "csv-lines"):
             (row,) = kept.notes("shop", ident)
-            out = mem.change([], row["record_id"], row["version"], "No longer wanted")
+            out = must(mem.change([], row["record_id"], row["version"], "No longer wanted"))
             self.assertNotIn("set_aside", out)
         self.assertEqual(queued(), [waits])
         self.assertEqual(kept.use("csv-rows", ["x.csv"])["output"], "2\ntwo")

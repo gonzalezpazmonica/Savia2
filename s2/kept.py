@@ -492,10 +492,33 @@ def remember(rec, date):
         if old and old[0]["text"] == note["text"]:
             return {"verified": True, "id": old[0]["record_id"]}
         if old:
-            return memory.change([note], old[0]["record_id"], old[0]["version"], "Newer edition")
+            return memory.apply(operation(old[0], "Newer edition", note))
     except (Stop, OSError, ValueError, subprocess.TimeoutExpired):
         pass  # the outbox takes care of it
-    return memory.remember([note], project)
+    return memory.keep_card(note, project)
+
+
+def operation(row, reason, note=None):
+    """Replace or withdraw a card that was just read."""
+    target = {"id": row["record_id"], "version": row["version"], "reason": reason}
+    target["text"] = sha(row["text"].encode())
+    return {"date": memory.instant(), "notes": [note] if note else [], "retire": target}
+
+
+def vouched(entry):
+    """Whether an operation needs no proposal: it saves the card of a tool that was approved with
+    its script and is kept here, or withdraws a note, which has to be a card as well.
+    """
+    if not entry["notes"]:
+        return bool(entry.get("retire"))
+    with contextlib.suppress(Stop, OSError, ValueError, KeyError, IndexError, TypeError):
+        (note,) = entry["notes"]
+        found = card_of(note["text"])
+        said = {**json.loads(note["text"].split("\n", 1)[1]), "project": found["project"]}
+        here = load(folder(found["project"]) / (found["name"] + ".json"))
+        whole = {k: note[k] for k in ("text", "source")} == draft(said)
+        return whole and all(here[k] == said[k] for k in FIELDS)
+    return False
 
 
 # What a memory can fail with while it does not answer.
@@ -785,7 +808,7 @@ def drop(ident, reason):
         out["set_aside"] = set_aside("What waited for the memory", aside)
     try:
         for row in notes(rec["project"], ident):
-            memory.change([], row["record_id"], row["version"], reason)
+            memory.apply(operation(row, reason))
     except (Stop, OSError, ValueError, subprocess.TimeoutExpired):
         return {**out, "in_memory": "still there. Withdraw it when the memory answers."}
     return out
