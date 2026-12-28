@@ -628,12 +628,22 @@ def listing():
     return out
 
 
+def unsend(project, ident):
+    """Set aside the notes of a tool that still wait, so they never reach the memory."""
+    asked = mark(project, ident + "]")
+    for path in (home() / memory.OUTBOX).glob("*.json"):
+        with contextlib.suppress(Stop, KeyError, IndexError, TypeError, AttributeError):
+            if read(path)["notes"][0]["text"].startswith(asked):
+                path.rename(path.with_suffix(".dropped"))
+
+
 def drop(ident, reason):
     project = projects.active()
     line(reason, 300)
     rec = find(ident, project)
     with lock():
         (folder(rec["project"]) / (ident + ".json")).unlink()
+        unsend(rec["project"], ident)
     try:
         for row in notes(rec["project"], ident):
             memory.change([], row["record_id"], row["version"], reason)
