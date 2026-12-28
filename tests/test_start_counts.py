@@ -2,6 +2,7 @@
 
 import io
 import os
+import shutil
 import unittest
 from contextlib import redirect_stdout
 from unittest.mock import patch
@@ -9,10 +10,10 @@ from unittest.mock import patch
 from test_savia import Fresh
 
 from s2 import catalog as cat
+from s2 import contracts, projects, setup, start
 from s2 import memory as mem
-from s2 import projects, setup, start
 from s2 import transport as ct
-from s2.base import encode, home
+from s2.base import Stop, encode, home
 
 
 class Counts(Fresh):
@@ -202,6 +203,38 @@ class CountsOverCortex(Counts):
     def test_exactly_the_window_is_exact(self):
         self.put([f"Numbered rule {i}" for i in range(50)])
         self.assertEqual(self.said()["counts"]["decision"]["total"], 50)
+
+    def edition(self, old, new):
+        """A copy of the built-in Cortex with one thing changed inside."""
+        repo = self.root / "edition"
+        shutil.copytree(ct.ENGINE, repo)
+        store = repo / "src/store.ts"
+        source = store.read_text()
+        self.assertIn(old, source)
+        store.write_text(source.replace(old, new))
+        return repo
+
+    def without_the_flag(self):
+        return self.edition(", truncated: rows.length > limit};", "};")
+
+    def test_an_edition_that_does_not_say_what_it_left_out_still_gives_memory(self):
+        self.put([f"Numbered rule {i}" for i in range(60)])
+        self.put(["Water the fern"], kind="fact")
+        engine = {"repo": str(self.without_the_flag()), "mcp": False}
+        with patch("s2.transport.engine", return_value=engine):
+            out = self.said()
+        self.assertEqual(out["state"], "available")
+        # A full window may hide more. One that is not full does not.
+        self.assertEqual(out["counts"]["decision"]["total"], "at least 50")
+        self.assertEqual(out["counts"]["fact"]["total"], 1)
+
+    def test_the_rehearsal_asks_whether_hits_were_left_out(self):
+        self.assertFalse(contracts.cortex(ct.ENGINE)["mcp"])
+        self.assertRaises(Stop, contracts.cortex, self.without_the_flag())
+
+    def test_the_rehearsal_asks_for_the_window_of_the_start(self):
+        repo = self.edition("integer(data.limit, 1, 50)", "integer(data.limit, 1, 20)")
+        self.assertRaises(Stop, contracts.cortex, repo)
 
 
 if __name__ == "__main__":
