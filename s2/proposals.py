@@ -149,10 +149,11 @@ def put(recs):
     return out
 
 
-def room(text):
-    """A yes that nobody checked is written beside the source, or the reason of a withdrawal."""
-    size = len(text.strip().encode()) + len(consent.SUFFIX.encode())
-    need(size <= 1024, "The source or the reason is too long.")
+def room(notes):
+    """A yes that nobody checked is written beside the source."""
+    for item in notes:
+        size = len(item["source"].strip().encode()) + len(consent.SUFFIX.encode())
+        need(size <= 1024, "The source is too long.")
 
 
 def propose(notes, project=None, kind=None):
@@ -166,7 +167,7 @@ def propose(notes, project=None, kind=None):
     for rec in recs:
         # Its final text, which carries the project.
         memory.normalize(memory.tag(rec["notes"], rec["project"]))
-        room(rec["notes"][0]["source"])
+        room(rec["notes"])
     gather()
     with lock():
         return answer(put(recs))
@@ -194,7 +195,7 @@ def amend(notes, ident, version, reason):
     rec = draft(notes[0] if notes else None, None, retire=target)
     need("folder" not in rec, "The configuration is damaged. Run ./savia setup.")
     memory.normalize(rec["notes"])
-    room(rec["notes"][0]["source"] if notes else target["reason"])
+    room(rec["notes"])
     need(
         not notes or rec["notes"][0]["text"] != row["text"],
         "A correction must bring new content.",

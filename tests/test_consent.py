@@ -322,7 +322,7 @@ class Declared(Asked):
         out = self.cli("memory", "save", "--source", "x" * 1020, raw=b"The gate", rc=2)
         self.assertIn("source", out["error"])
 
-    def test_a_withdrawal_says_it_too(self):
+    def test_a_withdrawal_says_it_in_the_output(self):
         out = self.approve(self.propose("The gate is green"))
         ident = out["approved"][0]["observe"][0]["record_id"]
         change = ("--version", "1", "--reason", "Old")

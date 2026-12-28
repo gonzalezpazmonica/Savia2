@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from s2 import brains, proposals, start
+from s2 import brains, consent, proposals, start
 from s2 import catalog as cat
 from s2 import jobs as j
 from s2 import memory as mem
@@ -270,7 +270,9 @@ class Cortex(Fresh):
         self.assertFalse(mem.search("friday")["references"])
         done = mem.change(new, key, 1, "Change")
         (asked,) = done["proposals"]
-        entry = {**proposals.find(asked["id"]), "approved": asked["digest"]}
+        # As it is delivered here, where no hook checks the yes.
+        entry = consent.declared(proposals.find(asked["id"]))
+        entry["approved"] = mem.fingerprint(entry)
         changed = must(done)
         self.assertTrue(changed["verified"])
         self.assertIn(ident, j.maintenance()["review"])

@@ -68,26 +68,18 @@ def spend(pairs):
 
 
 def declared(rec):
-    """The same operation, saying that nobody checked the yes."""
-
-    def mark(s):
-        return s.removesuffix(SUFFIX) + SUFFIX
-
+    """The same operation, whose note says that nobody checked the yes. A withdrawal has no note."""
     if rec.get("attempted"):
         # It may be in the memory already, and is only recognised by its original source.
         return rec
-    if rec["notes"]:
-        return {**rec, "notes": [{**n, "source": mark(n["source"])} for n in rec["notes"]]}
-    return {**rec, "retire": {**rec["retire"], "reason": mark(rec["retire"]["reason"])}}
+    rec = plain(rec)
+    return {**rec, "notes": [{**n, "source": n["source"] + SUFFIX} for n in rec["notes"]]}
 
 
 def plain(rec):
     """What was proposed, without that mark."""
-    out = {**rec}
-    out["notes"] = [{**n, "source": n["source"].removesuffix(SUFFIX)} for n in rec["notes"]]
-    if rec.get("retire"):
-        out["retire"] = {**rec["retire"], "reason": rec["retire"]["reason"].removesuffix(SUFFIX)}
-    return out
+    rows = [{**n, "source": n["source"].removesuffix(SUFFIX)} for n in rec["notes"]]
+    return {**rec, "notes": rows}
 
 
 def shows(question, rec):
