@@ -236,6 +236,26 @@ class CountsOverCortex(Counts):
         repo = self.edition("integer(data.limit, 1, 50)", "integer(data.limit, 1, 20)")
         self.assertRaises(Stop, contracts.cortex, repo)
 
+    def test_large_notes_do_not_leave_the_start_without_memory(self):
+        # A hundred notes near the size limit, twice as long once escaped: over 12 MiB if read whole.
+        big = "\\" * 64000
+        self.put([f"Norm {i} {big}" for i in range(50)])
+        self.put([f"Fact {i} {big}" for i in range(50)], kind="fact")
+        out = self.said()
+        self.assertEqual(out["state"], "available", out.get("reason"))
+        for note in out["notes"]:
+            self.assertLessEqual(len(note["text"]), 300)
+            self.assertGreater(note["length"], 64000)
+
+    def test_a_cut_note_keeps_whole_characters_and_its_length(self):
+        text = "\U0001f33f" * 400
+        self.put([text], kind="fact")
+        for out in (self.said(), mem.recall(), mem.recall("[fact]")):
+            note = out["notes"][0]
+            whole = "[shared] [fact] " + text
+            self.assertEqual(note["text"], whole[: len(note["text"])])
+            self.assertEqual(note["length"], len(whole))
+
 
 if __name__ == "__main__":
     unittest.main()
