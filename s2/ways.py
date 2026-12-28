@@ -198,7 +198,7 @@ def known(intent):
     return [{"id": n["id"], "text": n["text"][:200]} for n in rows if "[tool:" not in n["text"]][:3]
 
 
-def how(intent):
+def how(intent, said=None):
     """Every way in reach, cheapest first. No model takes part."""
     intent = line(intent, 300)
     asked, project = terms(intent), projects.active()
@@ -216,7 +216,9 @@ def how(intent):
     out["programs"] = programs(asked)[:3]
     if not any(out.get(k) for k in ("tools", "recover", "catalogue", "programs")):
         # Search by meaning takes longer, so it is the last thing tried.
-        found = (quietly(catalog.search, intent, 3) or {}).get("results", [])
+        answer = quietly(catalog.search, intent, 3, said) or {}
+        found = answer.get("results", [])
+        out["translate"] = answer.get("hint") == catalog.TRANSLATE and catalog.TRANSLATE
         close = [h["id"] for h in found if h["id"] in (catalogue or {})]
         out["catalogue"] = [offer(catalogue[i]) for i in close]
         out["methods"] = [

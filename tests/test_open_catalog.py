@@ -140,6 +140,15 @@ class Synthetic(Clone):
         for ident in ("old-method", "demo-guard", "../x", "--help"):
             self.assertRaises(Stop, cat.show, ident)
 
+    def test_their_words_reach_the_catalogue_and_its_notice_comes_back(self):
+        self.connect()
+        with patch.object(oc, "run", return_value="TRANSLATE FIRST: …\n") as run:
+            self.assertEqual(cat.search("la caldera no calienta")["hint"], cat.TRANSLATE)
+            self.assertNotIn("--said", run.call_args[0])
+            cat.search("boiler fault", said="la caldera no calienta")
+            sent = run.call_args[0]
+        self.assertEqual(sent[sent.index("--said") + 1], "la caldera no calienta")
+
     def test_offline_hides_downloads(self):
         self.connect(offline=True)
         self.assertRaises(Stop, cat.resolve, "far-method")

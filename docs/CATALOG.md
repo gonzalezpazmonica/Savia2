@@ -17,14 +17,14 @@ The [Open Capability Catalog](https://github.com/gonzalezpazmonica/open-capabili
 
 | Command | Result |
 |---|---|
-| `cap search "TASK" [--limit N]` | Local methods first, then the catalogue. Five by default |
+| `cap search "TASK" [--said "THEIR WORDS"] [--limit N]` | Local methods first, then the catalogue. Five by default |
 | `cap map [WHERE]` | Domains; then `software`, `software/review` or one Capability |
 | `cap show ID [--arguments TEXT]` | One method, with your `experience` of it. Accepts former Savia names, such as `/sprint-status` |
 | `task create ID GOAL --criterion …` | A mandate with that method |
 | `cap retire ID --reason …` | Stop using it here. The catalogue does not change |
 | `tools catalog`, `call catalog TOOL` | Everything else the current edition offers |
 
-Name the task as a specialist would, in English: “debug intermittent error” works better than “the page dies on Mondays”. If the answer is `Weak match`, look at the map.
+Name the task as a specialist would, in English: “debug intermittent error” works better than “the page dies on Mondays”. Whatever language the person speaks, the task is translated first and their own words go in `--said`: together they find more. If a search arrives in another language, the answer asks to translate it. If the answer is `Weak match`, look at the map.
 
 ## What is guaranteed
 

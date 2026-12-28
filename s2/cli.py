@@ -265,9 +265,10 @@ def capabilities(branch):
         c,
         "search",
         "Search local methods and the open catalogue.",
-        lambda a: catalog.search(a.query, a.limit),
+        lambda a: catalog.search(a.query, a.limit, a.said),
     )
     p.add_argument("query", help="The task, named as a specialist would, in English")
+    p.add_argument("--said", help="The person's own words, untranslated: together they find more")
     limited(p, 5)
     p = add(
         c,
@@ -422,9 +423,10 @@ def first(branch):
         branch,
         "how",
         "The cheapest way to solve something: known, tool, program, method. No model.",
-        lambda a: ways.how(a.intent),
+        lambda a: ways.how(a.intent, a.said),
     )
     p.add_argument("intent", help="What you want to achieve, in English")
+    p.add_argument("--said", help="The person's own words, untranslated: together they find more")
     p = add(
         branch,
         "brief",
