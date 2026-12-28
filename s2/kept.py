@@ -371,10 +371,10 @@ def waiting(text):
 
 
 def withdrawals(cfg, idents):
-    """For each identifier: True if withdrawn, False if not, None if the memory does not have it."""
+    """The record of each identifier, None if the memory does not have it."""
     try:
         rows = ct.records(cfg, idents)[0]
-        return {i: r["withdrawn_at"] is not None for i, r in zip(idents, rows)}
+        return dict(zip(idents, rows))
     except SILENT as e:
         if not ("NOT_FOUND" in str(e) or "no such note" in str(e)):
             raise
@@ -445,8 +445,8 @@ def consult(where, group):
             continue
         if gone[found] is None:
             out[rec["name"]] = "absent"
-        elif gone[found]:
-            state = replaced(where, rec)
+        elif gone[found]["withdrawn_at"] is not None:
+            state = replaced(where, rec, gone[found]["observed_at"])
             if state:
                 out[rec["name"]] = state
         elif (rec.get("note") or {}).get("id") != found:
@@ -454,19 +454,21 @@ def consult(where, group):
     return out
 
 
-def replaced(where, rec):
-    """Its note is gone. A newer one means another edition, and none means it was withdrawn."""
+def replaced(where, rec, since):
+    """Its note, dated `since`, is gone. A later one means another edition, and none means it was
+    withdrawn: an older edition left alive does not replace it.
+    """
     rows = notes(rec["project"], rec["name"])
-    if not rows:
-        link(rec, withdrawn=True)
-        return "withdrawn"
     for row in rows:
         with contextlib.suppress(ValueError, IndexError, KeyError, TypeError):
             card = json.loads(row["text"].split("\n", 1)[1])
             if (card["digest"], card["changes"]) == (rec["digest"], rec["changes"]):
                 link(rec, memory=where, id=row["record_id"])
                 return None
-    return "newer"
+    if any((row["observed_at"] or "") > (since or "") for row in rows):
+        return "newer"
+    link(rec, withdrawn=True)
+    return "withdrawn"
 
 
 def link(rec, **note):
