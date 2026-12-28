@@ -9,6 +9,7 @@ import contextlib
 import json
 import os
 import re
+import shlex
 import signal
 import sqlite3
 import subprocess
@@ -493,6 +494,7 @@ def off(rec):
     ident = rec["name"]
     flags = " --shared" if rec["project"] is None else ""
     flags += " --changes" if rec["changes"] else ""
+    flags += "".join(" " + shlex.quote("--sample=" + a) for a in rec["sample"])
     return (
         f"The note of {ident} was withdrawn from the memory, so it does not run. Its script is "
         f"still here, in {folder(rec['project']) / (ident + '.json')}. To keep it again, save the "
