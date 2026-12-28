@@ -521,6 +521,17 @@ class Proposed(Fresh):
         # Only the outputs that hold the whole text go.
         self.assertEqual(len(list((home() / "outputs").glob("o-*.log"))), 1, other)
 
+    def test_rejecting_what_an_earlier_version_left_deletes_only_its_text(self):
+        self.legacy({"text": "Verde is the parrot", "source": "t"})
+        self.legacy({"text": " ", "source": "t"}, date="2026-12-02T10:00:00.000Z")
+        for said in (b"Verde is the parrot\n", b"Nothing to do with it\n"):
+            self.cli("brief", raw=said * 2000)
+        rows = self.pending()
+        self.assertEqual(len(rows), 2)
+        self.cli("memory", "reject", *(r["id"] for r in rows))
+        self.assertEqual(self.in_profile("Verde is the parrot"), [])
+        self.assertEqual(len(self.in_profile("Nothing to do with it")), 1)
+
     def test_without_an_answer_it_goes_on_waiting_and_says_since_when(self):
         self.legacy({"text": "Said long ago", "source": "t", "kind": "decision"})
         for _ in range(3):
