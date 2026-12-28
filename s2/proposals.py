@@ -333,9 +333,10 @@ def reject(idents):
     gather()
     with lock():
         recs = [find(i) for i in idents]
+        erase([t for r in recs for t in [*(n["text"] for n in r["notes"]), *r.get("before", [])]])
+        # Last: cut before, the same order can be given again.
         for rec in recs:
             place(rec["id"]).unlink()
-        erase([t for r in recs for t in [*(n["text"] for n in r["notes"]), *r.get("before", [])]])
     return {"rejected": idents}
 
 
