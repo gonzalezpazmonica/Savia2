@@ -159,7 +159,7 @@ class Turned(Bench):
         # A note made after the withdrawn one, as another profile would, is offered.
         gone = record.read_bytes()
         record.unlink()
-        self.keep()
+        self.keep(ROWS + "print('two')\n")
         record.write_bytes(gone)
         self.assertEqual([r["name"] for r in kept.listing()["in_memory"]], ["csv-rows"])
 
