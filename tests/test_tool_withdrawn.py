@@ -114,6 +114,22 @@ class Turned(Bench):
         self.assertEqual(kept.listing()["tools"], [])
         self.assert_off()
 
+    def assert_delivered(self):
+        with patch("s2.transport.invoke", **AWAY):
+            self.assertEqual(self.keep()["in_memory"], "waiting")
+        self.assertNotIn("refused", mem.flush())
+        self.assertEqual(len(kept.notes("shop", "csv-rows")), 1)
+        self.assertNotIn("memory", self.run_it())
+
+    def test_kept_again_while_the_memory_is_silent_its_note_still_arrives(self):
+        self.keep()
+        self.withdraw()
+        # Nothing has asked the memory since, so this profile does not know of the withdrawal.
+        self.assert_delivered()
+        # Dropping withdraws the note and leaves nothing here to tell.
+        kept.drop("csv-rows", "For now")
+        self.assert_delivered()
+
     def older(self):
         self.keep()
         rec = read(self.record())
