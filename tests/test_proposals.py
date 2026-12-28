@@ -544,6 +544,21 @@ class Proposed(Fresh):
         with patch.dict(os.environ, {"SAVIA2_PROJECT": "alpha"}):
             self.assertEqual(self.notes("budget"), [row["text"]])
 
+    def test_it_says_in_which_memory_it_would_be_saved(self):
+        for name in ("alpha", "other"):
+            (self.root / name).mkdir()
+        ct.attach("client", "dome", path=str(self.root / "other"))
+        projects.add("alpha", [self.root / "alpha"], "client")
+        self.assertEqual(self.propose("For everyone")["memory"], "main")
+        with patch.dict(os.environ, {"SAVIA2_PROJECT": "alpha"}):
+            self.assertEqual(self.propose("For the client")["memory"], "client")
+        # Left by an earlier version, which did not choose it when the note was said.
+        self.legacy({"text": "Of before", "source": "t"}, project="alpha", memory=None)
+        said = {r["text"].split("] ")[1]: r["memory"] for r in self.pending()}
+        self.assertEqual(
+            said, {"For everyone": "main", "For the client": "client", "Of before": "client"}
+        )
+
     def test_a_damaged_proposal_does_not_hide_the_rest(self):
         row = self.propose("Parrot")
         (home() / "proposals/p-00000000.json").write_bytes(b"{")
