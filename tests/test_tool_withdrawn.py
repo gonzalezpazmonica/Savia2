@@ -1,5 +1,7 @@
 """Withdrawing the note of a tool turns the tool off. Anything short of that does not."""
 
+import re
+import shlex
 import shutil
 import unittest
 from unittest.mock import patch
@@ -129,6 +131,17 @@ class Turned(Bench):
         # Dropping withdraws the note and leaves nothing here to tell.
         kept.drop("csv-rows", "For now")
         self.assert_delivered()
+
+    def test_the_way_back_it_says_works_for_a_tool_with_a_sample(self):
+        (self.repo / "my x.csv").write_text("a,b\n1,2\n")
+        self.keep(sample=["my x.csv"])
+        self.withdraw()
+        with self.assertRaises(Stop) as said:
+            kept.use("csv-rows", ["x.csv"])
+        advised = re.search(r"\./savia (tool keep .+?)\. To remove it", str(said.exception))
+        file = str(self.root / "script")
+        self.cli(*(file if word == "FILE" else word for word in shlex.split(advised[1])))
+        self.assertNotIn("memory", self.run_it())
 
     def older(self):
         self.keep()
