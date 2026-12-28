@@ -63,7 +63,11 @@ Nothing is deleted or written back on its own. The script stays in your private 
 
 `tool drop` also sets aside a note of the tool that still waits, so it does not reach the memory afterwards. Nothing deletes that file: it holds the whole script, in the `outbox` folder of your private profile, with a name ending in `.dropped`. `tool drop` gives its path in `set_aside`, with the `rm` command that deletes it.
 
-When `tool keep` or `tool recover` gets its note confirmed, any other note of that tool and script still waiting for the same memory is removed from the outbox, so it cannot arrive as a twin or come back after a withdrawal. If the memory does not confirm, the waiting note stays. If you keep again, unchanged, a tool whose note the memory already confirmed while the memory does not answer, nothing new is queued and `tool keep` says `saved before, not checked now`. Should that note have been withdrawn from another computer, the tool turns off when the memory answers, and you can keep it again then. A change of `--does` or of the sample made while the memory does not answer does queue its note, and once delivered it stays beside the earlier one.
+When `tool keep` or `tool recover` gets its note confirmed, any other note of that tool and script still waiting for the same memory is removed from the outbox, so it cannot arrive as a twin or come back after a withdrawal. If the memory does not confirm, a waiting note of that same script stays.
+
+The last keep is the one that counts. A note of another card of the tool (another script, or other words for it) that still waits for the same memory is set aside in the `outbox` folder, with a name ending in `.replaced`, and `tool keep` gives its path in `set_aside` with the `rm` command that deletes it.
+
+The profile remembers the last note the memory confirmed, also after you keep other editions. If you keep that card again, unchanged, while the memory does not answer, nothing new is queued and `tool keep` says `saved before, not checked now`. That does not apply once a later edition has reached the memory: then the note is sent again. Should that note have been withdrawn from another computer, the tool turns off when the memory answers, and you can keep it again then. A change of `--does` or of the sample made while the memory does not answer does queue its note, and once delivered it stays beside the earlier one.
 
 Only a withdrawal turns it off. In these cases it runs and `tool use` says so in `memory`:
 

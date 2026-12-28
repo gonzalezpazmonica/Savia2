@@ -197,10 +197,13 @@ def settle(rec, where=None):
     before = {}
     with contextlib.suppress(Damaged):
         before = read(path, {})
+    # Outlives other editions kept meanwhile, so that going back to it does not send it again.
+    known = confirmed(before)
+    carried = {"confirmed": known} if known else {}
 
     def store(rec):
         with lock():
-            save(path, {**rec, "proof": proof, "kept": utc(), "note": {"date": date}})
+            save(path, {**rec, "proof": proof, "kept": utc(), "note": {"date": date}, **carried})
         return remember(rec, date)
 
     # Cortex does not take back a withdrawn text. Kept again on purpose, the note says when.
@@ -215,11 +218,14 @@ def settle(rec, where=None):
     elif last.get("withdrawn"):
         rec = again
     elif not answers(rec):
-        if saved_before(same, before):
+        found = saved_before(rec, known)
+        if found:
             # Asked again, a note the memory already confirmed would arrive as its twin.
+            card, note = found
             with lock():
-                save(path, {**same, "proof": proof, "kept": utc(), "note": last})
-            return report(same, proof, "saved before, not checked now")
+                save(path, {**card, "proof": proof, "kept": utc(), "note": note})
+            aside = replace_waiting(card, note.get("memory"))
+            return report(card, proof, "saved before, not checked now", aside)
         rec = again
     try:
         done = store(rec)
@@ -234,11 +240,12 @@ def settle(rec, where=None):
     link(rec, memory=where, **({"id": found} if found else {}))
     if done.get("verified"):
         release(rec, where)
-    return report(rec, proof, "saved" if done.get("verified") else "waiting")
+    aside = replace_waiting(rec, where)
+    return report(rec, proof, "saved" if done.get("verified") else "waiting", aside)
 
 
-def report(rec, proof, in_memory):
-    return {
+def report(rec, proof, in_memory, aside=()):
+    out = {
         "tool": rec["name"],
         "project": rec["project"],
         "digest": rec["digest"],
@@ -246,18 +253,49 @@ def report(rec, proof, in_memory):
         "in_memory": in_memory,
         "use": usage(rec),
     }
+    if aside:
+        out["set_aside"] = set_aside(
+            "The note this one replaces never reached the memory. It", aside
+        )
+    return out
 
 
-def saved_before(rec, before):
-    """Whether the memory in use once confirmed this very card, and it was not withdrawn here."""
-    last = before.get("note") or {}
+def set_aside(what, paths):
+    files = [str(p) for p in paths]
+    return (
+        f"{what} is kept, with the script, in {', '.join(files)}. "
+        f"To delete: {shlex.join(['rm', '--', *files])}"
+    )
+
+
+def digest_of(rec):
+    return sha(draft(rec)["text"].encode())
+
+
+def confirmed(before):
+    """The last card of this tool that the memory confirmed, as far as this computer knows."""
+    note = before.get("note") or {}
     with contextlib.suppress(*SILENT):
+        found = note.get("id") or delivered(ct.configuration(), before, note["date"])
+        if found:
+            again = {k: before[k] for k in ("again",) if k in before}
+            return {**again, "card": digest_of(before), "note": {**note, "id": found}}
+    return before.get("confirmed")
+
+
+def saved_before(rec, known):
+    """The card and its note if the memory in use confirmed this very card and it was not
+    withdrawn here. None otherwise.
+    """
+    with contextlib.suppress(*SILENT):
+        note = known["note"]
+        card = {**rec, **{k: known[k] for k in ("again",) if k in known}}
         where = brains.current() if brains.table()["default"] else None
-        if last.get("memory") != where or draft(before)["text"] != draft(rec)["text"]:
-            return False
-        found = last.get("id") or delivered(ct.configuration(), rec, last["date"])
-        return bool(found) and not withdrawn_here(found)
-    return False
+        if note.get("memory") != where or known["card"] != digest_of(card):
+            return None
+        if not (note.get("withdrawn") or withdrawn_here(note["id"])):
+            return card, note
+    return None
 
 
 def withdrawn_here(ident):
@@ -287,6 +325,20 @@ def release(rec, where):
                 card = json.loads(entry["notes"][0]["text"].split("\n", 1)[1])
                 if card["digest"] == rec["digest"] and entry["memory"] == where:
                     path.unlink(missing_ok=True)
+
+
+def replace_waiting(rec, where):
+    """What was kept before this card and still waits is no longer wanted. Delivered later, it
+    would pass for a newer edition, or bring back one that was withdrawn.
+    """
+    text = draft(rec)["text"]
+    with lock():
+        old = [
+            path
+            for path, entry in queued(rec["project"], rec["name"])
+            if entry.get("memory") == where and entry["notes"][0]["text"] != text
+        ]
+        return move_aside(old, ".replaced")
 
 
 def available(ident):
@@ -682,13 +734,13 @@ def listing():
     return out
 
 
-def unsend(project, ident):
-    """Set aside the notes of a tool that still wait, so they never reach the memory."""
+def move_aside(paths, suffix):
+    """Take notes out of the outbox without deleting them, so they never reach the memory."""
     aside = []
-    for path, _ in queued(project, ident):
-        # Gone meanwhile, another session delivered it: it is withdrawn with the others.
+    for path in paths:
+        # Gone meanwhile, another session delivered it.
         with contextlib.suppress(FileNotFoundError):
-            aside.append(path.rename(path.with_suffix(".dropped")))
+            aside.append(path.rename(path.with_suffix(suffix)))
     return aside
 
 
@@ -698,14 +750,12 @@ def drop(ident, reason):
     rec = find(ident, project)
     with lock():
         (folder(rec["project"]) / (ident + ".json")).unlink()
-        aside = unsend(rec["project"], ident)
+        waiting_notes = [path for path, _ in queued(rec["project"], ident)]
+        # One delivered meanwhile is withdrawn below with the others.
+        aside = move_aside(waiting_notes, ".dropped")
     out = {"dropped": ident}
     if aside:
-        files = [str(p) for p in aside]
-        out["set_aside"] = (
-            f"What waited for the memory is kept, with the script, in {', '.join(files)}. "
-            f"To delete: {shlex.join(['rm', '--', *files])}"
-        )
+        out["set_aside"] = set_aside("What waited for the memory", aside)
     try:
         for row in notes(rec["project"], ident):
             memory.change([], row["record_id"], row["version"], reason)
