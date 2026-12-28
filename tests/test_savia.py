@@ -49,6 +49,8 @@ class Fresh(unittest.TestCase):
                 "SAVIA2_HOME": str(self.root / "state"),
                 "CORTEX_STATE_DIR": "",
                 "SAVIA2_PROJECT": "",
+                # The tests may run inside Claude Code. Those about its hook say so.
+                "CLAUDECODE": "",
                 "HOME": str(self.root),
             },
         )
