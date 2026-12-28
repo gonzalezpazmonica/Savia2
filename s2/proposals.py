@@ -106,25 +106,42 @@ def labelled(rec):
 def same(a, b):
     def what(r):
         rows = [{k: v for k, v in n.items() if v is not None} for n in r["notes"]]
-        return [rows, *(r.get(k) for k in ("operation", "project", "retire"))]
+        # Without a project yet, only what was said in the same folder is known to be the same.
+        where = r["project"] or r.get("folder")
+        return [rows, where, *(r.get(k) for k in ("operation", "retire"))]
 
     return what(a) == what(b) and (a["memory"] == b["memory"] or None in (a["memory"], b["memory"]))
+
+
+def join(rec, known, sent):
+    """The proposal that already says the same, approved or not, or None. It takes over the earlier
+    text of this one, so that rejecting it deletes both. Call it with the lock taken.
+    """
+    # What was approved goes first: a cut may have left its pending copy, which is about to go.
+    files = [(memory.outbox(r), r) for r in sent] + [(place(r["id"]), r) for r in known]
+    path, twin = next(((p, r) for p, r in files if same(r, rec)), (None, None))
+    if twin:
+        had = twin.get("before", [])
+        before = list(dict.fromkeys([*had, *rec.get("before", [])]))
+        if before != had and path.exists():
+            twin["before"] = before
+            save(path, twin)
+    return twin
 
 
 def put(recs):
     """Store what is new. Call it with the lock taken."""
     out, known, sent = [], stored()[0], list(queued())
     for rec in recs:
-        twin = next((r for r in known if same(r, rec)), None)
-        waits = None if twin else next((r for r in sent if same(r, rec)), None)
-        if twin is None and waits is None:
+        twin = join(rec, known, sent)
+        if twin is None:
             taken = {r["id"] for r in known + sent}
             seed = sha(encode(rec))
             ids = ("p-" + sha(f"{seed}{n}".encode())[:8] for n in range(1000))
             rec["id"] = next(i for i in ids if i not in taken and not place(i).exists())
             save(place(rec["id"]), rec)
             known.append(rec)
-        out.append(twin or waits or rec)
+        out.append(twin or rec)
     return out
 
 
@@ -294,7 +311,8 @@ def give_back(path, entry, why):
     """
     # Gone meanwhile, another session delivered it or gave it back.
     if path.exists():
-        rec = {k: v for k, v in entry.items() if k != "approved"}
+        # As it is now: another proposal may have joined it since it was read.
+        rec = {k: v for k, v in read(path, entry).items() if k != "approved"}
         save(place(entry["id"]), {**rec, "refused": why})
         path.unlink()
 
@@ -344,10 +362,6 @@ def gather():
         for path in cut:
             # Both folders are written with the lock taken, so nobody is still writing this one.
             path.unlink(missing_ok=True)
-        for rec in stored()[0]:
-            if "folder" in rec and "folder" not in settled(rec):
-                # Its digest exists from now on.
-                save(place(rec["id"]), settled(rec))
         for path in sorted(box.glob("*.json")):
             try:
                 entry = read(path, keys=("date", "notes", "project", "memory"))
@@ -363,7 +377,23 @@ def gather():
                 with contextlib.suppress(FileNotFoundError):
                     path.rename(path.with_suffix(".damaged"))
                 out["damaged"] = path.name
+        settle()
     return out
+
+
+def settle():
+    """Give their final text to those that waited for their project. Only then is it known whether
+    another one says the same. Call it with the lock taken.
+    """
+    for rec in stored()[0]:
+        final = settled(rec) if "folder" in rec else rec
+        if "folder" in rec and "folder" not in final:
+            others = [r for r in stored()[0] if r["id"] != rec["id"]]
+            if join(final, others, list(queued())):
+                place(rec["id"]).unlink()
+            else:
+                # Its digest exists from now on.
+                save(place(rec["id"]), final)
 
 
 def trusted(entry):
