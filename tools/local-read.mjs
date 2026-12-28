@@ -44,8 +44,10 @@ try {
           answer.whole = run('export', {}).records.filter(r => r.text !== null)
             .map(({id, source_ref, observed_at, recorded_at, text}) =>
               short({record_id:id, source_ref, observed_at, recorded_at, text}))
-        } catch {
-          // Over the limit of an export. What was found still serves, and Savia2 says what it lacks.
+        } catch (e) {
+          // What was found still serves, and Savia2 says what it lacks. Being over the limit of an
+          // export is expected in a large memory. Anything else is a failure, and is told by its code.
+          if (e?.code !== 'LIMIT_EXCEEDED') answer.failed = e?.code || 'UNAVAILABLE'
         }
       }
       return answer
