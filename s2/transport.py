@@ -232,7 +232,15 @@ RESTORE = {
     False: "Recover it from a copy with the procedure of that Cortex.",
 }
 LOST = " What was saved after that copy is lost."
-KEY_BACK = "Put a good copy of withdrawal.key back in the state folder of Cortex, and repeat it."
+# withdrawal.key holds one key per line, and each may be the only copy: no advice writes over it.
+KEY_REPAIR = (
+    "Bring withdrawal.key back to use in the state folder of Cortex: chmod 600 if others can open "
+    "it. If its content is bad, set it aside, put a good copy back, and repeat it."
+)
+KEY_ADD = (
+    "Bring back the other key: add its line to withdrawal.key in the state folder of Cortex, "
+    "keeping the lines it has, and repeat it."
+)
 LEDGER_BACK = "Put the current withdrawal ledger back beside the database, and repeat it."
 # What a person can do about the codes and reasons that need them. `{restore}` costs data.
 ADVICE = {
@@ -244,8 +252,8 @@ ADVICE = {
     "DATABASE_OPEN_TO_OTHERS": "Others can write the database. Check it and chmod 600.",
     "RESTORE_IN_PROGRESS": "A restore is running. Repeat it when it ends.",
     "WITHDRAWAL_KEY_MISSING": "Put withdrawal.key back in the state folder of Cortex.",
-    "WITHDRAWAL_KEY_UNREADABLE": KEY_BACK,
-    "WITHDRAWAL_KEY_CHANGED": KEY_BACK,
+    "WITHDRAWAL_KEY_UNREADABLE": KEY_REPAIR,
+    "WITHDRAWAL_KEY_CHANGED": KEY_ADD,
     "WITHDRAWAL_LEDGER_MISSING": LEDGER_BACK,
     "WITHDRAWAL_LEDGER_UNREADABLE": LEDGER_BACK,
     "WITHDRAWAL_LEDGER_STALE": LEDGER_BACK,
@@ -280,15 +288,15 @@ def diagnose(cfg):
             return "DATABASE_EMPTIED"
         with closing(connect(db, "ro")) as con:
             found = con.execute("PRAGMA quick_check(1)").fetchone()[0]
-            wal = con.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
-        if found != "ok":
-            # "unable to validate" means that the check could not run, not that data is bad.
-            return None if found.startswith("unable to") else "DATABASE_DAMAGED"
-        if not (cfg["read_only"] or wal):
-            # A writer lets others read. Ask for the turn to write, and give it back unused.
-            with closing(connect(db, "rw")) as con:
-                con.execute("BEGIN IMMEDIATE")
-                con.execute("ROLLBACK")
+            if found != "ok":
+                # "unable to validate" means that the check could not run, not that data is bad.
+                return None if found.startswith("unable to") else "DATABASE_DAMAGED"
+            if not cfg["read_only"]:
+                # A writer lets others read. Ask for the turn to write, and give it back unused.
+                # The reader stays open: the last to close would checkpoint a write-ahead log.
+                with closing(connect(db, "rw")) as writer:
+                    writer.execute("BEGIN IMMEDIATE")
+                    writer.execute("ROLLBACK")
     except sqlite3.Error as e:
         said = str(e)
         if "locked" in said or "busy" in said:
