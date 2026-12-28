@@ -1,9 +1,11 @@
 """What Savia2 advises when the memory fails. Advice must never cost data by mistake."""
 
 import os
+import sqlite3
 import subprocess
 import sys
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -22,6 +24,15 @@ con = sqlite3.connect(sys.argv[1], isolation_level=None)
 con.execute("BEGIN " + sys.argv[2])
 print("held", flush=True)
 sys.stdin.read()
+"""
+
+# A writer that dies with its changes still in the write-ahead log.
+DIE = """
+import os, sqlite3, sys
+con = sqlite3.connect(sys.argv[1], isolation_level=None)
+con.execute("PRAGMA wal_autocheckpoint=0")
+con.execute("CREATE TABLE pending (x)")
+os._exit(0)
 """
 
 
@@ -118,6 +129,62 @@ class RealDatabase(Fresh):
         text = said("UNAVAILABLE", cfg={**self.cfg, "kind": "cortex"})
         self.assertNotIn("./savia memory restore", text)
         self.assertIn("is lost", text)
+
+    def note(self, text):
+        note = {
+            "text": text,
+            "source_ref": "test",
+            "observed_at": "2026-01-01T00:00:00.000Z",
+            "idempotency_key": "k" + text,
+        }
+        return {"schema_version": 1, "observe": [note], "retire": []}
+
+    def withdraw_a_note(self):
+        """Leaves a mark in the ledger, so that writing needs the key that made it."""
+        out = ct.invoke(self.cfg, "batch", self.note("The parsley is green."))[0]
+        mem.change([], out["observe"][0]["record_id"], 1, "No longer valid")
+        return Path(self.cfg["keys"]) / "withdrawal.key"
+
+    def test_a_changed_key_is_added_and_no_line_is_removed(self):
+        key = self.withdraw_a_note()
+        first = key.read_text()
+        other = "0" * 63 + "1\n"
+        key.write_text(other)
+        text = self.reason("batch", self.note("The kettle is new."))
+        self.assertIn("WITHDRAWAL_KEY_CHANGED", text)
+        self.assertIn("add", text)
+        self.assertIn("keeping the lines it has", text)
+        self.assertNotIn("copy", text)
+        key.write_text(other + first)
+        ct.invoke(self.cfg, "batch", self.note("The kettle is new."))
+
+    def test_a_key_open_to_others_only_needs_its_permissions(self):
+        key = self.withdraw_a_note()
+        key.chmod(0o644)
+        text = self.reason("batch", self.note("The kettle is new."))
+        self.assertIn("WITHDRAWAL_KEY_UNREADABLE", text)
+        self.assertIn("chmod 600", text)
+        self.assertIn("set it aside", text)
+        key.chmod(0o600)
+        ct.invoke(self.cfg, "batch", self.note("The kettle is new."))
+
+    def use_wal(self):
+        with closing(sqlite3.connect(self.db)) as con:
+            self.assertEqual(con.execute("PRAGMA journal_mode=wal").fetchone()[0], "wal")
+
+    def test_a_writer_of_a_wal_database_is_seen_as_busy(self):
+        self.use_wal()
+        self.hold("IMMEDIATE")
+        self.assert_busy(said("UNAVAILABLE", cfg=self.cfg))
+
+    def test_looking_at_a_wal_database_does_not_checkpoint_it(self):
+        self.use_wal()
+        subprocess.run([sys.executable, "-I", "-c", DIE, str(self.db)], check=True)
+        wal = Path(f"{self.db}-wal")
+        before = self.db.read_bytes(), wal.read_bytes()
+        self.assertTrue(before[1])
+        self.assertIn("not known", said("UNAVAILABLE", cfg=self.cfg))
+        self.assertEqual(before, (self.db.read_bytes(), wal.read_bytes()))
 
 
 class Advice(unittest.TestCase):
