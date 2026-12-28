@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 import sqlite3
+import subprocess
 import sys
 import unittest
 import zipfile
@@ -14,10 +15,10 @@ from unittest.mock import patch
 
 import test_savia
 
-from s2 import brains, copies, start
+from s2 import brains, contracts, copies, start
 from s2 import memory as mem
 from s2 import transport as ct
-from s2.base import Stop, home, sha
+from s2.base import ROOT, Stop, home, sha
 
 
 def withdrawn(ident, version=1):
@@ -464,6 +465,94 @@ class Copies(test_savia.Fresh):
                 os.umask(0o022)
                 self.assertGreater(self.cuts(lambda: mem.restore(copy), check), 8)
         self.assertIn(first, after)
+
+    # What was saved after the copy, when the recovery does not end.
+
+    def receipts(self):
+        return {p.name: p.read_bytes() for p in (home() / "receipts").rglob("op-*") if p.is_file()}
+
+    def test_a_recovery_that_stops_as_busy_leaves_the_receipts(self):
+        self.save("Stays")
+        mem.backup()
+        later = self.save("Later")
+        before = self.receipts()
+        with closing(sqlite3.connect(self.cortex / "cortex.sqlite")) as con:
+            con.execute("BEGIN EXCLUSIVE")
+            with self.assertRaisesRegex(Stop, "Nothing was changed.*busy"):
+                mem.restore()
+        self.assertEqual(self.receipts(), before)
+        # The same request still gets the note that is there.
+        self.assertEqual(self.save("Later"), later)
+        self.assertEqual(mem.restore()["operations_after_the_copy"], 1)
+        # That recovery ended and was told: the next one does not count it again.
+        self.assertEqual(mem.restore()["operations_after_the_copy"], 0)
+        self.assertTrue(held(self.cortex)[self.save("Later")])
+
+    def test_after_a_cut_the_next_recovery_still_counts_what_is_lost(self):
+        self.save("Stays")
+        copy = Path(mem.backup()["file"]).name
+        built = self.root / "built.sqlite"
+        shutil.copyfile(self.cortex / "cortex.sqlite", built)
+        self.save("Later")
+        self.save("Later still")
+        before, whole = self.receipts(), self.base()["cortex.sqlite"]
+
+        def restored(cfg, bundle, mark):
+            shutil.copyfile(built, Path(cfg["dir"], "cortex.sqlite"))
+
+        seen = set()
+
+        def check(ended):
+            if ended:
+                return
+            changed = (self.cortex / "cortex.sqlite").read_bytes() != whole
+            seen.add(changed)
+            # The next session puts the receipts back if the base is still the one they speak of.
+            mem.daily_copies()
+            here = {n for n in self.receipts() if n.endswith(".json")}
+            self.assertEqual(len(here), 1 if changed else len(before))
+            if not changed:
+                self.assertEqual(self.receipts(), before)
+            lost = mem.restore(copy)["operations_after_the_copy"]
+            self.assertEqual(lost, 2)
+
+        with (
+            patch("s2.transport.restore", restored),
+            patch("s2.transport.status", return_value={}),
+        ):
+            self.cuts(lambda: mem.restore(copy), check)
+        self.assertEqual(seen, {False, True})
+
+    # What the copies need from Cortex.
+
+    def test_an_edition_that_the_copies_cannot_follow_is_not_adopted(self):
+        changes = {
+            "mark": ("store.ts", "ids.map(id => id + '\\n')", "ids.map(id => id + ';')"),
+            "mirror": ("store.ts", "'withdrawn', key + '.jsonl'", "'gone', key + '.jsonl'"),
+            "lock": ("restore_lock.ts", "'.restore-lock'", "'.other-lock'"),
+            "recover": ("store.ts", "process.env.CORTEX_WITHDRAWAL_WATERMARK", "process.env.OTHER"),
+        }
+        for what, (name, old, new) in changes.items():
+            with self.subTest(what):
+                repo = self.root / what
+                shutil.copytree(ct.ENGINE, repo)
+                file = repo / "src" / name
+                self.assertIn(old, file.read_text())
+                file.write_text(file.read_text().replace(old, new))
+                with self.assertRaisesRegex(Stop, what):
+                    contracts.cortex(repo)
+        with patch("s2.copies.notes", return_value={}), self.assertRaisesRegex(Stop, "database"):
+            contracts.cortex(ct.ENGINE)
+
+    def test_the_help_says_how_to_go_on(self):
+        with patch.dict(os.environ, COLUMNS="200"):
+            said = subprocess.run(
+                [str(ROOT / "savia"), "memory", "restore", "--help"],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            ).stdout
+        self.assertIn("COPY:returning=ID,ID", said)
 
 
 CHANGES = ("os.rename", "os.remove", "os.link", "os.mkdir", "os.rmdir", "os.chmod")
