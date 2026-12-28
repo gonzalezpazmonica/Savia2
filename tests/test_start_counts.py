@@ -364,6 +364,50 @@ class CountsOverCortex(Counts):
         self.assertIn("The oldest may be missing", out["older_notes"])
         self.assertNotIn("The oldest may be missing", self.said()["older_notes"])
 
+    def test_what_is_left_out_of_a_long_class_is_never_given_as_nothing(self):
+        self.put([f"Numbered rule {i}" for i in range(80)])
+        out = mem.recall("[decision]")
+        left = 80 - len(out["notes"])
+        self.assertGreater(left, 0)
+        row = {"total": "at least 80", "omitted": f"at least {left}"}
+        self.assertEqual(out["counts"]["decision"], row)
+
+    def test_notes_without_a_class_beyond_the_window_are_not_given_as_shown(self):
+        # The search for them also finds the ones with a class, which fill the window.
+        rows = [{"text": f"[shared] Loose words {i}", "source": "test"} for i in range(10)]
+        mem.change(rows)
+        self.put([f"Later rule {i}" for i in range(60)])
+        out = self.said()
+        left = 10 - sum("Loose words" in n["text"] for n in out["notes"])
+        self.assertGreater(left, 0)
+        row = {"total": "at least 10", "omitted": f"at least {left}"}
+        self.assertEqual(out["counts"]["other"], row)
+
+    def whole_fails(self, error):
+        """What the start says when the reading in full fails with that error."""
+        self.put([f"Numbered rule {i}" for i in range(60)])
+        repo = self.edition(
+            "case 'export': {", "case 'export': { if (this.readOnly) throw " + error
+        )
+        engine = {"repo": str(repo), "mcp": False}
+        with patch("s2.transport.engine", return_value=engine):
+            out = self.said()
+        self.assertEqual(out["state"], "available")
+        self.assertIn("The oldest may be missing", out["older_notes"])
+        return out
+
+    def test_a_failure_of_the_reading_in_full_is_not_silent(self):
+        out = self.whole_fails("new CortexError('INVALID_RECORD');")
+        self.assertIn("INVALID_RECORD", out["warning"])
+
+    def test_an_unexpected_failure_of_the_reading_in_full_shows_no_detail(self):
+        out = self.whole_fails("new Error('Hidden words');")
+        self.assertIn("UNAVAILABLE", out["warning"])
+        self.assertNotIn("Hidden words", str(out))
+
+    def test_the_limit_of_an_export_is_not_a_failure(self):
+        self.assertNotIn("warning", self.whole_fails("new CortexError('LIMIT_EXCEEDED');"))
+
     def test_the_rehearsal_asks_to_read_beyond_the_window(self):
         self.assertRaises(Stop, contracts.cortex, self.without_the_whole())
 
