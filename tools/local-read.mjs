@@ -29,13 +29,26 @@ try {
       const ids = [...new Set(found.flatMap(f => f.ids))]
       // With `cut`, only the start of each text comes back, with its length. Whole notes by the
       // hundred would not fit in one answer. Cut by characters, never through one.
-      const read = record_id => {
-        const row = run('get', {record_id})
+      const short = row => {
         if (!args.cut || row.text === null) return row
         const chars = Array.from(row.text)
         return {...row, text:chars.slice(0, args.cut).join(''), length:chars.length}
       }
-      return {records:ids.map(read), found, capacity:run('status', {}).backup}
+      const answer = {records:ids.map(record_id => short(run('get', {record_id}))), found,
+        capacity:run('status', {}).backup}
+      // A search gives the latest saved and has no next page. When one of the first `whole`
+      // searches leaves some out, the export of this read-only store tells what is further back.
+      const left = f => f.truncated ?? f.ids.length >= args.limit
+      if (found.slice(0, args.whole ?? 0).some(left)) {
+        try {
+          answer.whole = run('export', {}).records.filter(r => r.text !== null)
+            .map(({id, source_ref, observed_at, recorded_at, text}) =>
+              short({record_id:id, source_ref, observed_at, recorded_at, text}))
+        } catch {
+          // Over the limit of an export. What was found still serves, and Savia2 says what it lacks.
+        }
+      }
+      return answer
     }
     const result = action === 'recall' ? recall() :
       action === 'get' ? args.map(a => run('get', a)) : run(action, args)

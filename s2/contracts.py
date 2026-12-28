@@ -79,6 +79,11 @@ def reading(cfg, ident):
     for query, limit, more in (("The", 1, True), ("parsley", 50, False)):
         said = ct.invoke(cfg, "search", {"query": query, "limit": limit})[0]
         need(said.get("truncated") is more, "search does not say whether it left hits out")
+    if not cfg["mcp"]:
+        # Beyond that window the adapter reads the export, which the MCP server does not offer.
+        asked = {"queries": [["search", "The"]], "limit": 1, "whole": 1}
+        whole = ct.invoke(cfg, "recall", asked)[0].get("whole", [])
+        need(ident in [r["record_id"] for r in whole] and len(whole) == 2, "no reading in full")
 
 
 def batch(texts, retire=()):
