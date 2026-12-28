@@ -206,7 +206,13 @@ def settle(rec, where=None):
     # Cortex does not take back a withdrawn text. Kept again on purpose, the note says when.
     # A silent memory cannot refuse it now, only later, so then the note says it from the start.
     again = {**rec, "again": date}
-    if before.get("note", {}).get("withdrawn") or not answers(rec):
+    last = before.get("note", {})
+    same = {**rec, **{k: before[k] for k in ("again",) if k in before}}
+    if last.get("date") and not last.get("withdrawn") and waiting(draft(same)["text"]):
+        # The same edition, whose note still waits: asked word for word, the memory gets one.
+        rec, date = same, last["date"]
+        again = {**rec, "again": date}
+    elif last.get("withdrawn") or not answers(rec):
         rec = again
     try:
         done = store(rec)
@@ -465,19 +471,21 @@ def consult(where, group):
 
 
 def replaced(where, rec, since):
-    """Its note, dated `since`, is gone. A later one means another edition, and none means it was
-    withdrawn: an older edition left alive does not replace it.
+    """Its note, dated `since`, is gone. A later one of the same script is its note now, a later one
+    of another means a newer edition, and none means it was withdrawn: a note made before, even of
+    the same script, does not replace it.
     """
     rows = notes(rec["project"], rec["name"])
-    for row in rows:
+    later = [r for r in rows if (r["observed_at"] or "") > (since or "")]
+    for row in later:
         with contextlib.suppress(ValueError, IndexError, KeyError, TypeError):
             card = json.loads(row["text"].split("\n", 1)[1])
             if (card["digest"], card["changes"]) == (rec["digest"], rec["changes"]):
                 link(rec, memory=where, id=row["record_id"])
                 return None
-    if any((row["observed_at"] or "") > (since or "") for row in rows):
+    if later:
         return "newer"
-    link(rec, withdrawn=True)
+    link(rec, withdrawn=True, since=since)
     return "withdrawn"
 
 
@@ -517,13 +525,16 @@ def saying(state, ident):
 
 def elsewhere(project):
     """Tools the memory has and this computer does not. They do not run until they are recovered."""
-    # One this profile knows as withdrawn is offered again if the memory holds it again.
-    here = {k for k, r in stored(project).items() if not r.get("note", {}).get("withdrawn")}
-    out = {}
+    here, out = stored(project), {}
     for where in (project, None) if project else (None,):
         for row in notes(where):
             found = re.match(r"\[[^]]+\] \[tool:([a-z0-9-]+)\] ([^\n]*)", row["text"])
-            if found and found[1] not in here:
+            if not found:
+                continue
+            note = here.get(found[1], {}).get("note", {})
+            # One known here as withdrawn is offered again only for a note made after that one.
+            after = note.get("withdrawn") and (row["observed_at"] or "") > (note.get("since") or "")
+            if found[1] not in here or after:
                 out.setdefault(found[1], found[2])
     return out
 
