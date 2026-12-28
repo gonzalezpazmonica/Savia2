@@ -419,9 +419,13 @@ def flush(limit=20):
             path.unlink(missing_ok=True)
             out["delivered"] += 1
         except Refused as e:
-            # Kept aside, never deleted: a person decides.
-            with contextlib.suppress(FileNotFoundError):
-                path.rename(path.with_suffix(".refused"))
+            # Never deleted: a person decides. A card, which has no proposal, is kept aside.
+            with lock():
+                if approved(entry):
+                    proposals.give_back(path, entry, str(e))
+                else:
+                    with contextlib.suppress(FileNotFoundError):
+                        path.rename(path.with_suffix(".refused"))
             out["refused"] = str(e)
         except Exception as e:
             down.add(entry["memory"])

@@ -271,15 +271,23 @@ def finish(entry):
         out = memory.deliver(entry)
     except Refused as e:
         with lock():
-            if path.exists():
-                rec = {k: v for k, v in entry.items() if k != "approved"}
-                save(place(entry["id"]), {**rec, "refused": str(e)})
-                path.unlink()
+            give_back(path, entry, str(e))
         return {"verified": False, "pending": True, "reason": str(e)}
     except Exception as e:  # whatever fails now, what was approved is already safe
         return {"verified": False, "queued": True, "reason": memory.reason_of(e)}
     path.unlink(missing_ok=True)
     return out
+
+
+def give_back(path, entry, why):
+    """What was approved cannot be saved: it waits for the person again, with the reason. The only
+    way out of the outbox for an approved entry that was not saved. Call it with the lock taken.
+    """
+    # Gone meanwhile, another session delivered it or gave it back.
+    if path.exists():
+        rec = {k: v for k, v in entry.items() if k != "approved"}
+        save(place(entry["id"]), {**rec, "refused": why})
+        path.unlink()
 
 
 def find(ident):

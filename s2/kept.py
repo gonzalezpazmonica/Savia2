@@ -324,7 +324,8 @@ def release(rec, where):
             with contextlib.suppress(ValueError, IndexError, KeyError, TypeError):
                 card = json.loads(entry["notes"][0]["text"].split("\n", 1)[1])
                 if card["digest"] == rec["digest"] and entry["memory"] == where:
-                    path.unlink(missing_ok=True)
+                    if not returned(path, entry):
+                        path.unlink(missing_ok=True)
 
 
 def replace_waiting(rec, where):
@@ -362,10 +363,9 @@ def cancel(card, since, where):
             if waits and waits["digest"] == card["digest"] and entry.get("memory") in (where, None):
                 old.append(path)
         aside = move_aside(old, ".withdrawn")
-    if aside:
+    if old:
         link(card, withdrawn=True, since=since)
-        return set_aside("What waited to say this again", aside)
-    return None
+    return set_aside("What waited to say this again", aside) if aside else None
 
 
 def available(ident):
@@ -784,13 +784,27 @@ def listing():
     return out
 
 
+def returned(path, entry):
+    """Whether it was a text that the person approved, which goes back to them and is not a card
+    to discard. Call it with the lock taken.
+    """
+    if not memory.approved(entry):
+        return False
+    from . import proposals  # which builds on memory
+
+    proposals.give_back(path, entry, "The tool it speaks of changed before it was saved.")
+    return True
+
+
 def move_aside(paths, suffix):
     """Take notes out of the outbox without deleting them, so they never reach the memory."""
     aside = []
     for path in paths:
+        entry = read(path)
         # Gone meanwhile, another session delivered it.
-        with contextlib.suppress(FileNotFoundError):
-            aside.append(path.rename(path.with_suffix(suffix)))
+        if entry and not returned(path, entry):
+            with contextlib.suppress(FileNotFoundError):
+                aside.append(path.rename(path.with_suffix(suffix)))
     return aside
 
 
