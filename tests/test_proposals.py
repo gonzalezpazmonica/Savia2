@@ -357,6 +357,21 @@ class Proposed(Fresh):
                     self.assertEqual(left["before"], ["Parrot"])
         self.assertGreater(stop, 2)
 
+    def test_what_joins_an_approved_text_on_its_way_is_not_forgotten(self):
+        self.project("alpha")
+        (row,) = proposals.propose([{"text": "Parrot", "source": "t"}])["proposals"]
+        with patch("s2.transport.invoke", **AWAY):
+            proposals.approve([(row["id"], row["digest"])])
+        (path,) = (home() / mem.OUTBOX).glob("*.json")
+        # Read to be delivered, and meanwhile another session finds that a second one says the same.
+        entry = read(path)
+        with self.damaged():
+            proposals.propose([{"text": "Parrot", "source": "t"}])
+        proposals.gather()
+        proposals.give_back(path, entry, "not like this")
+        (left,) = proposals.stored()[0]
+        self.assertEqual((left["id"], left["before"]), (row["id"], ["Parrot"]))
+
     def test_the_same_words_in_two_projects_are_two_proposals(self):
         alpha, beta = self.project("alpha"), self.project("beta")
         (alpha / "docs").mkdir()
