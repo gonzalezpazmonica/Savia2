@@ -163,6 +163,15 @@ class Turned(Bench):
         record.write_bytes(gone)
         self.assertEqual([r["name"] for r in kept.listing()["in_memory"]], ["csv-rows"])
 
+    def test_a_tool_dropped_while_its_note_waits_does_not_reach_the_memory(self):
+        with patch("s2.transport.invoke", **AWAY):
+            self.keep()
+            self.keep(ident="csv-lines")
+            self.assertEqual(kept.drop("csv-rows", "Not wanted")["dropped"], "csv-rows")
+        mem.flush()
+        self.assertEqual(kept.notes("shop", "csv-rows"), [])
+        self.assertEqual(len(kept.notes("shop", "csv-lines")), 1)
+
     def assert_delivered(self):
         with patch("s2.transport.invoke", **AWAY):
             self.assertEqual(self.keep()["in_memory"], "waiting")
