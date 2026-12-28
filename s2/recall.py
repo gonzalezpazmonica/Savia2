@@ -83,6 +83,12 @@ CLASS = re.compile(
 SEE_REST = "./savia memory recall '[CLASS]' with CLASS one of " + ", ".join(CLASSES)
 
 
+OLDER = (
+    "The memory searches fifty notes at a time, so older notes may be neither shown nor counted. "
+    "Find them by their words: ./savia memory recall WORDS"
+)
+
+
 def gather(cfg, queries):
     """Each literal search with its records and whether it left some out. And what Cortex warns."""
     if cfg["kind"] == "dome":
@@ -213,7 +219,7 @@ def tally(rows, partial, chosen):
         total, left = len(items), sum(r["record_id"] not in ids for r in items)
         if kind in partial:
             total, left = f"at least {total}", f"at least {left}"
-        if items or kind in partial:
+        if items:
             out[kind] = {"total": total, "omitted": left}
     return out
 
@@ -250,9 +256,11 @@ def recall(query=None, limit=5, budget=1600):
         chosen = choose(rows, 2 * limit, budget)
     if (capacity or {}).get("state") not in (None, "ok"):
         out["warning"] = "This Cortex is near or over the limit of its own backups."
-    counts = tally(rows, partial & set(rows), chosen)
+    counts = tally(rows, partial, chosen)
     if counts:
         out.update(counts=counts, see_rest=SEE_REST)
+    if partial:
+        out["older_notes"] = OLDER
     if elsewhere:
         out["other_projects"] = "Notes of other projects exist and are not shown here."
     notes = [shown(row, cut) for row, cut in chosen]
