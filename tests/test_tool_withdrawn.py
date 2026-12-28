@@ -381,6 +381,16 @@ class Turned(Bench):
         mem.change(*gone, reconcile=True)
         self.assert_nothing_comes_back("csv-rows", ROWS)
 
+    def test_asking_for_the_same_withdrawal_again_keeps_what_was_kept_since(self):
+        self.keep()
+        (row,) = kept.notes("shop", "csv-rows")
+        gone = ([], row["record_id"], row["version"], "No longer wanted")
+        mem.change(*gone)
+        self.kept_as(True, "csv-rows", ROWS)
+        (waits,) = queued()
+        mem.change(*gone)
+        self.assertEqual(queued(), [waits])
+
     def test_withdrawing_another_script_or_tool_leaves_what_waits(self):
         self.keep()
         self.keep(ident="csv-lines")

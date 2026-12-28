@@ -341,6 +341,33 @@ def replace_waiting(rec, where):
         return move_aside(old, ".replaced")
 
 
+def card_of(text):
+    """The tool and script a note holds, or None if it is not the note of a tool."""
+    found = re.match(r"(?:\[project:([a-z0-9-]+)\]|\[shared\]) \[tool:([a-z0-9-]+)\] ", text)
+    if found:
+        with contextlib.suppress(ValueError, IndexError, KeyError, TypeError):
+            digest = json.loads(text.split("\n", 1)[1])["digest"]
+            return {"project": found[1], "name": found[2], "digest": digest}
+    return None
+
+
+def cancel(card, since, where):
+    """A note of this script was withdrawn. What still waits to say it again must not arrive, and
+    the tool it would have kept on turns off.
+    """
+    with lock():
+        old = []
+        for path, entry in queued(card["project"], card["name"]):
+            waits = card_of(entry["notes"][0]["text"])
+            if waits and waits["digest"] == card["digest"] and entry.get("memory") in (where, None):
+                old.append(path)
+        aside = move_aside(old, ".withdrawn")
+    if aside:
+        link(card, withdrawn=True, since=since)
+        return set_aside("What waited to say this again", aside)
+    return None
+
+
 def available(ident):
     """A tool of the catalogue in use, or None if this edition no longer offers it."""
     cfg = open_catalog.connected()
