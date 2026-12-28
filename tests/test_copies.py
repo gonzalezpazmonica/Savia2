@@ -486,7 +486,8 @@ class Copies(test_savia.Fresh):
         self.assertEqual(mem.restore()["operations_after_the_copy"], 1)
         # That recovery ended and was told: the next one does not count it again.
         self.assertEqual(mem.restore()["operations_after_the_copy"], 0)
-        self.assertTrue(held(self.cortex)[self.save("Later")])
+        again = self.save("Later")
+        self.assertTrue(held(self.cortex)[again])
 
     def test_after_a_cut_the_next_recovery_still_counts_what_is_lost(self):
         self.save("Stays")

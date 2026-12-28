@@ -35,6 +35,8 @@ MARK = re.compile(r"(0|[1-9]\d{0,8}):[0-9a-f]{64}")
 # Unfinished work. Whatever a cut leaves here is deleted later.
 WORK = ".part-"
 RETURNED = "returned.json"
+# Beside the receipts, while a recovery has not ended.
+RECOVERING = "recovering.json"
 UNREADABLE = (
     OSError,
     ValueError,
@@ -123,6 +125,7 @@ def daily_copies():
                 if ct.is_new(cfg):
                     continue
                 folder, db = folder_of(cfg), Path(ct.paths(cfg)[1])
+                put_back(cfg)
                 sweep(db.parent)
                 # First of all: a folder put back from another day has old dates and looks unchanged.
                 forgotten = behind(cfg)
@@ -378,10 +381,13 @@ def notes(db, namespace):
 
 def beside(cfg, namespace):
     """The ledger beside the database and its mirror. Cortex reads both."""
-    db = ct.paths(cfg)[1]
-    mirror = Path(cfg["keys"]) / "withdrawn" / (sha(os.fsencode(os.path.realpath(db))) + ".jsonl")
-    files = [p for p in (Path(f"{db}.withdrawn"), mirror) if p.is_file()]
+    files = [p for p in (Path(f"{ct.paths(cfg)[1]}.withdrawn"), mirror(cfg)) if p.is_file()]
     return [ledger_of(ledger_text(p), namespace) for p in files]
+
+
+def mirror(cfg):
+    real = os.path.realpath(ct.paths(cfg)[1])
+    return Path(cfg["keys"]) / "withdrawn" / (sha(os.fsencode(real)) + ".jsonl")
 
 
 def sources(cfg, known, namespace):
@@ -390,7 +396,7 @@ def sources(cfg, known, namespace):
     `known` holds the marks already reached: only a copy of 0.6 that is not among them is read whole.
     """
     found, ledgers = [], []
-    folder = home() / "receipts" / space(cfg)
+    folder = receipts_of(cfg)
     receipts = [p for p in folder.glob("op-*") if p.suffix in (".json", ".lost")]
     for p in sorted(receipts, key=lambda p: p.stat().st_mtime_ns):
         raw = p.read_bytes()
@@ -474,6 +480,7 @@ def restore(file=None, returning=None):
         need(entry["kind"] == "own", "Only for the Cortex kept by Savia2. Use its own procedure.")
         cfg = ct.own(brains.current(), check=False)
         namespace, folder = ct.OWN["namespace"], folder_of(cfg)
+        untold = put_back(cfg)
         name, _, said = (file or "").partition(":returning=")
         if said:
             returning = said.split(",")
@@ -486,9 +493,13 @@ def restore(file=None, returning=None):
             source, content, passed = choose(candidates, here, namespace)
             text, forgotten = withdrawals(cfg, source, content, namespace, returning)
             stage = rebuild(cfg, here / "stage", content, text, namespace)
-            # Before the change: a request repeated because its receipt is gone does no harm.
-            lost = forget(cfg, content.made)
-            aside = swap(cfg, stage)
+            # Before the change: no receipt may speak of a note that is no longer there.
+            lost = forget(cfg, content.made, stage, untold)
+            try:
+                aside = swap(cfg, stage)
+            except BaseException:
+                put_back(cfg)
+                raise
         accept(folder, forgotten)
         out = {
             "restored_from": source.name,
@@ -500,7 +511,10 @@ def restore(file=None, returning=None):
             out["passed_over"] = passed
         if returning:
             out["returned"] = returning
-        return {**out, **ct.status(ct.configuration())}
+        out.update(ct.status(ct.configuration()))
+        # The last step: until here, the next recovery counts again what this one lost.
+        (receipts_of(cfg) / RECOVERING).unlink(missing_ok=True)
+        return out
 
 
 def choose(candidates, folder, namespace):
@@ -686,14 +700,49 @@ def turn(cfg, db):
         path.unlink(missing_ok=True)
 
 
-def forget(cfg, limit):
-    """Notes saved after the copy are gone. Without their receipts they can be saved again."""
-    lost = 0
-    for p in (home() / "receipts" / space(cfg)).glob("op-*.json"):
-        if datetime.fromtimestamp(p.stat().st_mtime, timezone.utc) > limit:
-            p.rename(p.with_suffix(".lost"))
-            lost += 1
-    return lost
+def receipts_of(cfg):
+    return home() / "receipts" / space(cfg)
+
+
+def forget(cfg, limit, stage, untold):
+    """Notes saved after the copy are gone. Without their receipts they can be saved again.
+
+    What is being forgotten is written down first, with the file that is about to be the base.
+    """
+    folder, after = receipts_of(cfg), limit.timestamp()
+    dates = {p.stem: p.stat().st_mtime for p in folder.glob("op-*.json")}
+    late = {name: date for name, date in dates.items() if date > after}
+    new = Path(ct.paths({**cfg, "dir": str(stage)})[1]).stat().st_ino
+    save(folder / RECOVERING, {"base": new, "receipts": late, "untold": untold})
+    for name in late:
+        (folder / f"{name}.json").rename(folder / f"{name}.lost")
+    return len({*late, *(name for name, date in untold.items() if date > after)})
+
+
+def put_back(cfg):
+    """Settle a recovery that did not end. If the base did not change, its receipts come back.
+
+    If it did, they stay lost. Returns the ones that no answer has told of yet, with their dates.
+    """
+    folder = receipts_of(cfg)
+    path, db = folder / RECOVERING, Path(ct.paths(cfg)[1])
+    cut = read(path)
+    if cut is None:
+        return {}
+    untold = cut["untold"]
+    if db.exists() and db.stat().st_ino == cut["base"]:
+        untold = {**untold, **cut["receipts"]}
+    else:
+        for name in cut["receipts"]:
+            lost, kept = folder / f"{name}.lost", folder / f"{name}.json"
+            # An older recovery may have left a lost one with the same name.
+            if lost.exists() and not kept.exists():
+                lost.rename(kept)
+    if untold:
+        save(path, {"base": None, "receipts": {}, "untold": untold})
+    else:
+        path.unlink()
+    return untold
 
 
 def accept(folder, forgotten):
