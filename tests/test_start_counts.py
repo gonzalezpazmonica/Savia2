@@ -3,6 +3,8 @@
 import io
 import os
 import shutil
+import sys
+import types
 import unittest
 from contextlib import redirect_stdout
 from unittest.mock import patch
@@ -142,6 +144,13 @@ class Counts(Fresh):
         with patch("s2.start.proposals", return_value=rows):
             waits = start.start()["awaiting_decision"]
         self.assertEqual(waits["proposals"], {"count": 2, "since": "2026-12-03"})
+
+    def test_the_proposals_of_an_installed_module_are_counted(self):
+        rows = [{"date": "2026-12-09T08:00:00Z"}, {"date": "2026-12-05T08:00:00Z"}]
+        module = types.SimpleNamespace(waiting=lambda: rows)
+        with patch.dict(sys.modules, {"s2.proposals": module}):
+            waits = start.start()["awaiting_decision"]
+        self.assertEqual(waits["proposals"], {"count": 2, "since": "2026-12-05"})
 
     def test_after_compacting_it_asks_to_propose(self):
         with redirect_stdout(io.StringIO()) as said:
