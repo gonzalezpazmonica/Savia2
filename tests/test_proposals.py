@@ -501,6 +501,26 @@ class Proposed(Fresh):
         self.approve(row, rc=2)
         self.cli("memory", "reject", row["id"], rc=2)
 
+    def test_rejecting_deletes_the_text_as_it_was_before_its_project_was_known(self):
+        (self.root / "alpha").mkdir()
+        projects.add("alpha", [self.root / "alpha"], None)
+        path, text = home() / "projects.json", 'The parrot\nis called "Verde"'
+        good = path.read_bytes()
+        with patch.dict(os.environ, {"SAVIA2_PROJECT": "alpha"}):
+            path.write_bytes(b"{")
+            row = self.propose(text)
+            self.assertIn("blocked", row)
+            path.write_bytes(good)
+            self.cli("brief", raw=encode(row) + b"line\n" * 2000)
+            other = self.cli("brief", raw=b"The parrot\n" * 2000)
+            (now,) = self.pending()
+            self.assertEqual(now["text"], "[project:alpha] " + text)
+            self.assertTrue(self.in_profile("is called"))
+            self.cli("memory", "reject", row["id"])
+        self.assertEqual(self.in_profile("is called"), [])
+        # Only the outputs that hold the whole text go.
+        self.assertEqual(len(list((home() / "outputs").glob("o-*.log"))), 1, other)
+
     def test_without_an_answer_it_goes_on_waiting_and_says_since_when(self):
         self.legacy({"text": "Said long ago", "source": "t", "kind": "decision"})
         for _ in range(3):
