@@ -320,6 +320,79 @@ class Turned(Bench):
         mem.flush()
         self.assertEqual(kept.recover("csv-rows")["script_without_authority"], ROWS)
 
+    def assert_nothing_comes_back(self, ident, script):
+        mem.flush()
+        self.assertEqual(queued(), [])
+        self.assertEqual(alive(ident, script), [])
+        with self.assertRaisesRegex(Stop, "withdrawn"):
+            kept.use(ident, ["x.csv"])
+
+    def test_a_withdrawal_stops_what_waits_also_after_a_delivery_between_keeps(self):
+        rows = itertools.product((False, True), (False, True), (False, True))
+        for n, (first, second, delivered) in enumerate(rows):
+            ident = f"between-{n}"
+            with self.subTest(silent=(first, second), delivered_between=delivered):
+                self.kept_as(first, ident, ROWS)
+                self.kept_as(second, ident)
+                if delivered:
+                    mem.flush()
+                self.kept_as(True, ident, ROWS)
+                seen = alive(ident, ROWS)
+                forget(kept.notes("shop", ident))
+                if seen:
+                    self.assert_nothing_comes_back(ident, ROWS)
+                else:
+                    # No note of this script to withdraw yet: it arrives and the tool works.
+                    mem.flush()
+                    self.assertEqual(len(alive(ident, ROWS)), 1)
+                    self.assertEqual(kept.use(ident, ["x.csv"])["output"], "2")
+
+    def test_a_withdrawal_stops_other_words_of_the_same_script(self):
+        self.keep()
+        self.kept_as(True, "csv-rows", ROWS, does="Other words")
+        forget(kept.notes("shop", "csv-rows"))
+        self.assert_nothing_comes_back("csv-rows", ROWS)
+
+    def test_withdrawing_says_where_the_waiting_note_is(self):
+        self.keep()
+        self.kept_as(True, "csv-rows", ROWS, does="Other words")
+        (row,) = kept.notes("shop", "csv-rows")
+        out = mem.change([], row["record_id"], row["version"], "No longer wanted")
+        (aside,) = (home() / mem.OUTBOX).glob("*.withdrawn")
+        self.assertIn(str(aside), out["set_aside"])
+        command = shlex.split(out["set_aside"].split("To delete: ", 1)[1])
+        self.assertEqual(command, ["rm", "--", str(aside)])
+
+    def test_a_withdrawal_confirmed_on_a_second_try_stops_what_waits(self):
+        self.keep()
+        self.kept_as(True, "csv-rows", ROWS, does="Other words")
+        (row,) = kept.notes("shop", "csv-rows")
+        gone = ([], row["record_id"], row["version"], "No longer wanted")
+        real = ct.invoke
+
+        def answer_lost(cfg, op, args):
+            out = real(cfg, op, args)
+            if op == "batch":
+                raise Stop("Cortex · the answer was lost")
+            return out
+
+        with patch("s2.transport.invoke", side_effect=answer_lost), self.assertRaises(Stop):
+            mem.change(*gone)
+        mem.change(*gone, reconcile=True)
+        self.assert_nothing_comes_back("csv-rows", ROWS)
+
+    def test_withdrawing_another_script_or_tool_leaves_what_waits(self):
+        self.keep()
+        self.keep(ident="csv-lines")
+        self.kept_as(True, "csv-rows", TWO)
+        (waits,) = queued()
+        for ident in ("csv-rows", "csv-lines"):
+            (row,) = kept.notes("shop", ident)
+            out = mem.change([], row["record_id"], row["version"], "No longer wanted")
+            self.assertNotIn("set_aside", out)
+        self.assertEqual(queued(), [waits])
+        self.assertEqual(kept.use("csv-rows", ["x.csv"])["output"], "2\ntwo")
+
     def test_keeping_says_where_the_replaced_waiting_note_is(self):
         self.kept_as(True, "csv-rows")
         out = self.kept_as(True, "csv-rows", ROWS)
