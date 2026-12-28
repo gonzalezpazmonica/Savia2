@@ -514,10 +514,11 @@ def vouched(entry):
     with contextlib.suppress(Stop, OSError, ValueError, KeyError, IndexError, TypeError):
         (note,) = entry["notes"]
         found = card_of(note["text"])
-        said = {**json.loads(note["text"].split("\n", 1)[1]), "project": found["project"]}
         here = load(folder(found["project"]) / (found["name"] + ".json"))
-        whole = {k: note[k] for k in ("text", "source")} == draft(said)
-        return whole and all(here[k] == said[k] for k in FIELDS)
+        # The only two fields that are not in what `tool keep` showed are dates.
+        for date in (note.get("date") or entry["date"], here.get("again")):
+            memory.instant(date)
+        return {k: note[k] for k in ("text", "source")} == draft(here)
     return False
 
 
