@@ -323,6 +323,7 @@ def reject(idents):
 
 def erase(texts):
     """Outputs of earlier commands that ./savia brief kept with one of these texts."""
+    texts = [t for t in texts if t.strip()]
     marks = [m.encode() for t in texts for m in (t, json.dumps(t, ensure_ascii=False)[1:-1])]
     for path in private(home() / "outputs").glob("o-*.log"):
         with contextlib.suppress(OSError):
