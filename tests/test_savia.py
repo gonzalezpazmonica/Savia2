@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -13,7 +14,7 @@ from s2 import jobs as j
 from s2 import memory as mem
 from s2 import start
 from s2 import transport as ct
-from s2.base import ROOT, Stop, encode, home, parse, read, save
+from s2.base import ROOT, Stop, encode, home, parse, save
 from tools.compare import compare
 from tools.pulse import pulse
 
@@ -259,6 +260,10 @@ class Cortex(Fresh):
         self.assertEqual(mem.search("indivisible")["references"], [])
         self.assertEqual(mem.search("tuesday")["references"], [])
 
+    def exported(self, copy):
+        with zipfile.ZipFile(copy) as z:
+            return z.read("export.json")
+
     def test_batch_and_sealed_backup(self):
         self.cli("memory", "init")
         received = self.cli("memory", "batch", raw=(ROOT / "examples/batch.json").read_bytes())
@@ -267,7 +272,7 @@ class Cortex(Fresh):
         p = Path(meta["file"])
         self.assertEqual(meta["records"], 2)
         self.assertEqual(p.stat().st_mode & 0o777, 0o600)
-        self.assertEqual(read(p)["sha256"], meta["seal"])
+        self.assertEqual(parse(self.exported(p))["sha256"], meta["seal"])
         self.assertEqual(home().stat().st_mode & 0o777, 0o700)
 
     def test_restore_old_backup_keeps_withdrawals(self):
@@ -285,7 +290,7 @@ class Cortex(Fresh):
         env["CORTEX_WITHDRAWAL_WATERMARK"] = latest["watermark"]
         proc = subprocess.run(
             ct.node() + [str(ct.ENGINE / "src/cli.ts"), "restore", scope, str(target)],
-            input=Path(old["file"]).read_bytes(),
+            input=self.exported(old["file"]),
             env=env,
             capture_output=True,
             timeout=18,

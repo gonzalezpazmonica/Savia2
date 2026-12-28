@@ -275,6 +275,16 @@ class Copies(test_savia.Fresh):
         self.assertIsNone(held(self.cortex)[goes])
         self.assertEqual(mem.daily_copies(), {})
 
+    def test_what_a_cut_left_half_done_is_deleted_later(self):
+        self.save("Stays")
+        now, before = self.cortex / ".part-now", self.cortex / ".part-before"
+        for folder in (now, before):
+            folder.mkdir()
+            (folder / "cortex.sqlite").write_text("half")
+        os.utime(before, (0, 0))
+        mem.daily_copies()
+        self.assertEqual((now.exists(), before.exists()), (True, False))
+
     # The whole rehearsal.
 
     def rehearse(self, expected):

@@ -370,9 +370,18 @@ def invoke(cfg, op, args):
         cwd=src.parent,
         timeout=18,
     )
+    error, detail, warnings = said(proc.stderr)
+    if proc.returncode:
+        fail(error, detail, cfg)
+    need(len(proc.stdout) < 12 * 1024 * 1024, "Unexpected Cortex output.")
+    return parse(proc.stdout), warnings
+
+
+def said(stderr):
+    """The error, its detail and the warnings that a Cortex command wrote."""
     warnings = []
     error, detail = "UNAVAILABLE", None
-    for raw in proc.stderr.splitlines():
+    for raw in stderr.splitlines():
         try:
             msg = parse(raw)
         except (ValueError, Stop):
@@ -381,13 +390,11 @@ def invoke(cfg, op, args):
             error, detail = msg["error"], msg.get("detail")
         if isinstance(msg, dict) and "warning" in msg:
             warnings.append(safe_code(msg["warning"]))
-    if proc.returncode:
-        fail(error, detail, cfg)
-    need(len(proc.stdout) < 12 * 1024 * 1024, "Unexpected Cortex output.")
-    return parse(proc.stdout), warnings
+    return error, detail, warnings
 
 
 def restore(cfg, bundle, watermark):
+    """Build a new base from an export. The ledger beside it must reach the mark given."""
     proc = subprocess.run(
         [*node(), str(Path(cfg["repo"]) / "src/cli.ts"), "restore", *paths(cfg)],
         input=bundle,
@@ -396,7 +403,11 @@ def restore(cfg, bundle, watermark):
         cwd=cfg["repo"],
         timeout=60,
     )
-    need(proc.returncode == 0, "Cortex refused the copy. Your files were left as they were.")
+    if proc.returncode:
+        try:
+            fail(*said(proc.stderr)[:2], cfg)
+        except Stop as e:
+            raise Stop(f"Cortex refused the copy. Your files were left as they were. {e}") from None
 
 
 def server(cfg):
