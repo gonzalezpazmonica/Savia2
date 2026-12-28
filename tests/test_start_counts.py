@@ -160,6 +160,24 @@ class Counts(Fresh):
         self.assertIn("lost its source", past[0])
         self.assertNotIn("Summarise", str(past))
 
+    def test_no_note_of_the_start_repeats_a_lesson_that_lost_its_source(self):
+        source = self.save("The agenda goes on Fridays")["observe"][0]["record_id"]
+        self.learned(self.task(refs=[source]))
+        self.assertIn("Summarise", str(self.said()["notes"]))
+        mem.change([], source, 1, "Wrong")
+        views = (
+            self.said(),
+            mem.recall(),
+            mem.recall("[other]"),
+            mem.recall("Summarise minutes"),
+        )
+        for out in views:
+            self.assertNotIn("Summarise", str(out))
+            [note] = out["notes"]
+            # Its reference stays, so that it can be withdrawn.
+            self.assertIn("lost its source", note["text"])
+            self.assertTrue(note["id"])
+
     def test_withdrawing_the_lesson_removes_it(self):
         task = self.task()
         self.learned(task)
