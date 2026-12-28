@@ -78,6 +78,7 @@ class Counts(Fresh):
         out = self.said()
         shown = sum("[decision]" in n["text"] for n in out["notes"])
         self.assertEqual(out["counts"]["decision"], {"total": 60, "omitted": 60 - shown})
+        self.assertNotIn("older_notes", out)
 
     def test_old_norms_are_not_covered_by_new_ones(self):
         # Same shape and same number of old and new ones: taking the latest or the longest fails.
@@ -255,6 +256,21 @@ class CountsOverCortex(Counts):
             whole = "[shared] [fact] " + text
             self.assertEqual(note["text"], whole[: len(note["text"])])
             self.assertEqual(note["length"], len(whole))
+
+    def test_it_says_that_older_notes_may_be_neither_shown_nor_counted(self):
+        self.put([f"Numbered rule {i}" for i in range(4)])
+        self.assertNotIn("older_notes", self.said())
+        self.put([f"Later rule {i}" for i in range(60)])
+        for out in (self.said(), mem.recall(), mem.recall("[decision]")):
+            self.assertIn("neither shown nor counted", out["older_notes"])
+            self.assertIn("memory recall", out["older_notes"])
+
+    def test_no_empty_class_is_listed(self):
+        self.put([f"Numbered rule {i}" for i in range(60)])
+        out = self.said()
+        self.assertEqual(list(out["counts"]), ["decision"])
+        # A note without a class may still be further back, and that is still said.
+        self.assertIn("older_notes", out)
 
 
 if __name__ == "__main__":
