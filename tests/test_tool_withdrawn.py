@@ -7,8 +7,9 @@ from unittest.mock import patch
 from test_memory import needs_node
 from test_tools import ROWS, Bench
 
-from s2 import kept, setup, start, ways
+from s2 import contracts, kept, setup, start, ways
 from s2 import memory as mem
+from s2 import transport as ct
 from s2.base import Stop, home, read, save
 
 AWAY = {"side_effect": Stop("away")}
@@ -160,6 +161,17 @@ class Folder(Turned):
 class Cortex(Turned):
     def choose(self):
         setup.answer("memory", "own")
+
+    def test_the_rehearsal_refuses_a_cortex_that_answers_with_other_codes(self):
+        answered = ct.fail
+        self.assertTrue(contracts.cortex(ct.ENGINE))
+        for code in ("NOT_FOUND", "WITHDRAWN_BEFORE"):
+
+            def renamed(raw, code=code):
+                answered("UNAVAILABLE" if raw == code else raw)
+
+            with self.subTest(code=code), patch("s2.transport.fail", renamed):
+                self.assertRaises(Stop, contracts.cortex, ct.ENGINE)
 
 
 del Turned
