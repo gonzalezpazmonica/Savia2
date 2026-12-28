@@ -239,7 +239,7 @@ class Cortex(Kept):
     def test_one_copy_a_day_and_seven_at_most(self):
         self.save("One")
         for day in range(1, 10):
-            with patch("s2.memory.utc", return_value=f"2027-01-{day:02}T10:00:00+00:00"):
+            with patch("s2.copies.utc", return_value=f"2027-01-{day:02}T10:00:00+00:00"):
                 self.save(f"Day {day}")
                 mem.daily_copies()
                 mem.daily_copies()
@@ -247,7 +247,7 @@ class Cortex(Kept):
         self.assertEqual(len(copies), 7)
         self.assertTrue(copies[0].startswith("daily-2027-01-03"))
         self.damage()
-        with patch("s2.memory.utc", return_value="2027-02-01T10:00:00+00:00"):
+        with patch("s2.copies.utc", return_value="2027-02-01T10:00:00+00:00"):
             self.assertIn("main", mem.daily_copies())
         self.assertEqual(len(list((home() / "backups").rglob("daily-*"))), 7)
 
