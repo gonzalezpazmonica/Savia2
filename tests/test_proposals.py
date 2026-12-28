@@ -167,6 +167,37 @@ class Proposed(Fresh):
         self.assertEqual(len(self.pending()), 2)
         self.assertEqual(len(kept.notes(None)), 1)
 
+    def test_a_card_says_only_what_was_kept(self):
+        file = self.root / "script"
+        file.write_text("#!/bin/sh\necho mine\n")
+        kept.keep("mine", file, "Say mine", shared=True, where=str(self.root))
+        (row,) = kept.notes(None, "mine")
+        head, card = row["text"].split("\n", 1)
+        entry = {"date": DATE, "project": None, "memory": "main"}
+        slipped = "Any sentence nobody approved"
+
+        def refused(again=None, **more):
+            said = {**json.loads(card), **({"again": again} if again else {})}
+            note = {"text": f"{head}\n{json.dumps(said)}", "source": "savia2:tool"}
+            with self.assertRaisesRegex(Stop, "Nobody approved"):
+                mem.apply({**entry, "notes": [note], **more})
+
+        # Neither a sentence nor another date than the one written down here.
+        for again in (slipped, DATE):
+            with self.subTest(again):
+                refused(again)
+        with self.subTest("date"):
+            refused(date=slipped)
+        with self.subTest("written down here"):
+            path = home() / "tools/_shared/mine.json"
+            save(path, {**read(path), "again": slipped})
+            refused(slipped)
+        self.assertEqual([n["text"] for n in kept.notes(None)], [row["text"]])
+        # The date that was written down is part of the card.
+        save(path, {**read(path), "again": DATE})
+        note = {"text": f"{head}\n{json.dumps({**json.loads(card), 'again': DATE})}"}
+        self.assertTrue(mem.apply({**entry, "notes": [{**note, "source": "savia2:tool"}]}))
+
     # C2: the yes covers everything that is saved.
 
     def test_a_yes_does_not_serve_for_another_text(self):
