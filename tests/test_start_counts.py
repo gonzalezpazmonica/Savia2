@@ -313,6 +313,67 @@ class CountsOverCortex(Counts):
             self.said()
         self.assertEqual(asked, [300])
 
+    def test_beyond_the_window_the_oldest_of_each_class_still_enter(self):
+        self.put(["First norm of the house"], year=2024)
+        self.put(["First taste of the house"], kind="preference", year=2024)
+        mem.change([{"text": "[shared] First loose words", "source": "test"}])
+        self.put([f"Later norm {i}" for i in range(60)])
+        self.put([f"Later taste {i}" for i in range(60)], kind="preference")
+        for out in (self.said(), mem.recall()):
+            texts = " ".join(n["text"] for n in out["notes"])
+            for wanted in ("First norm", "First taste", "First loose", "Later norm", "Later taste"):
+                self.assertIn(wanted, texts)
+            # What the window did not count is still not given as a total.
+            self.assertTrue(str(out["counts"]["decision"]["total"]).startswith("at least"))
+        self.assertIn("First norm", str(mem.recall("[decision]")["notes"]))
+        self.assertIn("First loose", str(mem.recall("[other]")["notes"]))
+
+    def test_old_notes_saved_later_do_not_cover_the_newest(self):
+        # The window goes by when a note was saved, and the start by the date it speaks of.
+        self.put(["Newest norm of the house"], year=2026)
+        self.put([f"Imported norm {i}" for i in range(60)], year=2024)
+        for out in (self.said(), mem.recall(), mem.recall("[decision]")):
+            self.assertIn("Newest norm", out["notes"][0]["text"])
+
+    def test_beyond_the_window_nothing_withdrawn_or_of_another_project_comes_back(self):
+        with self.project("alpha"):
+            self.save("Alpha secret plan", kind="decision", date="2020-01-01T00:00:00Z")
+        old = [{"text": "[shared] [decision] Withdrawn norm", "source": "test"}]
+        gone = mem.change([{**old[0], "date": "2021-01-01T00:00:00Z"}])["observe"][0]["record_id"]
+        self.put([f"Later norm {i}" for i in range(60)])
+        self.assertIn("Withdrawn norm", str(self.said()["notes"]))
+        mem.change([], gone, 1, "Wrong")
+        with self.project("beta"):
+            for out in (self.said(), mem.recall()):
+                self.assertNotIn("Withdrawn norm", str(out))
+                self.assertNotIn("lpha", str(out))
+                self.assertIn("other projects", out["other_projects"])
+
+    def without_the_whole(self):
+        refusal = "if (this.readOnly) throw new CortexError('UNAVAILABLE');"
+        return self.edition("case 'export': {", "case 'export': { " + refusal)
+
+    def test_an_edition_that_cannot_be_read_whole_still_gives_memory_and_says_so(self):
+        self.put(["First norm of the house"], year=2024)
+        self.put([f"Later norm {i}" for i in range(60)])
+        engine = {"repo": str(self.without_the_whole()), "mcp": False}
+        with patch("s2.transport.engine", return_value=engine):
+            out = self.said()
+        self.assertEqual(out["state"], "available")
+        self.assertNotIn("First norm", str(out["notes"]))
+        self.assertIn("The oldest may be missing", out["older_notes"])
+        self.assertNotIn("The oldest may be missing", self.said()["older_notes"])
+
+    def test_the_rehearsal_asks_to_read_beyond_the_window(self):
+        self.assertRaises(Stop, contracts.cortex, self.without_the_whole())
+
+    def test_the_advice_for_older_notes_finds_them(self):
+        # Words that many notes share find any of them, so the advice says which ones to use.
+        self.put(["Water the fern beside the harbour window"], year=2024)
+        self.put([f"Many {i:02d} end" for i in range(61)])
+        self.assertIn("distinctive words", self.said()["older_notes"])
+        self.assertIn("fern", mem.recall("fern harbour")["notes"][0]["text"])
+
     def test_no_empty_class_is_listed(self):
         self.put([f"Numbered rule {i}" for i in range(60)])
         out = self.said()
