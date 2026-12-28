@@ -11,7 +11,8 @@ from test_savia import Fresh
 from s2 import catalog as cat
 from s2 import memory as mem
 from s2 import projects, setup, start
-from s2.base import encode, home, save
+from s2 import transport as ct
+from s2.base import encode, home
 
 
 class Counts(Fresh):
@@ -186,6 +187,17 @@ class CountsOverCortex(Counts):
         shown = sum("[decision]" in n["text"] for n in out["notes"])
         self.assertEqual(row["total"], "at least 50")
         self.assertEqual(row["omitted"], f"at least {50 - shown}")
+
+    def test_without_flags_per_search_a_full_window_still_says_at_least(self):
+        # Through the MCP server only the records come back.
+        self.put([f"Numbered rule {i}" for i in range(60)])
+        real = ct.recall
+
+        def bare(*args):
+            return {"records": real(*args)["records"]}
+
+        with patch("s2.transport.recall", side_effect=bare):
+            self.assertEqual(mem.recall()["counts"]["decision"]["total"], "at least 50")
 
     def test_exactly_the_window_is_exact(self):
         self.put([f"Numbered rule {i}" for i in range(50)])

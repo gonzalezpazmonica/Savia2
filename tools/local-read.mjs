@@ -21,11 +21,13 @@ try {
     const run = (op, a) => store.execute(who.scope, op, a, readBudget(process.env))
     // `recall`: several searches and the text of what they find, in the same start.
     const recall = () => {
-      const ids = args.queries.flatMap(([op, query]) => {
+      const found = args.queries.map(([op, query]) => {
         if (!['search','find'].includes(op)) throw {code:'INVALID_INPUT'}
-        return run(op, {query, limit:args.limit}).hits.map(h => h.record_id)
+        const {hits, truncated} = run(op, {query, limit:args.limit})
+        return {ids:hits.map(h => h.record_id), truncated}
       })
-      return {records:[...new Set(ids)].map(record_id => run('get', {record_id})), capacity:run('status', {}).backup}
+      const ids = [...new Set(found.flatMap(f => f.ids))]
+      return {records:ids.map(record_id => run('get', {record_id})), found, capacity:run('status', {}).backup}
     }
     const result = action === 'recall' ? recall() :
       action === 'get' ? args.map(a => run('get', a)) : run(action, args)
