@@ -289,7 +289,7 @@ def send(cfg, path, prev, body, withdrawn):
     until what waits to say it again is set aside, `stopping` says when: cut, asking again ends it.
     """
     try:
-        if takes_fields(cfg) and any(held(cfg, item) for item in body["observe"]):
+        if any(held(cfg, item) for item in body["observe"]):
             ct.fail("WITHDRAWN_BEFORE")
         result, w = ct.invoke(cfg, "batch", body)
     except Refused:
@@ -377,27 +377,58 @@ def history(limit=10):
 KINDS = ("decision", "lesson", "preference", "fact", "hypothesis")
 
 
-STACKED = re.compile(rf"\s*\[(?:shared|project:(?P<project>[^\]]*)|{'|'.join(KINDS)})\]\s*")
+STACKED = re.compile(
+    rf"\s*\[(?:shared|project:(?P<project>[^\]]*)|{'|'.join(KINDS)})\]\s*", re.IGNORECASE
+)
+# The most that one question to the memory holds: beginnings, and bytes to compare.
+BEGINNINGS, COMPARED = 50_000, 100_000_000
+
+
+def beginnings(names, typed=()):
+    """All that Savia2 can have written before a phrase, given the names of the projects.
+
+    A saved text is the label of Savia2, if it put one (see `label` and `tag`), and then what the
+    person typed, which may begin with labels too: up to two, with or without spaces. Two that say
+    for whom it is are asked for only without the one of Savia2. `typed` are other beginnings to
+    ask for, whatever their length.
+    """
+    marks = ["[shared]", *(f"[project:{n}]" for n in sorted(names))]
+    kinds = [f"[{k}]" for k in KINDS]
+    own = ["", *(f"{m} {k}".strip() + " " for m in marks for k in ("", *kinds))]
+    whom, one = ([x + gap for x in found for gap in ("", " ")] for found in (marks, marks + kinds))
+    two = [a + b for a in one for b in one if a not in whom or b not in whom]
+    found = [o + t for o in own for t in ("", *typed, *one, *two)]
+    return list(dict.fromkeys([*found, *(a + b for a in whom for b in whom)]))
 
 
 def held(cfg, item):
-    """Whether this phrase was withdrawn under a label. The memory knows a withdrawn text word for
-    word, so it is asked for every form that the phrase can have had.
+    """Whether this phrase was withdrawn under any label. The memory knows a withdrawn text word for
+    word, so it is asked for every form that the phrase can have had. One that cannot tell, through
+    its MCP server or without a way to ask, still refuses the very same text.
     """
-    where, body = {item.get("project"), *projects.table()}, item["text"]
+    if cfg["kind"] == "dome" or cfg["mcp"]:
+        return False
+    text = body = item["text"]
+    names, typed = {item.get("project"), *projects.table()}, []
     while found := STACKED.match(body):
-        where.add(found["project"])
+        names.add(found["project"])
+        typed.append(body)
         body = body[found.end() :]
     if not body:
         return False
-    marks = ["[shared] ", *sorted(f"[project:{p}] " for p in where if p), ""]
-    kinds = ["", *(f"[{k}] " for k in KINDS)]
-    asked = {"queries": [], "limit": 1}
-    asked["withdrawn"] = [mark + kind + body for mark in marks for kind in kinds]
-    if not any(ct.invoke(cfg, "recall", asked)[0]["withdrawn"]):
+    # The same words as now, with all or some of the labels that they begin with.
+    typed = [t[: len(t) - len(body)] for t in typed]
+    asked = beginnings(names - {None}, typed)
+    size = max(1, min(BEGINNINGS, COMPARED // (len(body.encode()) + 100)))
+    parts = (asked[i : i + size] for i in range(0, len(asked), size))
+    question = {"queries": [], "limit": 1, "rest": body}
+    if not any(
+        any(ct.invoke(cfg, "recall", {**question, "withdrawn": part})[0]["withdrawn"] or ())
+        for part in parts
+    ):
         return False
     # A label that moved to the fields leaves its old form withdrawn, while the note is there.
-    project = item.get("project") or owner(item["text"])
+    project = item.get("project") or owner(text)
     rows = ct.recall(cfg, [("search", body.splitlines()[0][:200])], WINDOW)["records"]
     return not any(
         r["text"] and bare(r["text"]) == body and owner(r["text"], r.get("project")) == project

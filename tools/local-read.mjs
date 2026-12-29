@@ -1,9 +1,10 @@
-// Uses only the Store interface of Cortex. No SQL, and model data is never imported as code.
+// Uses the Store interface of Cortex, and how it marks a withdrawn text. No SQL, and model data is never imported as code.
 // `get` takes a list and `recall` searches and reads, so that several steps cost one engine start.
 // If a new edition of Cortex changes this inside, Savia2 reads through its MCP server instead.
 import {pathToFileURL} from 'node:url'
 import {join} from 'node:path'
-import {readFileSync} from 'node:fs'
+import {createHash} from 'node:crypto'
+import {existsSync, readFileSync, realpathSync} from 'node:fs'
 process.umask(0o077)
 const [src, scope, db, action] = process.argv.slice(2)
 const load = name => import(pathToFileURL(join(src, name+'.ts')).href)
@@ -11,6 +12,7 @@ try {
   const {loadIdentity, isExpired} = await load('identity')
   const {Store} = await load('store')
   const {readBudget} = await load('mcp_budget')
+  const marks = await load('marks').catch(() => ({}))
   const who = loadIdentity(scope)
   if (isExpired(who)) throw {code:'IDENTITY_EXPIRED'}
   if (!['get','search','find','recall'].includes(action)) throw {code:'INVALID_INPUT'}
@@ -54,11 +56,35 @@ try {
       } while (cursor !== null)
       return {records:[...first, ...latest], dropped}
     }
+    // For each beginning, whether a withdrawn note held it followed by `rest`, word for word; null if
+    // this edition cannot tell. The store reads its ledger again for every text it is asked about, so
+    // it is asked once, which also checks its key and its ledger. The thousands of forms of a phrase
+    // are compared here with the marks of the ledger, made by the same function of that edition.
+    const withdrawn = (starts, rest) => {
+      if (!store.withdrawnBefore) return null
+      const {namespace} = who.scope
+      const ask = start => store.withdrawnBefore(namespace, start + rest).length > 0
+      if (!marks.markOf || !marks.readKeyring || !marks.stateDir) return starts.map(ask)
+      if (starts.length) ask(starts[0])
+      const ring = marks.readKeyring()
+      const mirror = join(marks.stateDir(), 'withdrawn',
+        createHash('sha256').update(realpathSync(db)).digest('hex')+'.jsonl')
+      const known = new Set()
+      for (const file of [db+'.withdrawn', mirror]) {
+        for (const line of existsSync(file) ? readFileSync(file, 'utf8').split('\n') : []) {
+          try {
+            const row = JSON.parse(line)
+            if (row.namespace === namespace && typeof row.mark === 'string') known.add(row.mark)
+          } catch { /* a line cut short says nothing; the store has already judged its ledger */ }
+        }
+      }
+      const keys = [...new Set([...known].map(mark => mark.split(':')[0]))]
+      return starts.map(start => keys.some(id =>
+        known.has(marks.markOf(id, ring.keys.get(id), namespace, start + rest))))
+    }
     // `recall`: several searches and the text of what they find, in the same start.
     const recall = () => {
-      // For each text of `withdrawn`, whether a withdrawn note held it, word for word.
-      if (args.withdrawn) return {records:[], withdrawn:args.withdrawn.map(text =>
-        store.withdrawnBefore(who.scope.namespace, text).length > 0)}
+      if (args.withdrawn) return {records:[], withdrawn:withdrawn(args.withdrawn, args.rest ?? '')}
       const found = args.queries.map(([op, query, only]) => {
         if (!['search','find'].includes(op)) throw {code:'INVALID_INPUT'}
         const {hits, truncated} = run(op, {query, limit:args.limit, ...labels(only ?? {})})
