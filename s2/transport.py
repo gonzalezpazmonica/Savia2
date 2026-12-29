@@ -1,4 +1,5 @@
-"""The memory in use. Cortex writes through its CLI and reads through an adapter or its MCP server.
+"""The memory in use. Cortex writes through its CLI. It is read through `cortex read` where it is
+offered, and if not through an adapter or its MCP server.
 
 A dome answers the same operations in dome.py.
 """
@@ -8,6 +9,7 @@ import re
 import shutil
 import sqlite3
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 
@@ -38,6 +40,18 @@ WRITES = ("batch", "init", "export")
 FINAL = set(
     "INVALID_INPUT WITHDRAWN_BEFORE NOT_FOUND STALE_VERSION CONFLICT ALREADY_REVOKED".split()
 )
+READS = ("get", "search", "find", "recall")
+# What only a Cortex with `cortex read` or with its tool gives. `history` is never read unasked.
+MORE = ("start", "history")
+# The versions of the answer of each MCP tool that Savia2 reads.
+KNOWN = {
+    "get": ("1", "2", "3"),
+    "search": ("1", "2", "3"),
+    "find": ("1", "2", "3"),
+    "history": ("2",),
+}
+# The limits of one request of `cortex read`, and the largest `start` it gives.
+MOST_STEPS, MOST_ROWS, MOST_IDS, PAGE, START_BYTES = 32, 2000, 500, 500, 4 * 1024 * 1024
 
 
 def node():
@@ -58,7 +72,7 @@ def verify_builtin():
 def engine():
     entry = components.ready("cortex")
     if entry:
-        return {"repo": entry["path"], "mcp": entry["mcp"]}
+        return {"repo": entry["path"], "mcp": entry["mcp"], "read": entry.get("read", False)}
     verify_builtin()
     return {"repo": str(ENGINE), "mcp": False}
 
@@ -343,25 +357,38 @@ def reported(value):
 
 
 def invoke(cfg, op, args):
-    need(
-        op in ("init", "status", "get", "search", "find", "recall", "batch", "export"),
-        "Operation not enabled.",
-    )
+    need(op in (*READS, *MORE, "init", "status", "batch", "export"), "Operation not enabled.")
     if op in WRITES:
         need(not cfg["read_only"], "Read-only profile.")
     if op == "init":
         need(cfg["local"], "Only the own space can be initialised.")
+    if op == "history":
+        return history(cfg, args)
     if cfg["kind"] == "dome":
+        need(op != "start", "Operation not enabled.")
         return dome.invoke(cfg, op, args), []
-    if cfg["mcp"] and op in ("get", "search", "find", "recall"):
-        return through_mcp(cfg, op, args), []
+    if cfg.get("read"):
+        if op == "start":
+            return start(cfg, args)
+        found = public(cfg, op, args) if op in READS else None
+        if found:
+            return found
+    need(op != "start", "Operation not enabled.")
+    if cfg["mcp"] and op in READS:
+        return through_mcp(cfg, op, args)
     src = Path(cfg["repo"]) / "src"
-    if op in ("get", "search", "find", "recall"):
+    if op in READS:
         cmd = [str(LOCAL), str(src), *paths(cfg), op]
     else:
         # Any command that is not `status` creates the database if it is not there.
         cmd = [str(src / "cli.ts"), "search" if op == "init" else op, *paths(cfg)]
         args = {"query": "init", "limit": 1} if op == "init" else args
+    return run(cfg, cmd, args)
+
+
+def run(cfg, cmd, args, most=12 * 1024 * 1024):
+    """One command of Cortex: what it answered and its warnings."""
+    src = Path(cfg["repo"]) / "src"
     proc = subprocess.run(
         node() + cmd,
         input=encode(args),
@@ -373,8 +400,152 @@ def invoke(cfg, op, args):
     error, detail, warnings = said(proc.stderr)
     if proc.returncode:
         fail(error, detail, cfg)
-    need(len(proc.stdout) < 12 * 1024 * 1024, "Unexpected Cortex output.")
+    need(len(proc.stdout) < most, "Unexpected Cortex output.")
     return parse(proc.stdout), warnings
+
+
+def read_steps(cfg, steps):
+    """One request of `cortex read`: the answer of each step, all from one snapshot."""
+    cmd = [str(Path(cfg["repo"]) / "src/cli.ts"), "read", *paths(cfg)]
+    out, warnings = run(cfg, cmd, {"schema_version": 1, "steps": steps})
+    need(
+        out.get("schema_version") == 1
+        and [s.get("op") for s in out["steps"]] == [s["op"] for s in steps],
+        "Incompatible Cortex answer.",
+    )
+    told = [safe_code(w.get("warning")) for w in out.get("warnings", [])]
+    return out["steps"], list(dict.fromkeys([*warnings, *told]))
+
+
+def note(row, keys):
+    """A record as Savia2 reads it: the fields asked, and kind and project only when it has them."""
+    return {
+        **{k: row[k] for k in keys},
+        **{k: row[k] for k in ("kind", "project") if row.get(k)},
+    }
+
+
+SEEN = ("record_id", "version", "source_ref", "observed_at")
+CURRENT = (*SEEN, "recorded_at", "text")
+
+
+def public(cfg, op, args):
+    """`get`, `search`, `find` and `recall` through `cortex read`, answered as the adapter does.
+
+    None for what it does not give: a withdrawn note with its version, the export, what was
+    withdrawn, or more in one request than it takes. The adapter or the server answers that.
+    """
+    try:
+        if op == "get":
+            if not args or len(args) > MOST_IDS:
+                return None
+            ids = [a["record_id"] for a in args]
+            (step,), warnings = read_steps(cfg, [{"op": "get", "record_ids": ids}])
+            states = {r["status"] for r in step["records"]}
+            if "not_found" in states:
+                fail("NOT_FOUND", cfg=cfg)
+            if states != {"current"}:
+                return None
+            return [dict(note(r, CURRENT), withdrawn_at=None) for r in step["records"]], warnings
+        if op in ("search", "find"):
+            (step,), warnings = read_steps(cfg, [{"op": op, **args}])
+            hits = [
+                {k: v for k, v in h.items() if k not in ("kind", "project", "text")}
+                for h in step["hits"]
+            ]
+            return {**{k: v for k, v in step.items() if k != "op"}, "hits": hits}, warnings
+        if set(args) != {"queries", "limit"}:
+            return None
+        queries, limit = args["queries"], args["limit"]
+        if not queries or len(queries) > MOST_STEPS or len(queries) * limit > MOST_ROWS:
+            return None
+        steps = [
+            {
+                "op": q[0],
+                "query": q[1],
+                "limit": limit,
+                "text": True,
+                **(q[2] if len(q) > 2 else {}),
+            }
+            for q in queries
+        ]
+        need(all(s["op"] in ("search", "find") for s in steps), "Operation not enabled.")
+        answers, warnings = read_steps(cfg, steps)
+    except Stop as e:
+        if "LIMIT_EXCEEDED" in str(e):
+            return None
+        raise
+    records = {}
+    for step in answers:
+        for hit in step["hits"]:
+            records[hit["record_id"]] = dict(note(hit, (*SEEN, "text")), withdrawn_at=None)
+    found = [
+        {"ids": [h["record_id"] for h in s["hits"]], "truncated": s["truncated"]} for s in answers
+    ]
+    return {"records": list(records.values()), "found": found}, warnings
+
+
+def start(cfg, args):
+    """Every current note of a project and of none, by the `start` step, and the state of backups.
+
+    The sources come from the first page of `list`; a note further on arrives without one.
+    """
+    step = {
+        "op": "start",
+        "project": args["project"],
+        "kinds": list(args["kinds"]),
+        "max_bytes": START_BYTES,
+        "all": True,
+    }
+    with ThreadPoolExecutor(1) as aside:
+        # The state of the backups is another command: asked meanwhile, so it costs no time.
+        backups = aside.submit(invoke, cfg, "status", {})
+        (first, listed), warnings = read_steps(cfg, [step, {"op": "list", "limit": PAGE}])
+        notes, rest = list(first["notes"]), first["rest"]
+        while rest:
+            (page,), _ = read_steps(cfg, [rest])
+            need(page["notes"], "Incompatible Cortex answer.")
+            notes += page["notes"]
+            rest = page["rest"]
+        status, more = backups.result()
+    sources = {r["record_id"]: r for r in listed["records"]}
+    out = []
+    for row in notes:
+        # One longer than a whole page comes cut: it is asked for whole.
+        if row.get("cut"):
+            row = records(cfg, [row["record_id"]])[0][0]
+        entry = note(row, ("record_id", "recorded_at", "observed_at", "text"))
+        known = sources.get(row["record_id"])
+        if known:
+            entry.update(source_ref=known["source_ref"], version=known["version"])
+        out.append(entry)
+    out = {"records": out, "other_projects": first["other_projects"]}
+    return dict(out, capacity=status["backup"]), list(dict.fromkeys([*warnings, *more]))
+
+
+def history(cfg, args):
+    """The versions of one note, oldest first. Only a Cortex that keeps them can give them."""
+    ident, none = args["record_id"], "This memory does not offer the history of a note."
+    need(cfg["kind"] != "dome", none)
+    if cfg.get("read"):
+        (step,), warnings = read_steps(cfg, [{"op": "history", "record_id": ident}])
+        if step["status"] == "not_found":
+            fail("NOT_FOUND", cfg=cfg)
+        versions = [(v["state"], v) for v in step["versions"]]
+        truncated = False
+    else:
+        # The built-in engine has no server.
+        need(cfg["mcp"] or (Path(cfg["repo"]) / "src/mcp.ts").is_file(), none)
+        with server(cfg) as s:
+            need(any(t["name"] == "cortex_history" for t in s.tools()), none)
+            data, warnings = asked(s, cfg, "history", {"record_id": ident})
+        versions = [
+            ("current" if v["validity"] == "vigente" else "replaced", v) for v in data["versions"]
+        ]
+        truncated = data["truncated"]
+    keys = ("record_id", "text", "observed_at", "recorded_at", "replaced_at")
+    rows = [dict({k: v.get(k) for k in keys}, state=state) for state, v in versions]
+    return {"versions": rows, "truncated": truncated}, warnings
 
 
 def said(stderr):
@@ -421,27 +592,48 @@ def server(cfg):
     return mcp.Session(cmd, src.parent, environment(cfg))
 
 
+def asked(session, cfg, tool, arguments):
+    """One tool of the MCP server: its data and the codes of what it warns of."""
+    ok, value = session.call("cortex_" + tool, arguments)
+    if not ok:
+        fail(*reported(value), cfg)
+    version = value.get("schema_version")
+    if version not in KNOWN[tool]:
+        # What a server says is not repeated unless it is a short number.
+        shown = version if isinstance(version, str) and re.fullmatch(r"\d{1,4}", version) else "?"
+        raise Stop(
+            f"This Cortex answers cortex_{tool} with version {shown}, which Savia2 does not know "
+            f"(it reads {', '.join(KNOWN[tool])}). Nothing was read: update Savia2."
+        )
+    warned = value.get("warnings", [])
+    need(value.get("status") == "ok" and type(warned) is list, "Incompatible Cortex answer.")
+    codes = [safe_code(w.get("code") if isinstance(w, dict) else w) for w in warned]
+    return value["data"], codes
+
+
 def through_mcp(cfg, op, args):
     with server(cfg) as s:
+        warnings = {}
 
         def one(tool, arguments):
-            ok, value = s.call("cortex_" + tool, arguments)
-            if not ok:
-                fail(*reported(value), cfg)
-            need(
-                value.get("schema_version") == "1" and value.get("status") == "ok",
-                "Incompatible Cortex answer.",
-            )
-            return value["data"]
+            data, codes = asked(s, cfg, tool, arguments)
+            warnings.update(dict.fromkeys(codes))
+            return data
+
+        def whole(arguments):
+            row = one("get", arguments)
+            return {k: v for k, v in row.items() if v is not None or k not in ("kind", "project")}
 
         if op == "get":
-            return [one("get", a) for a in args]
-        if op == "recall":
+            out = [whole(a) for a in args]
+        elif op == "recall":
             limit = args["limit"]
-            found = [one(o, {"query": q, "limit": limit})["hits"] for o, q in args["queries"]]
+            found = [one(q[0], {"query": q[1], "limit": limit})["hits"] for q in args["queries"]]
             ids = dict.fromkeys(h["record_id"] for hits in found for h in hits)
-            return {"records": [one("get", {"record_id": i}) for i in ids]}
-        return one(op, args)
+            out = {"records": [whole({"record_id": i}) for i in ids]}
+        else:
+            out = one(op, args)
+        return out, list(warnings)
 
 
 def records(cfg, idents):
@@ -459,7 +651,10 @@ def records(cfg, idents):
 
 
 def recall(cfg, queries, limit):
-    return invoke(cfg, "recall", {"queries": [list(q) for q in queries], "limit": limit})[0]
+    """What the searches find, and what the memory warns of."""
+    asked_ = {"queries": [list(q) for q in queries], "limit": limit}
+    found, warnings = invoke(cfg, "recall", asked_)
+    return {**found, "warnings": warnings}
 
 
 def status(cfg):

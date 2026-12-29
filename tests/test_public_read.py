@@ -7,6 +7,7 @@ its `start` step to run the rest.
 import contextlib
 import json
 import shutil
+import subprocess
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -70,7 +71,9 @@ class ThroughMcp(unittest.TestCase):
                 data, _ = self.ask(Server(ANSWERS, version), *CALLS[0])
                 self.assertEqual(data[0]["text"], "The fig is ripe.")
                 self.assertNotIn("project", {k for k, v in data[0].items() if v is None})
-                self.assertEqual(self.ask(Server(ANSWERS, version), *CALLS[1])[0]["truncated"], False)
+                self.assertEqual(
+                    self.ask(Server(ANSWERS, version), *CALLS[1])[0]["truncated"], False
+                )
 
     def test_an_unknown_version_is_refused_and_says_so(self):
         for op, args in (*CALLS, ("find", {"query": "fig", "limit": 1})):
@@ -242,31 +245,51 @@ class Public(Projected):
         self.assertTrue(any(b'"start"' in (body or b"") for _, body in ran))
 
     def test_more_than_a_page_of_sources_is_completed(self):
-        self.outside(*({"text": f"Rule number {i}.", "kind": "decision"} for i in range(520)))
+        for first in (0, 260):
+            numbers = range(first, first + 260)
+            self.outside(*({"text": f"Rule number {i}.", "kind": "decision"} for i in numbers))
         notes = mem.recall()["notes"]
         self.assertIn("Rule number 519.", [n["text"] for n in notes])
         self.assertEqual({n["source"] for n in notes}, {"other"})
 
-    def test_history_comes_only_when_asked(self):
-        ident = self.fill()[0]
+    def correct(self, ident, new):
+        """As Cortex corrects a note once the person said yes: the old text stays as history."""
         cfg = ct.configuration()
-        said = contracts.batch([])
-        said["observe"] = [
-            {
-                "text": "The parsley is dry.",
-                "source_ref": "other",
-                "observed_at": "2026-01-06T10:00:00.000Z",
-                "idempotency_key": "new",
-                "replaces": ident,
-            }
-        ]
-        try:
-            ident = ct.invoke(cfg, "batch", said)[0]["observe"][0]["record_id"]
-        except Stop:
-            self.skipTest("this Cortex does not correct with history")
+        payload = {
+            "operation": "correct",
+            "record_id": ident,
+            "expected_version": 1,
+            "change_reason": "It changed.",
+            "text": new,
+            "provenance": {"source_ref": "other", "observed_at": "2026-01-06T10:00:00.000Z"},
+        }
+        script = (
+            "const [src, scope, db, payload] = process.argv.slice(1);"
+            "const {loadIdentity} = await import(src + '/identity.ts');"
+            "const {Store} = await import(src + '/store.ts');"
+            "const store = new Store(db);"
+            "const done = store.acceptProposal(loadIdentity(scope).scope, 'p1',"
+            " JSON.parse(payload), () => {});"
+            "console.log(done.record_id); store.close()"
+        )
+        code = ["--input-type=module", "-e", script]
+        args = [str(Path(EDITION) / "src"), *ct.paths(cfg), json.dumps(payload)]
+        done = subprocess.run(
+            [*ct.node(), *code, *args],
+            capture_output=True,
+            text=True,
+            env=ct.environment(cfg),
+            timeout=30,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr[-400:])
+        return done.stdout.strip()
+
+    def test_history_comes_only_when_asked(self):
+        ident = self.correct(self.fill()[0], "The parsley is dry.")
         self.assertNotIn("green", json.dumps([mem.view(ident), mem.recall()]))
         out = mem.view(ident, history=True)
         self.assertEqual([v["state"] for v in out["versions"]], ["replaced", "current"])
+        self.assertEqual(out["versions"][0]["untrusted_text"], "The parsley is green.")
 
     def test_history_of_a_note_that_was_never_corrected(self):
         ident = self.fill()[0]
@@ -297,5 +320,3 @@ class Public(Projected):
         shutil.copytree(EDITION, copy, ignore=shutil.ignore_patterns(".git", "node_modules"))
         with patch("s2.transport.invoke", other):
             self.assertIs(contracts.cortex(copy)["read"], False)
-
-

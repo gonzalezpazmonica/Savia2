@@ -82,7 +82,52 @@ def cortex(repo):
         need(bundle.get("watermark") and len(bundle["records"]) == 3, "the export is incomplete")
         copying(cfg, bundle)
         found = not cfg["mcp"] and fields(str(repo))
-        return {"mcp": cfg["mcp"], "tools": tools(lambda: ct.server(cfg)), "fields": found}
+        same = public(str(repo), cfg["mcp"], found)
+        out = {"mcp": cfg["mcp"], "tools": tools(lambda: ct.server(cfg)), "fields": found}
+        return {**out, "read": same}
+
+
+def public(repo, mcp, has_fields):
+    """Whether it offers `cortex read` with its `start`, and reads the same notes the same way.
+    A gain, never a condition: without it, the adapter or the MCP server reads.
+    """
+    with components.sandbox() as tmp:
+        old = {**ct.synthetic(tmp, repo), "mcp": mcp}
+        new = {**old, "read": True}
+        (tmp / "scope.json").write_bytes(encode({"principal": "rehearsal", "namespace": "test"}))
+        try:
+            ct.invoke(old, "init", {})
+            sent = batch(["The fig is ripe.", "The fig is sour.", "The fig is gone."])
+            if has_fields:
+                sent["observe"][0].update(kind="fact", project="one")
+            rows = ct.invoke(old, "batch", sent)[0]["observe"]
+            ripe, sour, gone = (r["record_id"] for r in rows)
+            ct.invoke(old, "batch", batch([], [(gone, 1)]))
+            keys = (*ct.SEEN, "text", "kind", "project")
+
+            def seen(found):
+                return {r["record_id"]: [r.get(k) for k in keys] for r in found}
+
+            both = [seen(ct.records(cfg, [ripe, sour])[0]) for cfg in (old, new)]
+            need(both[0] == both[1], "get")
+            need(refusal("NOT_FOUND", ct.records, new, [ripe + "-none"]), "a missing note")
+            for op in ("search", "find"):
+                asked = {"query": "fig", "limit": 5}
+                one, two = (ct.invoke(cfg, op, asked)[0] for cfg in (old, new))
+                need(
+                    [seen(one["hits"]), one["truncated"]] == [seen(two["hits"]), two["truncated"]],
+                    op,
+                )
+            one, two = (ct.recall(cfg, [("search", "fig")], 5)["records"] for cfg in (old, new))
+            need(seen(one) == seen(two), "recall")
+            asked = {"project": "one", "kinds": ["fact"]}
+            started = ct.invoke(new, "start", asked)[0]["records"]
+            need(seen(started) == both[0], "start")
+            past = ct.invoke(new, "history", {"record_id": ripe})[0]["versions"]
+            need([v["state"] for v in past] == ["current"], "history")
+        except (Stop, KeyError, TypeError, ValueError):
+            return False
+    return True
 
 
 def fields(repo):

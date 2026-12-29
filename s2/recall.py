@@ -26,9 +26,25 @@ def get(cfg, ident):
     return rows[0], w
 
 
-def view(ident, offset=0, limit=1200):
+# What a memory warns of, in words. A code that is not here is given as it is.
+WARNED = {
+    "WITHDRAWN_BY_LEDGER": "The database of this Cortex is older than its withdrawal ledger: "
+    "what was withdrawn since is hidden. See ./savia doctor.",
+    "WITHDRAWAL_LEDGER_DAMAGED": "The withdrawal ledger is damaged. See ./savia doctor.",
+    "WARNINGS_UNKNOWN": "Cortex could not say whether it has warnings. See ./savia doctor.",
+}
+
+
+def in_words(codes):
+    return [WARNED.get(c, f"Cortex warns: {c}.") for c in dict.fromkeys(codes)]
+
+
+def view(ident, offset=0, limit=1200, history=False):
     need(0 <= offset <= 65536 and 1 <= limit <= 5000, "Range out of bounds.")
-    row, w = get(ct.configuration(), ident)
+    cfg = ct.configuration()
+    if history:
+        return versions(cfg, ident, offset, limit)
+    row, w = get(cfg, ident)
     if row["text"] is None:
         return {"id": ident, "version": row["version"], "state": "withdrawn", "warnings": w}
     text = row.pop("text")
@@ -39,6 +55,19 @@ def view(ident, offset=0, limit=1200):
         "warnings": w,
         "next": offset + limit if len(text) > offset + limit else None,
     }
+
+
+def versions(cfg, ident, offset, limit):
+    """What a note said before, oldest first. Only when the person asks for it."""
+    found, w = ct.invoke(cfg, "history", {"record_id": rid(ident)})
+    out = []
+    for row in found["versions"]:
+        text = row.pop("text")
+        if text is not None:
+            row["untrusted_text"] = text[offset : offset + limit]
+            row["next"] = offset + limit if len(text) > offset + limit else None
+        out.append(row)
+    return {"id": ident, "versions": out, "truncated": found["truncated"], "warnings": w}
 
 
 def search(query, limit=3, rank=False):
@@ -168,11 +197,11 @@ def gather(cfg, queries, classes):
                         seen[ident] = dome.record(d, ident)
                     rows.append(seen[ident])
                 out.append(([r for r in rows if r["text"]], len(paths) > window))
-        return out, None, None, None
+        return out, None, None, None, []
     # With `cut`, the adapter returns that much of each text, and its `length`.
     asked = {"queries": [["search", q] for q in queries], "limit": WINDOW, "cut": SHOWN}
     asked["whole"] = classes
-    said = ct.invoke(cfg, "recall", asked)[0]
+    said, warned = ct.invoke(cfg, "recall", asked)
     records = [r for r in said["records"] if r["text"]]
     by_id = {r["record_id"]: r for r in records}
     found = said.get("found")
@@ -189,7 +218,8 @@ def gather(cfg, queries, classes):
             rows = [r for r in records if query.lower() in r["text"].lower()]
             out.append((rows, len(rows) >= WINDOW))
     failed = said.get("failed")
-    return out, said.get("whole"), said.get("capacity"), failed and ct.safe_code(failed)
+    failed = failed and ct.safe_code(failed)
+    return out, said.get("whole"), said.get("capacity"), failed, warned
 
 
 def note_class(row):
@@ -211,9 +241,15 @@ def field_notes(cfg, project):
 
     Also how many still say their project in the text.
     """
-    asked = {"queries": [], "limit": WINDOW, "cut": SHOWN, "all": True}
-    said = ct.invoke(cfg, "recall", asked)[0]
+    if cfg.get("read"):
+        # No project has this name: without one, only the notes of none are of this session.
+        asked = {"project": project or "(none)", "kinds": CLASSES[:-1]}
+        said, warned = ct.invoke(cfg, "start", asked)
+    else:
+        asked = {"queries": [], "limit": WINDOW, "cut": SHOWN, "all": True}
+        said, warned = ct.invoke(cfg, "recall", asked)
     rows, kept, old, elsewhere = {k: {} for k in CLASSES}, set(), 0, False
+    elsewhere = bool(said.get("other_projects"))
     # The same note with its label and without it is shown once, in its new form.
     newest = sorted(said["records"], key=age, reverse=True)
     whole = long_texts(cfg, newest)
@@ -238,7 +274,8 @@ def field_notes(cfg, project):
     ordered = {k: sorted(v.values(), key=age, reverse=True) for k, v in rows.items()}
     counted = {ident for found in rows.values() for ident in found}
     partial = set(CLASSES) if said.get("dropped") else set()
-    return ordered, counted, partial, None, elsewhere, capacity_warnings(said, None), old
+    warnings = capacity_warnings(said, None) + in_words(warned)
+    return ordered, counted, partial, None, elsewhere, warnings, old
 
 
 def long_texts(cfg, rows):
@@ -262,6 +299,17 @@ def long_texts(cfg, rows):
         for i in range(0, len(cut), 50)
         for r in ct.records(cfg, cut[i : i + 50])[0]
     }
+
+
+def sourced(cfg, chosen):
+    """The source of the chosen notes that came without it."""
+    missing = [row for row, _ in chosen if "source_ref" not in row]
+    for i in range(0, len(missing), 500):
+        part = missing[i : i + 500]
+        for row, found in zip(part, ct.records(cfg, [r["record_id"] for r in part])[0]):
+            row.update(source_ref=found["source_ref"], version=found["version"])
+    # Withdrawn since it was listed.
+    return [(row, cut) for row, cut in chosen if row["source_ref"] is not None]
 
 
 def capacity_warnings(said, failed):
@@ -291,7 +339,8 @@ def known_notes(cfg, project):
     queries = [f"{t} [{k}]" if k else t for t, k in asked]
     # A registered project is asked for by name: its own window cannot be filled by this one.
     others = [f"[project:{n}]" for n in projects.table() if n != project]
-    said, whole, capacity, failed = gather(cfg, [*queries, "[project:", *others], len(queries))
+    asked_for = [*queries, "[project:", *others]
+    said, whole, capacity, failed, warned = gather(cfg, asked_for, len(queries))
     rows, partial = {k: {} for k in CLASSES}, set()
 
     def ours(text, tag):
@@ -322,7 +371,7 @@ def known_notes(cfg, project):
             rows[kind].setdefault(row["record_id"], row)
     ordered = {k: sorted(v.values(), key=age, reverse=True) for k, v in rows.items()}
     full = None if whole is None else {k: len(v) for k, v in further.items()}
-    warnings = capacity_warnings({"capacity": capacity}, failed)
+    warnings = capacity_warnings({"capacity": capacity}, failed) + in_words(warned)
     if unasked:
         warnings.append(UNASKED.format(cfg["repo"]))
     return ordered, counted, partial, full, elsewhere, warnings, 0
@@ -419,7 +468,10 @@ def recall(query=None, limit=5, budget=1600):
             # The most Cortex gives, and again among those of the project: others must not fill it.
             most = WINDOW
             asked += [(*asked[0], {"project": project})] if project else []
-        found = ct.recall(cfg, asked, most)["records"]
+        answer = ct.recall(cfg, asked, most)
+        found, warned = answer["records"], in_words(answer["warnings"])
+        if warned:
+            out["warning"] = " ".join(warned)
         found = once([r for r in found if not foreign(r["text"], project, r.get("project"))])
         out["matched"] = bool(found)
         if found:
@@ -438,6 +490,7 @@ def recall(query=None, limit=5, budget=1600):
         rows = {listed[1]: rows[listed[1]]}
     else:
         chosen = choose(rows, 2 * limit, budget)
+    chosen = sourced(cfg, chosen)
     if warnings:
         out["warning"] = " ".join(warnings)
     counts = tally(rows, counted, partial, full, chosen)
