@@ -388,6 +388,13 @@ class Cortex(Fresh):
         self.assertFalse(start.demo()["real_data_used"])
         self.assertFalse(home().exists())
 
+    def test_the_demo_ends_inside_claude_code_and_leaves_its_check_on(self):
+        with patch.dict(os.environ, {"CLAUDECODE": "1"}):
+            self.assertIn("without_a_yes", self.cli("demo"))
+            start.demo()
+            self.assertTrue(consent.watched())
+        self.assertFalse(home().exists())
+
 
 if __name__ == "__main__":
     unittest.main()

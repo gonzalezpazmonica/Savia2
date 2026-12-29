@@ -44,7 +44,8 @@ def accept(asked):
 
 def demo():
     """A throwaway destination. Never reads the usual profile or sends content to a client."""
-    names = ("SAVIA2_HOME", "SAVIA2_PROJECT")
+    # Its person is invented, so the hook of Claude Code has no yes to check in here.
+    names = ("SAVIA2_HOME", "SAVIA2_PROJECT", "CLAUDECODE")
     previous = {k: os.environ.pop(k, None) for k in names}
     try:
         with tempfile.TemporaryDirectory(prefix="savia2-") as directory:
