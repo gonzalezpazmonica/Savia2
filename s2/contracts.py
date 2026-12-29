@@ -74,7 +74,46 @@ def cortex(repo):
         bundle = ct.invoke(cfg, "export", {})[0]
         need(bundle.get("watermark") and len(bundle["records"]) == 3, "the export is incomplete")
         copying(cfg, bundle)
-        return {"mcp": cfg["mcp"], "tools": tools(lambda: ct.server(cfg))}
+        found = not cfg["mcp"] and fields(str(repo))
+        return {"mcp": cfg["mcp"], "tools": tools(lambda: ct.server(cfg)), "fields": found}
+
+
+def fields(repo):
+    """Whether it keeps kind and project beside the text, and gives back all Savia2 reads of them.
+    A gain, never a condition: without it, both go in the text as before.
+    """
+    with components.sandbox() as tmp:
+        cfg = ct.synthetic(tmp, repo)
+        (tmp / "scope.json").write_bytes(encode({"principal": "rehearsal", "namespace": "test"}))
+        try:
+            ct.invoke(cfg, "init", {})
+            sent = batch(["The fig is ripe.", "The fig is sour."])
+            sent["observe"][0].update(kind="fact", project="one")
+            rows = ct.invoke(cfg, "batch", sent)[0]["observe"]
+            ripe, sour = (r["record_id"] for r in rows)
+            own, none = ct.records(cfg, [ripe, sour])[0]
+            need((own.get("kind"), own.get("project")) == ("fact", "one"), "fields are lost")
+            need(not {"kind", "project"} & set(none), "fields out of nowhere")
+            asked = {"queries": [], "limit": 1, "cut": 5, "all": True}
+            every = ct.invoke(cfg, "recall", asked)[0]["records"]
+            seen = {r["record_id"]: (r.get("project"), r["length"]) for r in every}
+            need(seen == {ripe: ("one", 16), sour: (None, 16)}, "not every note is listed")
+            for op in ("search", "find"):
+                asked = {"queries": [[op, "fig", {"project": "one"}]], "limit": 5}
+                hits = ct.invoke(cfg, "recall", asked)[0]["records"]
+                need([r["record_id"] for r in hits] == [ripe], "a project cannot be asked for")
+            # A withdrawn text stays withdrawn whatever it is now said to belong to.
+            ct.invoke(cfg, "batch", batch([], [(ripe, 1)]))
+            back = batch(["The fig is ripe."])
+            back["observe"][0].update(kind="lesson", project="two", idempotency_key="again")
+            need(
+                refusal("WITHDRAWN_BEFORE", ct.invoke, cfg, "batch", back),
+                "a withdrawn text comes back under another project",
+            )
+            copying(cfg, ct.invoke(cfg, "export", {})[0])
+        except (Stop, KeyError, TypeError, ValueError):
+            return False
+    return True
 
 
 def reading(cfg, ident):

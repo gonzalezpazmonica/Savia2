@@ -33,6 +33,7 @@ from .base import (
     sha,
     utc,
 )
+from .recall import bare
 
 LIMIT = 32768
 SECONDS = 300
@@ -309,11 +310,10 @@ def withdrawn_here(ident):
 
 def queued(project, ident):
     """The notes of a tool that wait in the outbox, each with its file."""
-    asked = mark(project, ident + "]")
     for path in (home() / memory.OUTBOX).glob("*.json"):
         with contextlib.suppress(Stop, KeyError, IndexError, TypeError, AttributeError):
             entry = read(path)
-            if entry["notes"][0]["text"].startswith(asked):
+            if head(entry["notes"][0]) == (project, ident):
                 yield path, entry
 
 
@@ -332,24 +332,40 @@ def replace_waiting(rec, where):
     """What was kept before this card and still waits is no longer wanted. Delivered later, it
     would pass for a newer edition, or bring back one that was withdrawn.
     """
-    text = draft(rec)["text"]
+    body = bare(draft(rec)["text"])
     with lock():
         old = [
             path
             for path, entry in queued(rec["project"], rec["name"])
-            if entry.get("memory") == where and entry["notes"][0]["text"] != text
+            if entry.get("memory") == where and bare(entry["notes"][0]["text"]) != body
         ]
         return move_aside(old, ".replaced")
 
 
-def card_of(text):
+HEAD = re.compile(r"(\[(?:shared|project:([a-z0-9-]+))\] )?\[tool:([a-z0-9-]+)\] ([^\n]*)")
+
+
+def head(note):
+    """(project, name) of a note of a tool, or None. It takes a note, waiting or from the memory."""
+    found = HEAD.match(note["text"])
+    if not found:
+        return None
+    fields = note.get("fields") or note
+    return (found[2] if found[1] else fields.get("project")), found[3]
+
+
+def card_of(text, project=None):
     """The tool and script a note holds, or None if it is not the note of a tool."""
-    found = re.match(r"(?:\[project:([a-z0-9-]+)\]|\[shared\]) \[tool:([a-z0-9-]+)\] ", text)
+    found = head({"text": text, "project": project})
     if found:
         with contextlib.suppress(ValueError, IndexError, KeyError, TypeError):
             digest = json.loads(text.split("\n", 1)[1])["digest"]
-            return {"project": found[1], "name": found[2], "digest": digest}
+            return {"project": found[0], "name": found[1], "digest": digest}
     return None
+
+
+def card_in(note):
+    return card_of(note["text"], (note.get("fields") or note).get("project"))
 
 
 def cancel(card, where, until, new=None):
@@ -359,7 +375,7 @@ def cancel(card, where, until, new=None):
     with lock():
         old = []
         for path, entry in queued(card["project"], card["name"]):
-            waits = card_of(entry["notes"][0]["text"])
+            waits = card_in(entry["notes"][0])
             same = waits and waits["digest"] == card["digest"]
             if same and entry.get("memory") in (where, None) and entry["date"] <= until:
                 old.append(path)
@@ -367,7 +383,7 @@ def cancel(card, where, until, new=None):
         return None
     # The tool first: cut between the two, what waits is still there to start again.
     tool = {k: card[k] for k in ("project", "name", "digest")}
-    if new and card_of(new["text"]) == tool:
+    if new and card_in(new) == tool:
         link(card, memory=where, id=new["record_id"])
     else:
         link(card, withdrawn=True, since=card["since"])
@@ -471,8 +487,15 @@ def notes(project, ident=None):
     cfg = ct.configuration()
     if brains.table()["default"] is None or ct.is_new(cfg):
         return []
-    rows = ct.recall(cfg, [("search", asked)], 20)["records"]
-    rows = [r for r in rows if r["text"].startswith(asked)]
+    queries, most = [("search", asked)], 20
+    if memory.takes_fields(cfg):
+        # Without a label in the text, and those saved before it had a field.
+        word = f"[tool:{ident}]" if ident else "[tool:"
+        queries += [("search", word, {"project": project})] if project else []
+        queries, most = [*queries, ("search", word)], 50
+    rows = ct.recall(cfg, queries, most)["records"]
+    rows = [r for r in rows if head(r) and head(r)[0] == project]
+    rows = [r for r in rows if ident in (None, head(r)[1])]
     return sorted(rows, key=lambda r: r["observed_at"] or "", reverse=True)
 
 
@@ -497,10 +520,11 @@ def remember(rec, date):
     note = draft(rec, date)
     try:
         old = notes(project, ident)
-        if old and old[0]["text"] == note["text"]:
+        if old and bare(old[0]["text"]) == bare(note["text"]):
             return {"verified": True, "id": old[0]["record_id"]}
         if old:
-            return memory.apply(operation(old[0], "Newer edition", note))
+            where = brains.current() if brains.table()["default"] else None
+            return memory.apply(operation(old[0], "Newer edition", memory.card(note, where)))
     except (Stop, OSError, ValueError, subprocess.TimeoutExpired):
         pass  # the outbox takes care of it
     return memory.keep_card(note, project)
@@ -521,12 +545,13 @@ def vouched(entry):
         return bool(entry.get("retire"))
     with contextlib.suppress(Stop, OSError, ValueError, KeyError, IndexError, TypeError):
         (note,) = entry["notes"]
-        found = card_of(note["text"])
+        found = card_in(note)
         here = load(folder(found["project"]) / (found["name"] + ".json"))
         # The only two fields that are not in what `tool keep` showed are dates.
         for date in (note.get("date") or entry["date"], here.get("again")):
             memory.instant(date)
-        return {k: note[k] for k in ("text", "source")} == draft(here)
+        said = {k: v for k, v in note.items() if k != "date"}
+        return said in (draft(here), memory.clean(draft(here)))
     return False
 
 
@@ -536,17 +561,24 @@ SILENT = (Stop, OSError, ValueError, KeyError, TypeError, sqlite3.Error, subproc
 
 def delivered(cfg, rec, date):
     """The identifier in the receipt of the note, also once it has left the outbox."""
-    note = memory.normalize(memory.tag([draft(rec, date)], rec["project"]))
-    with lock():
-        op = memory.key_for(cfg)([note, []])
-        kept = read(home() / "receipts" / ct.space(cfg) / f"op-{op}.json", {})
-    return kept["receipt"]["observe"][0]["record_id"] if "receipt" in kept else None
+    card = draft(rec, date)
+    # Saved with its label or with its fields, depending on the memory at the time.
+    for form in (card, memory.clean(card)):
+        note = memory.normalize([form])
+        with lock():
+            op = memory.key_for(cfg)([note, []])
+            kept = read(home() / "receipts" / ct.space(cfg) / f"op-{op}.json", {})
+        if "receipt" in kept:
+            return kept["receipt"]["observe"][0]["record_id"]
+    return None
 
 
 def waiting(text):
+    wanted = head({"text": text}), bare(text)
     for path in (home() / memory.OUTBOX).glob("*.json"):
-        with contextlib.suppress(Stop, KeyError, IndexError, TypeError):
-            if read(path)["notes"][0]["text"] == text:
+        with contextlib.suppress(Stop, KeyError, IndexError, TypeError, AttributeError):
+            note = read(path)["notes"][0]
+            if (head(note), bare(note["text"])) == wanted:
                 return True
     return False
 
@@ -611,10 +643,12 @@ def consult(where, group):
     if lost:
         # Kept before notes were linked, or its receipt is gone: the same text is the same note.
         asked = [("search", mark(r["project"], r["name"] + "]")) for r in lost]
+        if memory.takes_fields(cfg):
+            asked += [("search", f"[tool:{r['name']}]") for r in lost]
         rows = ct.recall(cfg, asked, 20)["records"]
         for rec in lost:
-            text = draft(rec)["text"]
-            same = [r["record_id"] for r in rows if r["text"] == text]
+            wanted = (rec["project"], rec["name"]), bare(draft(rec)["text"])
+            same = [r["record_id"] for r in rows if (head(r), bare(r["text"])) == wanted]
             if same:
                 known[rec["name"]] = same[0]
             else:
@@ -693,14 +727,13 @@ def elsewhere(project):
     here, out = stored(project), {}
     for where in (project, None) if project else (None,):
         for row in notes(where):
-            found = re.match(r"\[[^]]+\] \[tool:([a-z0-9-]+)\] ([^\n]*)", row["text"])
-            if not found:
-                continue
-            note = here.get(found[1], {}).get("note", {})
+            found = HEAD.match(row["text"])
+            ident, does = found[3], found[4]
+            note = here.get(ident, {}).get("note", {})
             # One known here as withdrawn is offered again only for a note made after that one.
             after = note.get("withdrawn") and (row["observed_at"] or "") > (note.get("since") or "")
-            if found[1] not in here or after:
-                out.setdefault(found[1], found[2])
+            if ident not in here or after:
+                out.setdefault(ident, does)
     return out
 
 

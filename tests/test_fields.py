@@ -142,9 +142,7 @@ class Fields(Projected):
                 {"text": "Of a project nobody registered", "project": "cellar"},
             )
             out = start.start()["memory"]
-            self.assertEqual(
-                sorted(self.texts(out)), ["For everybody", "Ours by its field"]
-            )
+            self.assertEqual(sorted(self.texts(out)), ["For everybody", "Ours by its field"])
             self.assertIn("other_projects", out)
             self.assertEqual(out["counts"]["decision"], {"total": 1, "omitted": 0})
             self.assertEqual(self.texts(mem.recall("garden cellar")), self.texts(out))
@@ -178,6 +176,7 @@ class Fields(Projected):
             out = start.start()["memory"]
             self.assertEqual(len(out["notes"]), 2)
             self.assertEqual(sum("Bread" in t for t in self.texts(out)), 1)
+            self.assertEqual(self.texts(mem.recall("bread Fridays")), ["Bread on Fridays"])
             self.assertEqual(out["labels_in_text"]["count"], 2)
             self.assertIn("[labels]", out["labels_in_text"]["next"])
             self.assertEqual(start.start()["memory"]["labels_in_text"]["count"], 2)
@@ -252,7 +251,9 @@ class Fields(Projected):
             self.assertEqual(self.cli("tool", "list")["in_memory"][0]["name"], "hello")
             shown = self.cli("tool", "recover", "hello")
             self.cli("tool", "recover", "hello", "--digest", shown["digest"])
-            self.assertEqual(len(ct.recall(ct.configuration(), [("search", "[tool:")], 5)["records"]), 1)
+            self.assertEqual(
+                len(ct.recall(ct.configuration(), [("search", "[tool:")], 5)["records"]), 1
+            )
             yes(mem.change([], row["record_id"], 1, "no more"))
             self.assertIn("withdrawn", json.dumps(self.cli("tool", "list")))
 
