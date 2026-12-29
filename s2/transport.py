@@ -6,7 +6,9 @@ A dome answers the same operations in dome.py.
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
+from contextlib import closing
 from pathlib import Path
 
 from . import brains, components, dome, mcp
@@ -174,10 +176,7 @@ def own(name, using=None, check=True):
     if scope is None and (db.exists() or created):
         # The identity of this space never changes, so it can be written again.
         save(s, OWN)
-    need(
-        db.exists() or not created,
-        "The local database is missing. Recover the latest backup and its withdrawals.",
-    )
+    need(db.exists() or not created, "The local database is missing. " + advice("DATABASE_MISSING"))
     need(not db.is_symlink(), "Memory location not allowed.")
     return cfg
 
@@ -227,19 +226,120 @@ def safe_code(raw):
     )
 
 
-# What a person can do about the codes that need them.
+# Only the Cortex that Savia2 keeps has a restore of its own. Restoring always costs something.
+RESTORE = {
+    True: "./savia memory restore recovers the latest copy.",
+    False: "Recover it from a copy with the procedure of that Cortex.",
+}
+LOST = " What was saved after that copy is lost."
+# withdrawal.key holds one key per line, and each may be the only copy: no advice writes over it.
+KEY_REPAIR = (
+    "Bring withdrawal.key back to use in the state folder of Cortex: chmod 600 if others can open "
+    "it. If its content is bad, set it aside, put a good copy back, and repeat it."
+)
+KEY_ADD = (
+    "Bring back the other key: add its line to withdrawal.key in the state folder of Cortex, "
+    "keeping the lines it has, and repeat it."
+)
+LEDGER_BACK = "Put the current withdrawal ledger back beside the database, and repeat it."
+# What a person can do about the codes and reasons that need them. `{restore}` costs data.
 ADVICE = {
-    "ERR_SQLITE_ERROR": "The database cannot be read. Run ./savia memory restore.",
-    "UNAVAILABLE": "If it goes on, ./savia memory restore recovers the latest copy.",
+    "DATABASE_BUSY": "The database is busy. Repeat it in a moment.",
+    "DATABASE_DAMAGED": "The database is damaged. {restore}",
+    "DATABASE_MISSING": "The database file is not there. Put it back. If it is gone: {restore}",
+    "DATABASE_EMPTIED": "The database file is empty. Put it back. If it is gone: {restore}",
+    "DATABASE_NEWER": "A newer Cortex wrote this database. Use that edition; nothing is damaged.",
+    "DATABASE_OPEN_TO_OTHERS": "Others can write the database. Check it and chmod 600.",
+    "RESTORE_IN_PROGRESS": "A restore is running. Repeat it when it ends.",
+    "WITHDRAWAL_KEY_MISSING": "Put withdrawal.key back in the state folder of Cortex.",
+    "WITHDRAWAL_KEY_UNREADABLE": KEY_REPAIR,
+    "WITHDRAWAL_KEY_CHANGED": KEY_ADD,
+    "WITHDRAWAL_LEDGER_MISSING": LEDGER_BACK,
+    "WITHDRAWAL_LEDGER_UNREADABLE": LEDGER_BACK,
+    "WITHDRAWAL_LEDGER_STALE": LEDGER_BACK,
     "LIMIT_EXCEEDED": "Over the limit of Cortex. See ./savia memory status.",
     "IDENTITY_EXPIRED": "Its identity has expired. Renew scope.json and connect it again.",
 }
+# Codes that say that something failed, not why.
+VAGUE = ("UNAVAILABLE", "ERR_SQLITE_ERROR")
+UNKNOWN = "The cause is not known. Repeat it; if it goes on, see ./savia doctor."
 
 
-def fail(raw):
+def advice(reason, cfg=None):
+    own = cfg is None or cfg["kind"] == "own"
+    text = ADVICE[reason]
+    return text.format(restore=RESTORE[own] + LOST) if "{restore}" in text else text
+
+
+def diagnose(cfg):
+    """Why the database cannot be used, when Cortex does not say. Nothing is written."""
+    db = Path(paths(cfg)[1])
+    try:
+        pid = int(Path(f"{db}.restore-lock").read_text())
+        if pid > 0:
+            os.kill(pid, 0)
+            return "RESTORE_IN_PROGRESS"
+    except (OSError, ValueError, OverflowError):
+        pass
+    try:
+        if not db.exists():
+            return "DATABASE_MISSING"
+        if not db.stat().st_size and Path(f"{db}.withdrawn").exists():
+            return "DATABASE_EMPTIED"
+        with closing(connect(db, "ro")) as con:
+            found = con.execute("PRAGMA quick_check(1)").fetchone()[0]
+            if found != "ok":
+                # "unable to validate" means that the check could not run, not that data is bad.
+                return None if found.startswith("unable to") else "DATABASE_DAMAGED"
+            if not cfg["read_only"]:
+                # A writer lets others read. Ask for the turn to write, and give it back unused.
+                # The reader stays open: the last to close would checkpoint a write-ahead log.
+                with closing(connect(db, "rw")) as writer:
+                    writer.execute("BEGIN IMMEDIATE")
+                    writer.execute("ROLLBACK")
+    except sqlite3.Error as e:
+        said = str(e)
+        if "locked" in said or "busy" in said:
+            return "DATABASE_BUSY"
+        if "malformed" in said or "not a database" in said:
+            return "DATABASE_DAMAGED"
+    except OSError:
+        pass
+    return None
+
+
+def connect(db, mode):
+    uri = f"{db.as_uri()}?mode={mode}"
+    return sqlite3.connect(uri, uri=True, timeout=0.5, isolation_level=None)
+
+
+def fail(raw, detail=None, cfg=None):
+    """Stop with the code, the reason if it is known, and advice. Nothing else is repeated."""
     code = safe_code(raw)
-    text = f"Cortex · {code}" + (f". {ADVICE[code]}" if code in ADVICE else "")
+    # Cortex explains a reason as "REASON: text". Only a reason listed above is used.
+    head = detail.split(":", 1)[0] if isinstance(detail, str) else None
+    reason = head if head in ADVICE else code if code in ADVICE else None
+    if reason is None and code in VAGUE and not detail and cfg:
+        reason = diagnose(cfg)
+    text = f"Cortex · {code}" + (f" · {reason}" if reason not in (None, code) else "")
+    if reason:
+        text += f". {advice(reason, cfg)}"
+    elif code in VAGUE:
+        text += f". {UNKNOWN}"
     raise (Refused if code in FINAL else Stop)(text)
+
+
+def reported(value):
+    """The code and detail of a failed MCP call: a bare code, "CODE: detail" or JSON."""
+    if isinstance(value, str):
+        try:
+            value = parse(value)
+        except (ValueError, RecursionError, Stop):
+            code, _, detail = value.partition(":")
+            return code, detail.strip()
+    if isinstance(value, dict):
+        return value.get("error", value.get("code")), value.get("detail")
+    return None, None
 
 
 def invoke(cfg, op, args):
@@ -270,24 +370,31 @@ def invoke(cfg, op, args):
         cwd=src.parent,
         timeout=18,
     )
+    error, detail, warnings = said(proc.stderr)
+    if proc.returncode:
+        fail(error, detail, cfg)
+    need(len(proc.stdout) < 12 * 1024 * 1024, "Unexpected Cortex output.")
+    return parse(proc.stdout), warnings
+
+
+def said(stderr):
+    """The error, its detail and the warnings that a Cortex command wrote."""
     warnings = []
-    error = "UNAVAILABLE"
-    for raw in proc.stderr.splitlines():
+    error, detail = "UNAVAILABLE", None
+    for raw in stderr.splitlines():
         try:
             msg = parse(raw)
         except (ValueError, Stop):
             continue
         if isinstance(msg, dict) and "error" in msg:
-            error = msg["error"]
+            error, detail = msg["error"], msg.get("detail")
         if isinstance(msg, dict) and "warning" in msg:
             warnings.append(safe_code(msg["warning"]))
-    if proc.returncode:
-        fail(error)
-    need(len(proc.stdout) < 12 * 1024 * 1024, "Unexpected Cortex output.")
-    return parse(proc.stdout), warnings
+    return error, detail, warnings
 
 
 def restore(cfg, bundle, watermark):
+    """Build a new base from an export. The ledger beside it must reach the mark given."""
     proc = subprocess.run(
         [*node(), str(Path(cfg["repo"]) / "src/cli.ts"), "restore", *paths(cfg)],
         input=bundle,
@@ -296,7 +403,11 @@ def restore(cfg, bundle, watermark):
         cwd=cfg["repo"],
         timeout=60,
     )
-    need(proc.returncode == 0, "Cortex refused the copy. Your files were left as they were.")
+    if proc.returncode:
+        try:
+            fail(*said(proc.stderr)[:2], cfg)
+        except Stop as e:
+            raise Stop(f"Cortex refused the copy. Your files were left as they were. {e}") from None
 
 
 def server(cfg):
@@ -316,7 +427,7 @@ def through_mcp(cfg, op, args):
         def one(tool, arguments):
             ok, value = s.call("cortex_" + tool, arguments)
             if not ok:
-                fail(value)
+                fail(*reported(value), cfg)
             need(
                 value.get("schema_version") == "1" and value.get("status") == "ok",
                 "Incompatible Cortex answer.",

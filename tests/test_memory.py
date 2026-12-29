@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -218,7 +219,7 @@ class Cortex(Kept):
         repo = self.root / "engine"
         shutil.copytree(ct.ENGINE, repo)
         self.assertEqual(components.use("cortex", repo=repo)["cortex"]["source"], "path")
-        self.assertEqual(len(list((home() / "backups").rglob("*.json"))), 1)
+        self.assertEqual(len(list((home() / "backups").rglob("engine-*.zip"))), 1)
         store = repo / "src/store.ts"
         store.write_text(store.read_text().replace("withdrawn_at", "gone_at"))
         components.set_policy("follow")
@@ -282,7 +283,8 @@ class Cortex(Kept):
             return real(cfg, op, args)
 
         with patch("s2.transport.invoke", side_effect=full):
-            self.assertTrue(mem.backup()["file"].endswith(".sqlite"))
+            with zipfile.ZipFile(mem.backup()["file"]) as copy:
+                self.assertIn("cortex.sqlite", copy.namelist())
         must(mem.change([], gone, 1, "End"))
         self.damage()
         mem.restore()

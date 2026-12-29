@@ -284,7 +284,12 @@ def cortex(branch):
         "Recover the Cortex kept by Savia2 from a copy. Sets the current files aside.",
         lambda a: memory.restore(a.file),
     )
-    p.add_argument("file", nargs="?", help="Name of a copy. By default, the latest")
+    p.add_argument(
+        "file",
+        nargs="?",
+        help="Name of a copy. By default, the latest. COPY:returning=ID,ID accepts that those "
+        "notes may come back",
+    )
 
 
 def capabilities(branch):
