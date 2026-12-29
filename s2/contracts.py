@@ -84,6 +84,15 @@ def reading(cfg, ident):
     need(found["records"][0]["text"], "recall returns no text")
     # A note that is not there must not pass for a memory that does not answer.
     need(refusal("NOT_FOUND", ct.records, cfg, [ident + "-none"]), "a missing note is not told")
+    # The start searches up to fifty at a time and says whether something was left out.
+    for query, limit, more in (("The", 1, True), ("parsley", 50, False)):
+        said = ct.invoke(cfg, "search", {"query": query, "limit": limit})[0]
+        need(said.get("truncated") is more, "search does not say whether it left hits out")
+    if not cfg["mcp"]:
+        # Beyond that window the adapter reads the export, which the MCP server does not offer.
+        asked = {"queries": [["search", "The"]], "limit": 1, "whole": 1}
+        whole = ct.invoke(cfg, "recall", asked)[0].get("whole", [])
+        need(ident in [r["record_id"] for r in whole] and len(whole) == 2, "no reading in full")
 
 
 def refusal(code, call, *args):

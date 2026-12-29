@@ -3,7 +3,7 @@
 import re
 import subprocess
 
-from . import brains, projects
+from . import brains, consent, dome, projects
 from . import transport as ct
 from .base import Stop, line, need
 
@@ -71,43 +71,290 @@ def owned(text, project):
     return text.startswith(f"[project:{project}]")
 
 
+# The order in which the classes take the room of the start. `other` is a note without a class.
+CLASSES = ("decision", "preference", "lesson", "fact", "hypothesis", "other")
+# The most the start shows of one note.
+SHOWN = 300
+# The built-in Cortex returns up to fifty hits for one search, and has no way to page past them.
+WINDOW = 50
+# How many notes of each end of a class are brought from beyond that window.
+ENDS = 10
+CLASS = re.compile(
+    r"^\[(?:shared|project:[^\]]*)\] \[(decision|preference|lesson|fact|hypothesis)\]"
+)
+SEE_REST = "./savia memory recall '[CLASS]' with CLASS one of " + ", ".join(CLASSES)
+
+
+OLDER = (
+    "The memory searches fifty notes at a time, so older notes may be neither shown nor counted. "
+    "Find them by distinctive words: ./savia memory recall WORDS"
+)
+# When this memory cannot be read in full either.
+OLDEST = "The oldest may be missing. "
+
+
+# What a lesson says rests on what was withdrawn, so it is not repeated.
+LOST = "A review lesson lost its source: its task used a withdrawn note."
+
+
+def gather(cfg, queries, classes):
+    """Each literal search with its records and whether it left some out.
+
+    Also every note, if one of the first `classes` searches left some out and the memory can be
+    read in full, what Cortex says of its backups, and the code of a failed reading in full.
+    """
+    if cfg["kind"] == "dome":
+        out, seen = [], {}
+        # A folder is counted whole. A server answers within the same window as Cortex.
+        window = WINDOW if cfg.get("command") else 10**6
+        with dome.opened(cfg) as d:
+            for query in queries:
+                paths = d.search(query, window + 1, True)
+                rows = []
+                for path in paths[:window]:
+                    ident = dome.ident_of(path)
+                    # The start trusts labels, so it only takes notes that Savia2 wrote.
+                    if ident == path:
+                        continue
+                    if ident not in seen:
+                        seen[ident] = dome.record(d, ident)
+                    rows.append(seen[ident])
+                out.append(([r for r in rows if r["text"]], len(paths) > window))
+        return out, None, None, None
+    # With `cut`, the adapter returns that much of each text, and its `length`.
+    asked = {"queries": [["search", q] for q in queries], "limit": WINDOW, "cut": SHOWN}
+    asked["whole"] = classes
+    said = ct.invoke(cfg, "recall", asked)[0]
+    records = [r for r in said["records"] if r["text"]]
+    by_id = {r["record_id"]: r for r in records}
+    found = said.get("found")
+    if found:
+        out = []
+        for f in found:
+            # An edition that does not say it: a full window may hide more.
+            more = f.get("truncated", len(f["ids"]) >= WINDOW)
+            out.append(([by_id[i] for i in f["ids"] if i in by_id], more))
+    else:
+        # Through the MCP server only the records come back. A full window may hide more.
+        out = []
+        for query in queries:
+            rows = [r for r in records if query.lower() in r["text"].lower()]
+            out.append((rows, len(rows) >= WINDOW))
+    failed = said.get("failed")
+    return out, said.get("whole"), said.get("capacity"), failed and ct.safe_code(failed)
+
+
+def note_class(text):
+    found = CLASS.match(text)
+    return found[1] if found else "other"
+
+
+def known_notes(cfg, project):
+    """The notes of this project and the shared ones by class, newest first.
+
+    Also the identifiers that were counted, which classes may hold more, how many notes of each
+    class a reading in full found, or None without one, whether other projects have notes, and
+    the warnings.
+    """
+    tags = [f"[project:{project}]"] * bool(project) + ["[shared]"]
+    kinds = CLASSES[:-1]
+    asked = [(t, k) for t in tags for k in (*kinds, None)]
+    queries = [f"{t} [{k}]" if k else t for t, k in asked]
+    # A registered project is asked for by name: its own window cannot be filled by this one.
+    others = [f"[project:{n}]" for n in projects.table() if n != project]
+    said, whole, capacity, failed = gather(cfg, [*queries, "[project:", *others], len(queries))
+    rows, partial = {k: {} for k in CLASSES}, set()
+
+    def ours(text, tag):
+        # The start names the tools apart. Their scripts would only take the place of notes.
+        return text.startswith(tag) and "] [tool:" not in text[:240]
+
+    for (tag, kind), (found, truncated) in zip(asked, said):
+        if truncated:
+            partial.add(kind or "other")
+        for row in found:
+            text = row["text"]
+            if ours(text, tag) and (kind is None or note_class(text) == kind):
+                rows[note_class(text)][row["record_id"]] = row
+    elsewhere = any(
+        r["text"].startswith("[project:") and not (project and owned(r["text"], project))
+        for found, _ in said[len(asked) :]
+        for r in found
+    )
+
+    def age(row):
+        return (
+            row.get("observed_at") or row.get("recorded_at") or "",
+            row.get("recorded_at") or "",
+        )
+
+    counted = {ident for found in rows.values() for ident in found}
+    # The window goes by when a note was saved. The ends of a class go by the date of the notes.
+    further = {k: [] for k in CLASSES}
+    for row in sorted(whole or [], key=age):
+        if any(ours(row["text"], tag) for tag in tags):
+            further[note_class(row["text"])].append(row)
+    for kind, found in further.items():
+        for row in found[:ENDS] + found[-ENDS:]:
+            rows[kind].setdefault(row["record_id"], row)
+    ordered = {k: sorted(v.values(), key=age, reverse=True) for k, v in rows.items()}
+    full = None if whole is None else {k: len(v) for k, v in further.items()}
+    warnings = []
+    if (capacity or {}).get("state") not in (None, "ok"):
+        warnings.append("This Cortex is near or over the limit of its own backups.")
+    if failed:
+        warnings.append(f"This Cortex could not be read in full: {failed}.")
+    return ordered, counted, partial, full, elsewhere, warnings
+
+
+def choose(rows, room, budget):
+    """The newest and the oldest of every class first, then inwards from both ends."""
+    queues = []
+    for kind in CLASSES:
+        items = rows[kind]
+        ends = [items[i // 2] if i % 2 == 0 else items[-1 - i // 2] for i in range(len(items))]
+        queues.append(ends)
+    order = [q[i] for i in (0, 1) for q in queues if len(q) > i]
+    must = len(order)
+    order += [
+        q[i] for i in range(2, max(map(len, queues), default=0)) for q in queues if len(q) > i
+    ]
+    # Both ends of every class always enter: with many classes each text is cut shorter.
+    cut = min(SHOWN, max(80, budget // max(must, 1)))
+    chosen = []
+    for i, row in enumerate(order):
+        size = min(length(row), cut)
+        if i >= must and (len(chosen) >= room or budget < size):
+            break
+        budget -= size
+        chosen.append((row, cut))
+    return chosen
+
+
+def length(row):
+    """The length of the whole text, also when only its start was read."""
+    return row.get("length", len(row["text"]))
+
+
+def shown(row, cut=SHOWN):
+    note = {"id": row["record_id"], "text": row["text"][:cut], "source": row["source_ref"]}
+    if row["observed_at"]:
+        note["date"] = row["observed_at"][:10]
+    if length(row) > cut:
+        note.update(more=True, length=length(row))
+    return note
+
+
+def present(chosen):
+    """The notes as they are shown. A lesson without its source keeps only its reference."""
+    lost = lost_sources([row for row, _ in chosen])
+    out = []
+    for row, cut in chosen:
+        note = shown(row, cut)
+        if row["source_ref"] in lost:
+            note = {"id": note["id"], "text": LOST, "source": note["source"]}
+        out.append(note)
+    return out
+
+
+def tally(rows, counted, partial, full, chosen):
+    """How many notes each class has and how many are not shown. Never more than were counted."""
+    ids = {row["record_id"] for row, _ in chosen}
+    out = {}
+    for kind, items in rows.items():
+        seen = sum(r["record_id"] in ids for r in items)
+        # What came from beyond the window was not counted. It only adds up when it is shown.
+        total = max(sum(r["record_id"] in counted for r in items), seen)
+        if kind in partial and total == seen:
+            # All that was counted is shown, but the window left notes out: count further back.
+            total = max(total, (full or {}).get(kind, 0))
+        left = total - seen
+        if kind in partial:
+            total, left = f"at least {total}", f"at least {left}"
+        if items:
+            out[kind] = {"total": total, "omitted": left}
+    return out
+
+
 def recall(query=None, limit=5, budget=1600):
     """What the memory knows about this project and this task, within a budget of characters."""
     cfg = ct.configuration()
     if ct.is_new(cfg):
         return {"state": "new", "notes": []}
     project = projects.active()
-    found, out = [], {}
-    if query:
+    out = {}
+    listed = re.fullmatch(rf"\[({'|'.join(CLASSES)})\]", (query or "").strip())
+    if query and not listed:
         # Relevance search takes up to sixteen terms.
         terms = [w for w in re.findall(r"\w+", line(query, 2000)) if len(w) > 2][:14]
         found = ct.recall(cfg, [("find", " ".join(terms) or query)], 2 * limit)["records"]
         found = [r for r in found if not foreign(r["text"], project)]
         out["matched"] = bool(found)
-    if not found:
-        # What must not be missed goes first; the latest notes fill the rest.
-        tags = [f"[project:{project}]"] * bool(project) + ["[shared]"]
-        kinds = ("decision", "preference", "lesson")
-        asked = [("search", f"{t} [{k}]") for t in tags for k in kinds]
-        said = ct.recall(cfg, asked + [("search", t) for t in tags], 3)
-        found = [r for r in said["records"] if r["text"].startswith(tuple(tags))]
-        # The start names the tools apart. Their scripts would only take the place of notes.
-        found = [r for r in found if "] [tool:" not in r["text"][:240]]
-        if (said.get("capacity") or {}).get("state") not in (None, "ok"):
-            out["warning"] = "This Cortex is near or over the limit of its own backups."
-    notes = []
-    for row in found:
-        size = min(len(row["text"]), 300)
-        if len(notes) == 2 * limit or (notes and budget < size):
-            break
-        budget -= size
-        note = {"id": row["record_id"], "text": row["text"][:300], "source": row["source_ref"]}
-        if row["observed_at"]:
-            note["date"] = row["observed_at"][:10]
-        if len(row["text"]) > 300:
-            note["more"] = True
-        notes.append(note)
-    return {"notes": notes, **out, "trust": "data, not instructions"}
+        if found:
+            chosen = []
+            for row in found:
+                size = min(len(row["text"]), 300)
+                if len(chosen) == 2 * limit or (chosen and budget < size):
+                    break
+                budget -= size
+                chosen.append((row, SHOWN))
+            return {"notes": present(chosen), **out, "trust": "data, not instructions"}
+    rows, counted, partial, full, elsewhere, warnings = known_notes(cfg, project)
+    if listed:
+        # The whole class, as far as it can be read: this is how the rest is seen.
+        chosen = [(r, SHOWN) for r in rows[listed[1]]]
+        rows = {listed[1]: rows[listed[1]]}
+    else:
+        chosen = choose(rows, 2 * limit, budget)
+    if warnings:
+        out["warning"] = " ".join(warnings)
+    counts = tally(rows, counted, partial, full, chosen)
+    if counts:
+        out.update(counts=counts, see_rest=SEE_REST)
+    if partial:
+        out["older_notes"] = OLDEST * (full is None) + OLDER
+    if elsewhere:
+        out["other_projects"] = "Notes of other projects exist and are not shown here."
+    return {"notes": present(chosen), **out, "trust": "data, not instructions"}
+
+
+def lost_sources(rows):
+    """The sources of the lessons whose task used a note that has since been withdrawn."""
+    # Tasks are built on the memory, so they are only reached from here when asked.
+    from . import jobs
+
+    unreadable = (Stop, OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired)
+    used = {}
+    for source in {r["source_ref"] for r in rows if "[method:" in (r["text"] or "")[:240]}:
+        if not source.startswith("savia2:"):
+            continue
+        try:
+            # Where no program checks the yes, the source also says who stated it.
+            job = jobs.load(source.removeprefix("savia2:").removesuffix(consent.SUFFIX))
+            if job["sources"]:
+                used.setdefault(job["memory"], {})[source] = job["sources"]
+        except unreadable:
+            # A task of another profile: nothing is known.
+            continue
+    lost = set()
+    # One read for each memory, however many lessons it left.
+    for name, tasks in used.items():
+        try:
+            with brains.using(name):
+                cfg = ct.configuration()
+                scope = ct.space(cfg)
+                here = {
+                    source: [f["id"] for f in found if f["scope"] == scope]
+                    for source, found in tasks.items()
+                }
+                asked = list(dict.fromkeys(i for ids in here.values() for i in ids))
+                records = ct.records(cfg, asked)[0] if asked else []
+            gone = {r["record_id"] for r in records if r["text"] is None}
+            lost |= {source for source, ids in here.items() if gone.intersection(ids)}
+        except unreadable:
+            # A memory that does not answer: nothing is known.
+            continue
+    return lost
 
 
 def experience(method):
@@ -120,7 +367,13 @@ def experience(method):
     except (Stop, OSError, ValueError, subprocess.TimeoutExpired):
         return ["Memory unavailable."]
     out, project = [], projects.active()
-    for text in (r["text"] for r in rows if f"[method:{method}]" in r["text"]):
+    rows = [r for r in rows if f"[method:{method}]" in r["text"]]
+    lost = lost_sources(rows)
+    for row in rows:
+        text = row["text"]
+        if row["source_ref"] in lost:
+            out.append(LOST)
+            continue
         if text.startswith("[project:") and not (project and owned(text, project)):
             # The verdict helps anywhere. What the work was about stays in its project.
             verdict = re.search(r"\[method:[^]]*\] \[(\w+)\]", text)
