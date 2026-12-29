@@ -33,7 +33,7 @@ Git only follows `https`, `ssh` and local addresses. The digest covers every fil
 
 The rules read the text of the command. They stop a slip, and not someone who wants to get around them: a script can do inside whatever its name does not say. To change a rule, or to bring a tool back, edit that file. A rule in `deny` cannot be undone from another settings file.
 
-The same file runs two hooks around each question the client asks you, `./savia memory gate` before and after it. Before, a question about a proposal is stopped if it does not show its exact text. Afterwards, your choice is written down, and `memory approve` refuses without your ✓. They run on your computer and only look at questions about proposals. They stop mistakes, not malice: an assistant that can run commands as you can get around them. [How far the check goes](docs/MEMORY.md#from-saying-it-to-saving-it).
+The same file runs two hooks around each question the client asks you, `./savia memory gate` before and after it. Before, a question about a proposal is stopped if it does not show its exact text. Afterwards, your choice is written down, and `memory approve` refuses without your ✓. They run on your computer and only look at questions about proposals and about choices of the catalogue (`./savia cap choose` and `cap outcome`), which change nothing without your ✓. They stop mistakes, not malice: an assistant that can run commands as you can get around them. [How far the check goes](docs/MEMORY.md#from-saying-it-to-saving-it).
 
 ## When it uses the network
 

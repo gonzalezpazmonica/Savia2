@@ -105,6 +105,23 @@ Measured on 29 December 2026 with commit `fdc9cce96a4ee5a9f59578877064477c9a50be
 
 **Whether the candidates help has not been measured.** Having one says that the catalogue found something, not that it is right. The goals and the jobs were written by the same author as the code. Another edition gives other figures, so the test checks the shape of the answer and not these numbers. Repeat them with `python3 -B tests/test_evolve_plan.py measure`.
 
+## Choosing, checking and noting
+
+Measured on 29 December 2026 with commit `fdc9cce96a4ee5a9f59578877064477c9a50bedb` of the catalogue, with `python3 -B tests/test_evolve_pick.py measure`: the whole cycle for the first six invented goals of [the plan test](../tests/test_evolve_plan.py), each with a state of its own. The program took the first candidate with a confirmed source and stood in for the person's ✓ and for the result (`worked` and `failed` in turn). No assistant and no person took part.
+
+| Six cycles | Result |
+|---|---|
+| Only the chosen method followed, and its result noted | 6 of 6 |
+| Characters of the text to say yes to | 387 to 439 |
+| Characters of the answer to `choose` | 314 to 539 |
+| Characters of the answer to `check`, trail included | 1,678 to 2,001 |
+
+Separately, the last candidate of each job was chosen for all 25 jobs that had one among the twelve goals, several in the same plan: the 25 were accepted, and 4 stayed pending because they did not fit in the catalogue's budget.
+
+What changes in the next plan: after `failed` was noted three times for the method the catalogue had called a sure match for writing a bakery business plan, the plan no longer called it sure, marked it `has failed here before` and showed three more candidates beside it. It was still listed first. The plan of the other two jobs of that goal did not change.
+
+**Whether the catalogue learns something useful has not been measured.** The results above were invented. Taking the first candidate without judging it chose methods that do not serve the job, such as one for packaging software of an electronic board to choose a marine varnish.
+
 ## Deliberate limits
 
 - An instruction file guides the client. Effective permissions belong to the system, the client and the service. An agent with Read is not confined to certain paths by the operating system.
