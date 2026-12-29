@@ -3,6 +3,7 @@
 The built-in Cortex does not. Point SAVIA2_TEST_CORTEX at a copy of one that does to run the rest.
 """
 
+import itertools
 import json
 import os
 import shutil
@@ -50,6 +51,44 @@ class Projected(Fresh):
     def texts(self, out=None):
         return [n["text"] for n in (out or start.start()["memory"])["notes"]]
 
+    STACKED = (
+        # (what was withdrawn, what is proposed, its class)
+        ("[project:kitchen] [decision] [decision] {}", "[decision] {}", "decision"),
+        ("[project:kitchen] [fact] [decision] {}", "[decision] {}", "fact"),
+        ("[project:kitchen] [fact] [project:garden] {}", "{}", None),
+        ("[shared] [shared] {}", "{}", None),
+        ("[shared] [project:garden] {}", "{}", "fact"),
+        ("[project:kitchen] [fact] [decision] {}", "{}", None),
+        ("[project:kitchen]{}", "{}", "lesson"),
+    )
+
+    def stacked(self):
+        """Each one saved and withdrawn, and then proposed."""
+        rows = [
+            (a, b, k, f"The key number {n} is blue") for n, (a, b, k) in enumerate(self.STACKED)
+        ]
+        with self.project("garden"), self.project("kitchen"):
+            idents = self.outside(*({"text": a.format(body)} for a, _, _, body in rows))
+            gone = [
+                {
+                    "record_id": i,
+                    "expected_version": 1,
+                    "reason": "wrong",
+                    "idempotency_key": "gone" + i,
+                }
+                for i in idents
+            ]
+            body = {"schema_version": 1, "observe": [], "retire": gone}
+            ct.invoke(ct.configuration(), "batch", body)
+            for saved, proposed, kind, phrase in rows:
+                with self.subTest(saved=saved, proposed=proposed):
+                    self.stopped(proposed.format(phrase), kind)
+
+    def stopped(self, text, kind=None):
+        out = yes(mem.remember([{"text": text, "source": "t", "kind": kind}]))
+        self.assertFalse(out["verified"], text)
+        self.assertIn("WITHDRAWN_BEFORE", out["reason"])
+
 
 class AsToday(Projected):
     """A folder of Markdown, as any memory without fields."""
@@ -76,6 +115,77 @@ class AsToday(Projected):
             self.assertEqual(bool(copies.genuine(data)), good, version)
 
 
+class Forms(Projected):
+    """Whatever Savia2 wrote for a phrase, withdrawn, the phrase is known again."""
+
+    MARKS = ("[shared]", "[project:kitchen]", "[project:garden]")
+    KINDS = ("[decision]", "[fact]")
+
+    def typed(self):
+        """What a person may write in front: nothing, one label or two, with spaces or without."""
+        labels = [*self.MARKS, *self.KINDS]
+        yield ""
+        for one, gap in itertools.product(labels, ("", " ")):
+            yield one + gap
+        for one, two in itertools.product(labels, labels):
+            for gap, last in itertools.product(("", " "), repeat=2):
+                yield one + gap + two + last
+
+    def written(self):
+        """(what was typed, its class, its project, the text that was saved), as tag() writes it."""
+        for typed, kind, project, fields in itertools.product(
+            self.typed(), (None, "decision", "fact"), (None, "kitchen", "garden"), (False, True)
+        ):
+            marks = sum(typed.count(m) for m in self.MARKS)
+            own = typed.startswith(("[shared]", f"[project:{project}]"))
+            if marks == 2 and not own:
+                # Three labels that say for whom it is: only known again by the same words.
+                continue
+            note = {"text": typed + "Salt late", "source": "t", "kind": kind}
+            with patch.object(mem, "fields_in", return_value=fields):
+                (row,) = mem.tag([note], project)
+            yield note, project, row["text"]
+
+    def held(self, item, withdrawn):
+        def flat(text):
+            return " ".join(text.split()).lower()
+
+        def invoke(_cfg, _op, asked):
+            if "withdrawn" not in asked:
+                return {"records": []}, []
+            texts = [flat(t + asked.get("rest", "")) for t in asked["withdrawn"]]
+            return {"records": [], "withdrawn": [t == flat(withdrawn) for t in texts]}, []
+
+        with patch.object(ct, "invoke", invoke):
+            return mem.held({"kind": "own", "mcp": False}, item)
+
+    def missed(self, rows):
+        return [saved for item, saved in rows if not self.held(item, saved)]
+
+    def test_every_form_that_is_written_is_known_by_its_phrase(self):
+        with self.project("garden"), self.project("kitchen"):
+            saved = sorted({text for _, _, text in self.written()})
+            self.assertGreater(len(saved), 200)
+            clean = {"text": "Salt late", "project": "kitchen"}
+            self.assertEqual(self.missed((clean, text) for text in saved), [])
+            # And it is the phrase that is known, not any other.
+            self.assertFalse(self.held({"text": "Salt early"}, saved[0]))
+
+    def test_the_same_words_are_known_however_many_labels_they_have(self):
+        with self.project("garden"), self.project("kitchen"):
+            rows = []
+            for typed in (
+                "[decision] [fact] [lesson] ",
+                "[project:garden] [shared] [fact] [fact] ",
+            ):
+                for kind in (None, "fact"):
+                    note = {"text": typed + "Salt late", "source": "t", "kind": kind}
+                    with patch.object(mem, "fields_in", return_value=False):
+                        (row,) = mem.tag([note], "kitchen")
+                    rows.append(({"text": note["text"], "project": "kitchen"}, row["text"]))
+            self.assertEqual(self.missed(rows), [])
+
+
 @needs_node
 class Rehearsal(Fresh):
     def test_the_built_in_cortex_has_no_fields(self):
@@ -84,6 +194,24 @@ class Rehearsal(Fresh):
     @needs_fields
     def test_the_rehearsal_finds_them(self):
         self.assertIs(contracts.cortex(EDITION)["fields"], True)
+
+
+@needs_node
+class BuiltIn(Projected):
+    """The Cortex that comes with Savia2 has no fields, and knows what was withdrawn."""
+
+    def setUp(self):
+        super().setUp()
+        setup.answer("memory", "own")
+
+    def test_a_phrase_withdrawn_behind_several_labels_stays_withdrawn(self):
+        self.stacked()
+
+    def test_a_phrase_withdrawn_without_labels_stays_withdrawn(self):
+        with self.project("kitchen"):
+            (ident,) = self.outside({"text": "The safe is behind the clock"})
+            yes(mem.change([], ident, 1, "wrong"))
+            self.stopped("The safe is behind the clock", "fact")
 
 
 @needs_node
@@ -240,11 +368,6 @@ class Fields(Projected):
             note = self.record(self.save("[project:kitchen] Never said before"))
             self.assertTrue(note["text"].startswith("[project:garden] "))
 
-    def stopped(self, text, kind=None):
-        out = yes(mem.remember([{"text": text, "source": "t", "kind": kind}]))
-        self.assertFalse(out["verified"], text)
-        self.assertIn("WITHDRAWN_BEFORE", out["reason"])
-
     def withdraw(self, ident):
         yes(mem.change([], ident, 1, "wrong"))
 
@@ -270,6 +393,24 @@ class Fields(Projected):
         with self.project("garden"):
             self.stopped("The safe is behind the clock", "lesson")
             self.assertEqual(self.texts(), [])
+
+    def test_a_phrase_withdrawn_behind_several_labels_stays_withdrawn(self):
+        self.stacked()
+
+    def test_what_was_withdrawn_stays_withdrawn_after_a_rollback(self):
+        copy = self.root / "edition"
+        shutil.copytree(ct.ENGINE, copy)
+        components.use("cortex", repo=str(copy))
+        components.use("cortex", repo=EDITION)
+        with self.project("kitchen"):
+            done = self.save("The safe is behind the clock", kind="fact")
+            self.withdraw(done["observe"][0]["record_id"])
+            components.rollback("cortex")
+            self.assertFalse(mem.takes_fields(ct.configuration()))
+            self.stopped("The safe is behind the clock", "fact")
+            self.stopped("The safe is behind the clock", "decision")
+            self.assertEqual(self.texts(), [])
+            self.assertTrue(self.save("The safe is open")["verified"])
 
     def test_a_label_that_moved_does_not_withdraw_its_phrase(self):
         with self.project("kitchen"):
