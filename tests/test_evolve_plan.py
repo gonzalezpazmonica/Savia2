@@ -384,6 +384,7 @@ class Planned(Clone):
         self.assertEqual(rows[0]["marks"], ["unconfirmed source"])
         self.assertEqual(rows[1]["marks"], ["a mark of tomorrow"])
         self.assertNotIn("\u202e", str(out))
+        self.assertEqual(rows[1]["description"], "Hidden text")
         self.assertFalse(Path("moved").exists() or (self.repo / "moved").exists())
 
     def test_what_the_person_retired_is_not_offered(self):
