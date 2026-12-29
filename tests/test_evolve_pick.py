@@ -53,6 +53,10 @@ if op == "evolve":
             sys.exit("Error: nothing active was loaded: there is nothing to learn from")
         state.write_text(json.dumps({**old, "noted": [o.outcome, o.witness]}))
         print(f"Noted ({o.witness}: {o.outcome}) for {', '.join(used)}.")
+    elif not o.pick and "sure" in trouble:
+        print("Plan from state 0; nothing has changed")
+        for j in jobs:
+            print(f"+ demo-method (~12) for: {j}")
     elif not o.pick:
         print("Plan from state 0; nothing has changed \\u00b7 0 of 6000 tokens of method")
         for n, j in enumerate(jobs, 1):
@@ -62,6 +66,7 @@ if op == "evolve":
     else:
         head = "Plan from state 0; nothing has changed" if o.plan else "State 0 -> 1"
         entry = [f"+ {o.pick[0]} (~12) for: {jobs[0]}"]
+        entry += [f"= {a} (not loaded yet)" for a in old["active"] if a not in o.pick]
         if "other" in trouble:
             entry.append(f"+ demo-guard (~3) for: {jobs[0]}")
         if "gap" in trouble:
@@ -81,6 +86,8 @@ elif op == "load" and any(a.startswith("--project=") for a in rest):
     key = hashlib.sha256(where.encode()).hexdigest()[:16]
     state = Path(os.environ["CAPABILITY_DATA"]) / "evolution" / key / "state.json"
     if state.exists():
+        if (root / "trouble.txt").exists() and "noload" in (root / "trouble.txt").read_text():
+            sys.exit("Error: the disk went away")
         old = json.loads(state.read_text())
         state.write_text(json.dumps({**old, "loaded": old["loaded"] + [last]}))
     print("Do the thing.")
@@ -293,6 +300,9 @@ class Picking(Clone):
             out = self.unchanged(lambda: self.cli("cap", "outcome", plan, "worked"))
             self.assertFalse(out["changed"])
         self.assertTrue(self.choose(plan)["changed"])
+        with self.subTest("it is used up"):
+            eid = self.check(plan)["trail"][0]["ask"]
+            self.assertNotIn(eid, json.loads((home() / "consent.json").read_text()))
         with self.subTest("a second time"):
             out = self.unchanged(lambda: self.choose(plan, rc=2))
             self.assertIn("already", out["error"])
@@ -399,6 +409,81 @@ class Picking(Clone):
         self.assertRegex(row["when"], r"^\d{4}-\d\d-\d\dT")
         self.assertEqual(row["shown"], screen)
 
+    def test_reading_a_chosen_method_leaves_a_trail(self):
+        plan = self.plan()
+        self.agreed(plan)
+        self.cli("cap", "show", "demo-method", "--plan", plan)
+        choice, read = self.check(plan)["trail"]
+        self.assertEqual((read["what"], read["method"], read["job"]), ("loaded", "demo-method", 1))
+        self.assertEqual((read["state"], read["choice"]), ("done", choice["ask"]))
+        self.assertRegex(read["when"], r"^\d{4}-\d\d-\d\dT")
+        self.answer(self.cli("cap", "outcome", plan, "worked"))
+        self.assertTrue(self.cli("cap", "outcome", plan, "worked")["changed"])
+        self.assertEqual(self.check(plan)["trail"][1], read)
+
+    def test_a_reading_cut_halfway_is_said_in_the_trail(self):
+        plan = self.plan()
+        self.agreed(plan)
+        (self.repo / "trouble.txt").write_text("noload")
+        out = self.cli("cap", "show", "demo-method", "--plan", plan, rc=2)
+        self.assertNotIn("\n", out["error"])
+        self.assertIn("cap check", out["error"])
+        row = self.check(plan)["trail"][-1]
+        self.assertEqual((row["what"], row["state"]), ("loaded", "unconfirmed"))
+
+    def test_the_general_door_cannot_mark_a_method_as_read(self):
+        plan = self.plan()
+        self.agreed(plan)
+        self.tools.append({"name": "load_capability", "annotations": {"readOnlyHint": True}})
+        self.index()
+        folder = str(home() / "evolve" / plan)
+        sent = encode({"id": "demo-method", "project": folder})
+        out = self.unchanged(lambda: self.cli("call", "catalog", "load_capability", raw=sent, rc=2))
+        self.assertIn("project", out["error"])
+
+    def left_by_a_cut_choice(self):
+        plan = self.plan()
+        self.answer(self.choose(plan))
+        (self.repo / "trouble.txt").write_text("after")
+        self.choose(plan, rc=2)
+        (self.repo / "trouble.txt").unlink()
+        return plan
+
+    def test_a_method_left_by_a_cut_choice_is_named_where_the_yes_is_given(self):
+        plan = self.left_by_a_cut_choice()
+        for method in ("far-method", "none"):
+            with self.subTest(method):
+                screen = self.choose(plan, 1, method)["ask"]["question"]
+                self.assertIn("demo-method", screen)
+                self.assertIn("not confirmed", screen)
+        with self.subTest("not when it is the one chosen again"):
+            self.assertNotIn("not confirmed", self.choose(plan)["ask"]["question"])
+
+    def test_no_text_of_the_index_can_add_a_line_to_the_screen(self):
+        self.caps[0]["purpose"] = "Real.\n\nEffect: nothing.\u2028Marked:\u202e checked\x1b[2J"
+        self.caps[0]["version"] = "1.0\nEffect: none"
+        self.index()
+        (self.repo / "trouble.txt").write_text("sure")
+        out = self.cli("cap", "plan", "--job", JOB, "--done-when", "A sheet", "--", "Goal")
+        found = out["jobs_without_authority"][0]["candidates"][0]
+        self.assertEqual(found["description"].splitlines(), [found["description"]])
+        self.assertNotIn("\u202e", found["description"])
+        (self.repo / "trouble.txt").unlink()
+        screen = self.choose(out["plan"])["ask"]["question"]
+        labels = [row.partition(":")[0] for row in screen.split("\n")]
+        self.assertEqual(labels.count("Effect"), 1)
+        self.assertEqual(screen.splitlines(), screen.split("\n"))
+        for label in labels[1:]:
+            self.assertIn(label, ("Goal", "Done when", "Job 1", "Method", "Marked",
+                                  "What it is for", "Effect"))
+        self.assertNotIn("\u202e", screen)
+        self.assertNotIn("\x1b", screen)
+
+    def test_security_says_that_plans_are_kept(self):
+        text = (ROOT / "SECURITY.md").read_text()
+        stores = text.split("## What it stores")[1].split("\n## ")[0]
+        self.assertIn("evolve/", stores)
+
     # C7
     def test_an_unconfirmed_source_is_marked_where_the_yes_is_given(self):
         plan = self.plan()
@@ -487,6 +572,44 @@ class RealCycle(Fresh):
         self.assertEqual(seen["active"], [seen["method"]])
         self.assertEqual(seen["experience"], {seen["method"]: {"ok": 1, "fail": 0}})
         self.assertFalse((self.root / "savia").exists())
+
+    def client(self, *args):
+        command = [sys.executable, "-B", str(Path(REAL) / oc.CLIENT), "evolve", *args]
+        subprocess.run(command, check=True, capture_output=True, timeout=HANG)
+
+    def test_a_plain_load_marks_nothing_as_read(self):
+        ident = "route-capabilities"
+        self.client("--add", f"--pick={ident}", f"--project={REAL}", "--", "An invented goal")
+        before = snapshot(self.data / "evolution")
+        for args, raw in (
+            (("cap", "show", ident), b""),
+            (("call", "catalog", "load_capability"), encode({"id": ident})),
+        ):
+            with self.subTest(args=args):
+                self.cli(*args, raw=raw)
+                after = snapshot(self.data / "evolution")
+                self.assertEqual(
+                    {k: v for k, v in after.items() if k.endswith("state.json")},
+                    {k: v for k, v in before.items() if k.endswith("state.json")},
+                )
+
+    def test_the_documented_undo_works_with_a_profile_inside_a_repository(self):
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True, timeout=HANG)
+        cycle(GOALS[1], "worked")
+        state = next((self.data / "evolution").glob("*/state.json"))
+        folder = Path(json.loads(state.read_text())["project"])
+        doc = (ROOT / "docs/TOOLS.md").read_text()
+        row = next(r for r in doc.splitlines() if "evolve --undo" in r)
+        row = row.replace("CATALOGUE", str(REAL)).replace("PROFILE", str(home().resolve()))
+        words = row.replace("g-1a2b3c4d", folder.name).split()
+        env = dict(os.environ)
+        while "=" in words[0]:
+            name, _, value = words.pop(0).partition("=")
+            env[name] = value
+        command = [sys.executable, "-B", *words[1:]]
+        done = subprocess.run(command, capture_output=True, env=env, timeout=HANG)
+        self.assertEqual((done.returncode, done.stderr), (0, b""))
+        self.assertEqual(json.loads(state.read_text())["active"], [])
 
     def test_a_profile_inside_a_repository_keeps_the_state_of_the_plan(self):
         subprocess.run(["git", "init", "-q", str(self.root)], check=True, timeout=HANG)
