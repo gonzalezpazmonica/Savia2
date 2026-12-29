@@ -138,6 +138,14 @@ def ceiling(cfg, folder):
     return {**cfg, "env": {**env, "GIT_CEILING_DIRECTORIES": os.pathsep.join(filter(None, tops))}}
 
 
+@contextlib.contextmanager
+def nowhere(cfg):
+    """(catalogue, empty folder): what starts there counts for no project, not even for a
+    repository that holds the temporary files. `server` does the same with the folder it gets."""
+    with components.sandbox() as empty:
+        yield ceiling(cfg, empty), empty
+
+
 def server(cfg=None, cwd=None):
     cfg = cfg or connected()
     if cwd:
@@ -148,9 +156,7 @@ def server(cfg=None, cwd=None):
 def run(cfg, *args, declared=(), seconds=180):
     # A load notes in the state of a project that the method was read, and with no --project that
     # is the folder it starts in: an empty one, so that it counts for none.
-    with components.sandbox() if args[0] == "load" else contextlib.nullcontext() as empty:
-        if empty:
-            cfg = ceiling(cfg, empty)
+    with nowhere(cfg) if args[0] == "load" else contextlib.nullcontext((cfg, None)) as (cfg, empty):
         done = subprocess.run(
             command(cfg, *args),
             capture_output=True,
@@ -226,10 +232,10 @@ def plan(goal, jobs, done, retired=()):
     need(len(names) == 2 * len(jobs), "Two jobs are the same.")
     cfg = connected()
     # An empty folder as project: what is active elsewhere does not change the answer.
-    with components.sandbox() as empty:
+    with nowhere(cfg) as (alone, empty):
         options = [f"--done-when={done}", f"--project={empty}", *(f"--job={j}" for j in jobs)]
         words = ("Go on without a plan.", "no plan")
-        rows = evolved(cfg, words, "--plan", *options, "--", goal)
+        rows = evolved(alone, words, "--plan", *options, "--", goal)
     out = {"done_when": done, **planned(cfg, rows, jobs, names, retired)}
     pid = "g-" + secrets.token_hex(4)
     with lock():

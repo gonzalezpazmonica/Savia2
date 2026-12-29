@@ -72,7 +72,7 @@ It only looks: nothing is activated or chosen, and the state of the catalogue st
 
 ```bash
 GIT_CEILING_DIRECTORIES="PROFILE/evolve" python3 "CATALOGUE/tools/capabilities.py" evolve --undo --project="PROFILE/evolve/g-1a2b3c4d"
-python3 CATALOGUE/tools/capabilities.py evolve --forget experience    # every result noted, of every project
+python3 "CATALOGUE/tools/capabilities.py" evolve --forget experience    # every result noted, of every project
 ```
 
 Undoing there does not erase the trail of Savia2. If a choice is cut halfway, the trail says `unconfirmed`: the catalogue may or may not have moved, and `check` shows what it has.

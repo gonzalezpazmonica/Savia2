@@ -19,7 +19,7 @@
 - Withdrawing the note of a tool turns the tool off: it is not run, not offered and cannot check a delivery. The script stays in the profile until you drop it. A silent memory, a note still waiting or a tool kept before this change leave it working, and `tool use` says so. A tool can be kept again after its note was withdrawn.
 - A copy is now one `.zip` with the export of Cortex (over its limit, the database), the withdrawal ledger and its mark, and it counts only if the three match. Earlier copies are still recovered. `memory backup` says where the withdrawal key is, which no copy holds.
 - `./savia call catalog evolve` is refused, with or without `--write`: that tool can change the state of the catalogue.
-- Loading a method, with `cap show` or `call catalog load_capability`, no longer marks it as read in any project of the catalogue, and `call catalog` refuses a `project`.
+- Loading a method, with `cap show` or `call catalog load_capability`, no longer marks it as read in any project of the catalogue, and `call catalog` refuses a `project`. With temporary files inside a repository, `cap plan` no longer takes the state of that repository for its own.
 - Internal: memory is split by responsibility (`s2/recall.py`, `s2/copies.py`, `s2/demo.py`).
 
 ### Removed

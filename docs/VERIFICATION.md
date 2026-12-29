@@ -116,9 +116,11 @@ Measured on 29 December 2026 with commit `fdc9cce96a4ee5a9f59578877064477c9a50be
 | Characters of the answer to `choose` | 314 to 539 |
 | Characters of the answer to `check`, trail included | 1,828 to 2,121 |
 
-Separately, the last candidate of each job was chosen for all 25 jobs that had one among the twelve goals, several in the same plan: the 25 were accepted, and 4 stayed pending because they did not fit in the catalogue's budget.
+Separately, the last candidate of each job was chosen for all 25 jobs that had one among the twelve goals, several in the same plan: the 25 were accepted, and 3 stayed pending because they did not fit in the catalogue's budget.
 
 What changes in the next plan: after `failed` was noted three times for the method the catalogue had called a sure match for writing a bakery business plan, the plan no longer called it sure, marked it `has failed here before` and showed three more candidates beside it. It was still listed first. The plan of the other two jobs of that goal did not change.
+
+The same command prints all these figures, and [the test](../tests/test_evolve_pick.py) computes them again and fails if they differ, while the catalogue is at that commit.
 
 **Whether the catalogue learns something useful has not been measured.** The results above were invented. Taking the first candidate without judging it chose methods that do not serve the job, such as one for packaging software of an electronic board to choose a marine varnish.
 
