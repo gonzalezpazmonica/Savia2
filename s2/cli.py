@@ -122,6 +122,10 @@ def tools(a):
 def call(a):
     arguments = parse(stdin()) if not sys.stdin.isatty() else {}
     need(type(arguments) is dict, "Arguments are a JSON object on standard input.")
+    need(
+        (a.part, a.tool) != ("catalog", "evolve"),
+        "Savia2 only shows the plan of the catalogue: ./savia cap plan.",
+    )
     with session(a.part) as s:
         row = next((t for t in s.tools() if t["name"] == a.tool), None)
         need(row, "This edition has no such tool. See ./savia tools " + a.part + ".")
@@ -311,6 +315,17 @@ def capabilities(branch):
         lambda a: {"map": open_catalog.show_map(a.where)},
     )
     p.add_argument("where", nargs="?", default="")
+    p = add(
+        c,
+        "plan",
+        "Candidates of the open catalogue for one to four jobs. Activates and chooses nothing.",
+        lambda a: open_catalog.plan(a.goal, a.job, a.done_when, catalog.registry()["retired"]),
+    )
+    p.add_argument("goal", help="What the person wants, in one sentence")
+    p.add_argument(
+        "--job", action="append", default=[], help='"field: job", in English. Up to four'
+    )
+    p.add_argument("--done-when", default="", help="Observable finish line")
     p = add(
         c,
         "show",

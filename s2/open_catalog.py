@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 from . import components, mcp
-from .base import Stop, encode, line, need, sha
+from .base import Stop, encode, line, need, sha, visible
 
 FOLDER = "open-capability-catalog"
 CLIENT = "tools/capabilities.py"
@@ -133,13 +133,13 @@ def server(cfg=None):
     return mcp.Session(command(cfg, "mcp"), cfg["repo"], environment(cfg), 120)
 
 
-def run(cfg, *args, declared=()):
+def run(cfg, *args, declared=(), seconds=180):
     done = subprocess.run(
         command(cfg, *args),
         capture_output=True,
         cwd=cfg["repo"],
         env=environment(cfg, declared),
-        timeout=180,
+        timeout=seconds,
     )
     if done.returncode:
         detail = done.stderr.decode("utf-8", "replace").strip().removeprefix("Error: ")
@@ -184,6 +184,88 @@ def ranked(cfg, query, limit, said=None):
         else ""
     )
     return hits[:limit], note
+
+
+# The lines of a plan that name a job: "1? JOB", "+ ID (~12) for: JOB; JOB", "* ID fits: JOB. …"
+ASKED = re.compile(r"\d+\? (.*)")
+OPTION = re.compile(r" +\d+[a-h] (\S+) \((.*?)\): (.*)")
+SETTLED = re.compile(r"(\+|~ Does not fit now:|\*) (\S+) (?:\(~\d+\) for|fits): (.*)")
+MEANS = {"+": "sure match", "~": "does not fit in the budget", "*": "unconfirmed source"}
+
+
+def plan(goal, jobs, done, retired=()):
+    """Candidates for each job, from `evolve --plan`. It moves nothing: choosing is another step.
+
+    The assistant writes the jobs. Only the plan is ever asked for, and every text goes glued to
+    its option or behind `--`, so none can become another option.
+    """
+    need(1 <= len(jobs) <= 4, 'Give from one to four jobs, each as --job "field: job".')
+    need(done.strip(), "Give the observable finish line with --done-when.")
+    goal, done = " ".join(line(goal, 400).split()), " ".join(line(done, 300).split())
+    jobs = [" ".join(line(j, 200).split()) for j in jobs]
+    # The catalogue answers without the field when it knows it.
+    names = {n: j for j in jobs for n in (j, j.partition(":")[2].strip())}
+    need(all(re.match(r"[^:]*\w[^:]*: ?\S", j) for j in jobs), 'Write each job as "field: job".')
+    need(len(names) == 2 * len(jobs), "Two jobs are the same.")
+    cfg = connected()
+    # An empty folder as project: what is active elsewhere does not change the answer.
+    with components.sandbox() as empty:
+        options = [f"--done-when={done}", f"--project={empty}", *(f"--job={j}" for j in jobs)]
+        try:
+            text = run(cfg, "evolve", "--plan", *options, "--", goal, seconds=100)
+        except subprocess.TimeoutExpired:
+            raise Stop("The open catalogue did not answer in time. Go on without a plan.") from None
+        except Stop as e:
+            why = str(e).splitlines()[-1].removeprefix("Open catalogue · ")[:300]
+            raise Stop("Open catalogue · no plan: " + why) from None
+    return {"done_when": done, **planned(cfg, text, jobs, names, retired)}
+
+
+def planned(cfg, text, jobs, names, retired):
+    """Reads the answer as data. Marks stay as they come, also those of a later edition."""
+    known, rows, now = cards(cfg), {j: {"job": j, "candidates": []} for j in jobs}, None
+    seen, notes, hidden = set(), [], set()
+
+    def named(rest, several=False):
+        start = r"(?:^|; )" if several else "^"
+        found = [n for n in names if re.search(start + re.escape(n) + r"(?=$|; |\. | \()", rest)]
+        found = sorted(found, key=len, reverse=True)[: None if several else 1]
+        seen.update(names[n] for n in found)
+        return found
+
+    def put(job, ident, marks, description=""):
+        if ident not in known or ident in retired:
+            hidden.add("retired here" if ident in retired else "not available")
+            return
+        c = known[ident]
+        row = {"id": ident, "origin": origin(c), "marks": [m for m in marks if m[:1] != "~"]}
+        row["description"] = description or c["purpose"][:100]
+        rows[job]["candidates"].append({k: v for k, v in row.items() if v})
+
+    # Only a line feed ends a line, and no hidden character goes on.
+    clean = ["".join(c for c in r if visible(c)) for r in text.split("\n")]
+    need(clean[0].startswith("Plan from state"), "The open catalogue answered in another shape.")
+    for r in clean[1:]:
+        if m := ASKED.fullmatch(r):
+            now = next(iter(named(m[1])), None)
+            if now and (why := re.match(r" \((.*?)\)(?:$|\. )", m[1][len(now) :])):
+                rows[names[now]]["why"] = why[1]
+        elif (m := OPTION.fullmatch(r)) and now:
+            put(names[now], m[1], m[2].split(", "), m[3])
+        elif m := SETTLED.fullmatch(r):
+            for job in {names[n] for n in named(m[3], m[1] == "+")}:
+                put(job, m[2], [MEANS[m[1][0]]])
+        elif r.startswith("! "):
+            notes.append(r[2:])
+    need(notes or len(seen) == len(jobs), "The open catalogue answered in another shape.")
+    notes += [f"Some candidates are hidden: {h}." for h in sorted(hidden)]
+    if cfg["offline"]:
+        notes.append("Offline mode: candidates that need a download are not shown.")
+    return {
+        "jobs_without_authority": list(rows.values()),
+        "without_candidates": [j for j in jobs if not rows[j]["candidates"]],
+        **({"notes": notes} if notes else {}),
+    }
 
 
 def show_map(where=""):
