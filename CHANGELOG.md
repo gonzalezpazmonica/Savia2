@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.7.0 · 2026-12-29
+
+**Savia2 no longer saves on its own.** It proposes, you see the exact text and you approve it, one fact per note. [How it works](docs/MEMORY.md#from-saying-it-to-saving-it) · [Coming from 0.6](docs/MEMORY.md#coming-from-06)
+
+### Added
+
+- The start and `./savia memory recall` say how many notes of each class there are and how many they leave out. The oldest and the newest of every class enter, also with more than fifty notes in Cortex.
+- The start says how many proposals, refused notes and damaged notes wait for a decision, and does not repeat a lesson that lost its source.
+- When Cortex cannot be read in full for a reason other than its size, the start says so with the code of the error.
+
+### Changed
+
+- `memory save`, `batch`, `correct` and `withdraw`, and the lessons of reviews and methods, leave a proposal with its exact text and digest, one for each note. `memory pending` lists them, `memory approve ID --digest DIGEST` applies them and `memory reject ID` deletes them. Notes that an earlier version left waiting become proposals.
+- **You approve the exact text.** Savia2 asks with your client's question, up to four notes at a time: ✓ save, ✎ change or ✗ do not save. In Claude Code, two hooks check that the question showed the whole text and that you chose ✓; `memory approve` refuses without that yes, and each yes serves once. In other clients it works, and the note says `yes declared by the assistant`.
+- Withdrawing the note of a tool turns the tool off: it is not run, not offered and cannot check a delivery. The script stays in the profile until you drop it. A silent memory, a note still waiting or a tool kept before this change leave it working, and `tool use` says so. A tool can be kept again after its note was withdrawn.
+- A copy is now one `.zip` with the export of Cortex (over its limit, the database), the withdrawal ledger and its mark, and it counts only if the three match. Earlier copies are still recovered. `memory backup` says where the withdrawal key is, which no copy holds.
+- Internal: memory is split by responsibility (`s2/recall.py`, `s2/copies.py`, `s2/demo.py`).
+
+### Removed
+
+- `--reconcile`. An approved operation with an unknown result recovers on its own.
+- `./savia call memory` no longer writes.
+
+### Fixed
+
+- A busy memory is no longer told to restore, which loses what was saved after the copy. The advice follows the reason of the failure; when it is not known, Savia2 says so.
+- Recovering no longer trusts the mark of the copy itself. It wants every withdrawal that the ledger, the receipts and the copies know of. If one is in no ledger it stops, changes nothing and names it; going on is an express option that names what may come back.
+- A memory folder put back from an earlier day no longer makes a daily copy, nor pushes out the ones that remember later withdrawals. `start` says so.
+- A cut while copying or recovering leaves the former base or the recovered one, whole, and does not lose the receipts of what was saved after the copy. New files are only for their owner, whatever the umask.
+- An edition of Cortex that the copies cannot follow is not adopted.
+- The last `tool keep` counts. Withdrawing the note of a tool, or correcting it by hand, also sets aside what still waits to say it again, even if it was cut halfway. The answer says where it is.
+
 ## 0.6.1 · 2026-12-28
 
 - `how` and `cap search` take the person's own words in `--said`, beside the task in English. If the task arrives in another language, the answer asks to translate it first. It needs an edition of the catalogue from this date to recognise it.

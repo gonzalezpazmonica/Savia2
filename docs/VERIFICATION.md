@@ -1,10 +1,10 @@
-# Verification of Savia2 0.6.0
+# Verification of Savia2 0.7.0
 
 ## What was checked
 
 | Check | Method and scope |
 |---|---|
-| CLI and modules | 171 tests on Linux with synthetic data, locally on Python 3.13 and Node.js 22.24. [CI](../.github/workflows/test.yml) repeats them on Python 3.10 and 3.13, with Node.js 22 and 24 |
+| CLI and modules | 482 tests on Linux with synthetic data, locally on Python 3.10 and 3.14 and Node.js 22.23. [CI](../.github/workflows/test.yml) repeats them on Python 3.10 and 3.13, with Node.js 22 and 24 |
 | Do the tests notice? | Five faults were introduced on purpose. Four were caught; the fifth showed a missing test, now written |
 | The case that led to 0.3 | The edition of the catalogue that blocked 0.2 (35c61b4b, semantic search) was adopted by 0.3 |
 | Cortex that evolves | On a copy of 745db9e: an internal rename moved reading to its MCP server; a broken edition was refused and saving went on; a later fix was adopted |
@@ -12,6 +12,8 @@
 | A real dome | Savia Vaults 0.3.0 over MCP: save, search, recall, correct, withdraw, and a note written by hand used as a source |
 | Memory that is away | Outage, unknown result and refusal, in Cortex and in a dome. Nothing lost and nothing repeated |
 | Setup | Interrupted, failed download, database or dome that disappears, and memories already on the computer |
+| From proposing to recovering | Only with public commands, over Cortex and a folder of Markdown: propose, approve, open another session, correct, keep a tool and withdraw its note. In Cortex, also copy, lose the base and recover. What was withdrawn appears in no later answer |
+| A profile of 0.6.1 | With notes, a tool, a copy and notes that waited, in Cortex and in a folder. Nothing was lost, what waited asks for approval, and 0.6.1 could use the profile again |
 | Tools first | Kept, used, recovered elsewhere, replaced and dropped, in Cortex and in a dome. 14 faults introduced on purpose: 11 were caught, and three showed weak tests, now stronger |
 | Tools of the catalogue | The ten first ones, brought from a copy of the real catalogue or found by `how`. Their counts were compared with `wc`, `grep` and Git. The published 0.4.0 also accepts that edition |
 | What acts by itself | With Claude Code 2.1.358 and a local server: a long output of 169,000 characters became 164, a file read again became one line, and an agent without a task did not start |
@@ -20,7 +22,7 @@
 | Permissions | Claude Code 2.1.358 with everything of `./savia` allowed: it still asked before keeping a tool, written in four ways, before recovering one and before using one with `--write` |
 | Claude Code | Version 2.1.358 against a local server with made-up answers. The instructions and the output of the session hook reached the model |
 
-**Not checked:** the answers of a real model and [whether it saves tokens](ECONOMY.md#measure-it-with-your-client), whether it saves everything that deserves it, whether a method of the catalogue improves the result, a dome indexed with embeddings, interactive consent in your installation, and the real cost of a subscription.
+**Not checked:** the answers of a real model and [whether it saves tokens](ECONOMY.md#measure-it-with-your-client), whether it proposes everything that deserves it, whether a method of the catalogue improves the result, a dome indexed with embeddings, interactive consent in your installation, and the real cost of a subscription.
 
 ## Rehearsal in a container
 

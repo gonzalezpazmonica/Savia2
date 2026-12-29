@@ -53,7 +53,7 @@ You can leave at any point. It resumes at the step that is missing, and opens ag
 ```mermaid
 flowchart LR
   P([You]) -->|purpose and limits| S[Savia2]
-  S <-->|recall, save, withdraw| C[(Cortex or dome)]
+  S <-->|recall, propose, approve| C[(Cortex or dome)]
   S -->|1. compute with a tool| T[Your tools, project tasks, programs]
   S -->|2. if it needs judgement, one method| O[Open Capability Catalog]
   S -->|3. last, a mandate| E[Executor]

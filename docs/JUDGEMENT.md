@@ -43,7 +43,7 @@ They come from earlier work by the author on agents and organisations. Each one 
 
 **Does Cortex change decisions in time?** The first test withdraws a premise, detects the conclusions affected, keeps the independent ones and stops the withdrawn content from returning to the answer. Compare with a well-kept Markdown folder on the same questions. Measure attribution errors, time to discover the change, human minutes and cost per checked conclusion.
 
-**Does a method of the catalogue improve the result?** Compare a mandate with the guide and with `--free`, on held-back cases. The answer is evidence that the catalogue does not have yet. The outcomes saved after each review are a first record, not a proof: nobody compares them with doing without the method.
+**Does a method of the catalogue improve the result?** Compare a mandate with the guide and with `--free`, on held-back cases. The answer is evidence that the catalogue does not have yet. The outcomes you approve after each review are a first record, not a proof: nobody compares them with doing without the method.
 
 The next useful step in Cortex would be claim-level dependencies across applications. Today Savia2 tracks only the tasks it manages. The [trust research in Cortex](https://github.com/gonzalezpazmonica/savia-cortex/tree/745db9eadbbe2218c49775869588b14169758c96/research/prototypes/confianza) offers a starting point.
 
