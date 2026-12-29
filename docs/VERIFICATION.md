@@ -101,7 +101,7 @@ Measured on 29 December 2026 with commit `fdc9cce96a4ee5a9f59578877064477c9a50be
 | Jobs with nobody | 4 of 29 |
 | Jobs whose candidates the catalogue itself calls a weak match | 7 of 29 |
 | Candidates shown, and how many have an unconfirmed source | 88, 5 |
-| Characters of the twelve answers | 20,327 in all, from 982 to 2,624 each |
+| Characters of the twelve answers | 20,567 in all, from 1,002 to 2,644 each |
 
 **Whether the candidates help has not been measured.** Having one says that the catalogue found something, not that it is right. The goals and the jobs were written by the same author as the code. Another edition gives other figures, so the test checks the shape of the answer and not these numbers. Repeat them with `python3 -B tests/test_evolve_plan.py measure`.
 
