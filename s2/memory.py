@@ -240,44 +240,78 @@ def apply(entry):
                 if found:
                     return {"verified": True, "already_recorded": True, "observe": [found]}
             save(path, prev)
-            try:
-                result, w = ct.invoke(cfg, "batch", body)
-            except Refused:
-                # Nothing was applied, so there is nothing to recover.
-                path.unlink(missing_ok=True)
+        try:
+            if not cached:
+                send(cfg, path, prev, body, again and target and old["text"] is None)
+            warnings = check(cfg, prev["receipt"], body)
+        except Refused as e:
+            # What it withdrew is still withdrawn, whatever happened to its new note since.
+            if not prev.get("stopping"):
                 raise
-            except Stop as exc:
-                if str(exc).startswith("Cortex · "):
-                    prev.update(state="unconfirmed", warning=str(exc))
-                    save(path, prev)
-                raise
-            prev.update(receipt=result, warnings=w, state="applied_unverified")
-            prev.pop("warning", None)
+            refused = e
+        else:
+            refused = None
+            if prev["state"] != "verified":
+                prev.update(state="verified", verified_at=utc())
+                save(path, prev)
+    aside = stop(path, prev, target, observations) if prev.get("stopping") else None
+    if refused:
+        raise refused
+    return {
+        "operation": op,
+        "verified": True,
+        "already_recorded": cached,
+        **prev["receipt"],
+        "warnings": list(dict.fromkeys(prev["warnings"] + warnings)),
+        **({"set_aside": aside} if aside else {}),
+    }
+
+
+def send(cfg, path, prev, body, withdrawn):
+    """Ask the memory and write down its receipt. From the moment the note of a tool is withdrawn
+    until what waits to say it again is set aside, `stopping` says when: cut, asking again ends it.
+    """
+    try:
+        result, w = ct.invoke(cfg, "batch", body)
+    except Refused:
+        if withdrawn and prev.get("tool"):
+            # An earlier try withdrew it and its answer was lost. Its receipt goes after stopping.
+            prev["stopping"] = instant()
+        else:
+            # Nothing was applied, so there is nothing to recover.
+            path.unlink(missing_ok=True)
+        raise
+    except Stop as exc:
+        if str(exc).startswith("Cortex · "):
+            prev.update(state="unconfirmed", warning=str(exc))
             save(path, prev)
-        warnings = check(cfg, prev["receipt"], body)
-        if prev["state"] != "verified":
-            prev.update(state="verified", verified_at=utc())
-            if prev.get("tool"):
-                # Until what waits is set aside. Cut before that, asking again finishes it.
-                prev["stopping"] = instant()
-            save(path, prev)
-        out = {
-            "operation": op,
-            "verified": True,
-            "already_recorded": cached,
-            **prev["receipt"],
-            "warnings": list(dict.fromkeys(prev["warnings"] + warnings)),
-        }
-    if prev.get("stopping"):
-        # Outside the lock, which cannot be taken twice.
-        where = brains.current() if brains.table()["default"] else None
-        new = {"text": observations[0]["text"], **out["observe"][0]} if observations else None
-        aside = kept.cancel(prev["tool"], where, prev["stopping"], new)
-        if aside:
-            out["set_aside"] = aside
-        with lock():
+        raise
+    prev.update(receipt=result, warnings=w, state="applied_unverified")
+    prev.pop("warning", None)
+    if prev.get("tool"):
+        prev["stopping"] = instant()
+    save(path, prev)
+
+
+def stop(path, prev, target, observations):
+    """Set aside what waits to say again a note already withdrawn. Outside the lock, which cannot
+    be taken twice.
+    """
+    from . import kept  # which builds on this module
+
+    where = brains.current() if brains.table()["default"] else None
+    new = None
+    if observations:
+        # Without a receipt its new note is not known. The old one leads to it if it is there.
+        rows = prev["receipt"]["observe"] if "receipt" in prev else [{"record_id": target["id"]}]
+        new = {"text": observations[0]["text"], "record_id": rows[0]["record_id"]}
+    aside = kept.cancel(prev["tool"], where, prev["stopping"], new)
+    with lock():
+        if "receipt" in prev:
             save(path, {k: v for k, v in prev.items() if k != "stopping"})
-    return out
+        else:
+            path.unlink(missing_ok=True)
+    return aside
 
 
 def current(cfg, target, observations=(), again=False):
