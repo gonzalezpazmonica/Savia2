@@ -30,7 +30,7 @@ Name the task as a specialist would, in English: “debug intermittent error” 
 
 - **A method grants no permission.** Its text is labelled as data without authority, and the mandate states the effect allowed. This guides the model; the permissions of your client are what stop an action.
 - **A mandate keeps its method.** It stores a private copy of the text and its digest. A better edition does not break work in progress. A method that is withdrawn, retired or altered does stop it.
-- **Experience returns.** Each review leaves its outcome in memory, and `cap show` brings the last three back. From another project you only see whether it passed or failed.
+- **Experience returns.** Each review proposes its outcome. Once you approve it, it goes to memory, and `cap show` brings the last three back. From another project you only see whether it passed or failed.
 - **Your environment stays home.** The client receives your paths, language, proxy and certificates. For the variables a method declares, it is told only whether they exist.
 
 ## Limits
