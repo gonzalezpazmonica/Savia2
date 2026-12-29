@@ -114,7 +114,7 @@ Measured on 29 December 2026 with commit `fdc9cce96a4ee5a9f59578877064477c9a50be
 | Only the chosen method followed, and its result noted | 6 of 6 |
 | Characters of the text to say yes to | 387 to 439 |
 | Characters of the answer to `choose` | 314 to 539 |
-| Characters of the answer to `check`, trail included | 1,678 to 2,001 |
+| Characters of the answer to `check`, trail included | 1,828 to 2,121 |
 
 Separately, the last candidate of each job was chosen for all 25 jobs that had one among the twelve goals, several in the same plan: the 25 were accepted, and 4 stayed pending because they did not fit in the catalogue's budget.
 
