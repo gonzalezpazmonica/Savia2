@@ -19,7 +19,7 @@ from test_savia import Fresh
 from s2 import components, contracts, recall, setup, start
 from s2 import memory as mem
 from s2 import transport as ct
-from s2.base import Stop
+from s2.base import Refused, Stop
 
 PUBLIC = bool(EDITION) and (Path(EDITION) / "src/start.ts").is_file()
 needs_public = unittest.skipUnless(PUBLIC, "SAVIA2_TEST_CORTEX is not a Cortex with `cortex read`")
@@ -105,6 +105,91 @@ class ThroughMcp(unittest.TestCase):
         self.assertIn("older than its withdrawal ledger", said)
         self.assertIn("ledger is damaged", said)
         self.assertNotIn("fig", said)
+
+
+class Refusing(Server):
+    """It answers as the server of Cortex refuses, the code alone and then what to do, whatever it
+    has no answer for.
+    """
+
+    def call(self, name, arguments):
+        if self.answers.get(name) is not None:
+            return super().call(name, arguments)
+        self.called.append(name)
+        return False, "NOT_FOUND\nchange: no record has that id."
+
+
+class McpErrors(unittest.TestCase):
+    def history(self, answers):
+        with (
+            patch("s2.transport.configuration", return_value=CFG),
+            patch("s2.transport.server", Refusing(answers, "2")),
+        ):
+            return mem.view("b", history=True)
+
+    def test_the_code_is_read_from_the_first_item(self):
+        for op, args in (*CALLS, ("find", {"query": "fig", "limit": 1})):
+            with (
+                self.subTest(op=op),
+                patch("s2.transport.server", Refusing({})),
+                self.assertRaisesRegex(Refused, r"^Cortex · NOT_FOUND$"),
+            ):
+                ct.invoke(CFG, op, args)
+
+    def test_the_history_of_a_withdrawn_note_says_so(self):
+        gone = row("b", text=None, withdrawn_at="2026-01-06T10:00:00.000Z")
+        out = self.history({"cortex_get": gone, "cortex_history": None})
+        self.assertEqual((out["state"], out["versions"]), ("withdrawn", []))
+
+    def test_the_history_of_a_missing_note_is_still_refused(self):
+        with self.assertRaisesRegex(Refused, "NOT_FOUND"):
+            self.history({"cortex_get": None, "cortex_history": None})
+
+
+class Gains(unittest.TestCase):
+    """What an edition offers beyond the rest is a gain: when its rehearsal fails, it is not used."""
+
+    FAILURES = (
+        subprocess.TimeoutExpired("node", 1),
+        OSError("gone"),
+        IndexError("none"),
+    )
+
+    def test_a_rehearsal_that_fails_is_no_gain_and_refuses_nothing(self):
+        rehearsals = (
+            (lambda: contracts.public("none", False, False), False),
+            (lambda: contracts.fields("none"), False),
+        )
+        for failure in self.FAILURES:
+            for rehearsal, expected in rehearsals:
+                with (
+                    self.subTest(failure=type(failure).__name__),
+                    patch("s2.transport.invoke", side_effect=failure),
+                ):
+                    self.assertIs(rehearsal(), expected)
+
+            def opening(error=failure):
+                raise error
+
+            with self.subTest(failure=type(failure).__name__, what="tools"):
+                self.assertEqual(contracts.tools(opening), [])
+
+
+class OtherProjects(unittest.TestCase):
+    def test_a_tool_card_of_another_project_is_told_of(self):
+        cards = [
+            row("a", text="[tool:hose] Waters.", project="garden"),
+            row("b", text="[project:garden] [tool:hose] Waters."),
+        ]
+        for card in cards:
+            said = {"records": [card], "capacity": None}
+            with (
+                self.subTest(card=card["record_id"]),
+                patch("s2.transport.invoke", return_value=(said, [])),
+            ):
+                ordered, _, _, _, elsewhere, *_ = recall.field_notes(CFG, "kitchen")
+                self.assertIs(elsewhere, True)
+                self.assertFalse(any(ordered.values()))
 
 
 class History(unittest.TestCase):
@@ -314,6 +399,83 @@ class Public(Projected):
         said = mem.recall()
         self.assertIn("older than its withdrawal ledger", said["warning"])
         self.assertNotIn("kettle", json.dumps(said))
+
+    def through(self, **entry):
+        """The same memory, read as with another record of the edition in use."""
+        now = {**components.state()["in_use"]["cortex"], **entry}
+        now = {k: v for k, v in now.items() if v is not None}
+        return (
+            patch("s2.components.ready", return_value=now),
+            patch("s2.components.state", return_value={"in_use": {"cortex": now}}),
+        )
+
+    def test_both_ways_tell_of_the_tool_of_another_project(self):
+        self.outside(
+            {"text": "[tool:hose] Waters.", "project": "garden"},
+            {"text": "The parsley is green.", "kind": "fact", "project": "kitchen"},
+        )
+        with self.project("garden"), self.project("kitchen"):
+            public = mem.recall()
+            one, two = self.by_adapter()
+            with one, two:
+                adapter = mem.recall()
+        self.assertIn("other_projects", public)
+        self.assertEqual(adapter, public)
+
+    def test_an_edition_read_by_its_server_still_starts_with_start(self):
+        self.outside(*({"text": f"Rule number {i}.", "kind": "decision"} for i in range(60)))
+        self.outside(
+            {"text": "The parsley is green.", "kind": "fact", "project": "kitchen"},
+            {"text": "[shared] [lesson] The pan is hot."},
+        )
+        one, two = self.through(mcp=True, fields=False)
+        with self.project("kitchen"), one, two:
+            said = {}
+            ran = self.spied(lambda: said.update(mem.recall()))
+        self.assertTrue(any(b'"start"' in (body or b"") for _, body in ran))
+        self.assertEqual(said["counts"]["decision"]["total"], 60)
+        self.assertEqual(said["counts"]["fact"]["total"], 1)
+        self.assertNotIn("older_notes", said)
+        # Without fields to move them to, no move is proposed.
+        self.assertNotIn("labels_in_text", said)
+
+    def test_an_edition_read_by_its_server_still_searches_the_project(self):
+        self.outside({"text": "The fig of the kitchen.", "project": "kitchen"})
+        self.outside(*({"text": f"Fig {i}.", "project": "garden"} for i in range(12)))
+        one, two = self.through(mcp=True, fields=False)
+        with self.project("garden"), self.project("kitchen"), one, two:
+            said = mem.recall("fig")
+        self.assertEqual([n["text"] for n in said["notes"]], ["The fig of the kitchen."])
+
+    def test_an_edition_whose_inside_changed_is_read_by_its_server_and_adopted(self):
+        copy = self.root / "edition"
+        shutil.copytree(EDITION, copy, ignore=shutil.ignore_patterns(".git", "node_modules"))
+        if (Path(EDITION) / "node_modules").is_dir():
+            (copy / "node_modules").symlink_to(Path(EDITION).resolve() / "node_modules")
+        # The adapter loads this module by name.
+        (copy / "src/mcp_budget.ts").rename(copy / "src/mcp_limits.ts")
+        for source in (copy / "src").glob("*.ts"):
+            source.write_text(source.read_text().replace("mcp_budget.ts", "mcp_limits.ts"))
+        components.use("cortex", repo=str(copy))
+        entry = components.state()["in_use"]["cortex"]
+        self.assertEqual((entry["mcp"], entry["read"]), (True, True))
+        self.assertEqual(entry["path"], str(copy))
+
+    def test_the_history_of_a_withdrawn_note_says_so(self):
+        ids = self.fill()
+        corrected = self.correct(ids[0], "The parsley is dry.")
+        ct.invoke(ct.configuration(), "batch", contracts.batch([], [(ids[1], 1)]))
+        out = mem.view(ids[1], history=True)
+        self.assertEqual((out["state"], out["versions"]), ("withdrawn", []))
+        self.assertNotIn("state", mem.view(corrected, history=True))
+
+    def test_an_edition_adopted_before_is_told_to_be_rehearsed_again(self):
+        self.fill()
+        for fields in (True, False):
+            one, two = self.through(read=None, fields=fields)
+            with self.subTest(fields=fields), self.project("kitchen"), one, two:
+                self.assertIn("component use cortex", mem.recall().get("warning", ""))
+        self.assertNotIn("warning", mem.recall())
 
     def test_an_edition_whose_reading_differs_is_read_by_the_adapter(self):
         real = ct.invoke
