@@ -124,7 +124,7 @@ def call(a):
     need(type(arguments) is dict, "Arguments are a JSON object on standard input.")
     need(
         (a.part, a.tool) != ("catalog", "evolve"),
-        "Savia2 only shows the plan of the catalogue: ./savia cap plan.",
+        "Savia2 does not move the catalogue through here: see ./savia cap plan and cap choose.",
     )
     with session(a.part) as s:
         row = next((t for t in s.tools() if t["name"] == a.tool), None)
@@ -296,6 +296,13 @@ def cortex(branch):
     )
 
 
+def guide(a):
+    out = catalog.show(a.id, a.start, a.length, a.arguments)
+    if a.plan:
+        open_catalog.follow(a.plan, a.id)
+    return out
+
+
 def capabilities(branch):
     c = sub(add(branch, "cap", "Find, load and manage Capabilities."))
     add(c, "list", "Local cards.", lambda a: catalog.browse())
@@ -328,14 +335,34 @@ def capabilities(branch):
     p.add_argument("--done-when", default="", help="Observable finish line")
     p = add(
         c,
-        "show",
-        "Load one guide.",
-        lambda a: catalog.show(a.id, a.start, a.length, a.arguments),
+        "choose",
+        "A candidate, or none, for one job of a plan. It changes nothing without the person's yes.",
+        lambda a: open_catalog.choose(a.plan, a.job, a.method, catalog.registry()["retired"]),
     )
+    p.add_argument("plan", help="As cap plan gave it")
+    p.add_argument("job", type=int, help="Its number in the plan, from 1")
+    p.add_argument("method", help="The identifier of a candidate, or none")
+    p = add(
+        c,
+        "check",
+        "The finish line of a plan and what the catalogue asks to see. It decides nothing.",
+        lambda a: open_catalog.check(a.plan),
+    )
+    p.add_argument("plan")
+    p = add(
+        c,
+        "outcome",
+        "Note how a plan went, in the word of the person. It needs their yes.",
+        lambda a: open_catalog.outcome(a.plan, a.result),
+    )
+    p.add_argument("plan")
+    p.add_argument("result", choices=list(open_catalog.RESULTS))
+    p = add(c, "show", "Load one guide.", guide)
     p.add_argument("id", help="Identifier, or a Savia command such as /sprint-status")
     p.add_argument("--arguments", default="", help="Text for a guide that takes arguments")
     p.add_argument("--start", type=int, default=0)
     p.add_argument("--length", type=int, default=12000)
+    p.add_argument("--plan", help="It was chosen there: tell the catalogue that it was read")
     add(
         c,
         "inspect",

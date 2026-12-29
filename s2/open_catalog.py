@@ -1,19 +1,22 @@
 """The Open Capability Catalog in use.
 
 Search, map and load belong to the catalogue's own client: when it improves, so do the answers here.
+Its state only moves through `choose` and `outcome`, one choice at a time, with the yes of the person.
 What a mandate depends on is computed from the files, as data. A Capability is method: it never
 grants permission, whatever its text says.
 """
 
+import contextlib
 import json
 import os
 import re
+import secrets
 import subprocess
 import sys
 from pathlib import Path
 
-from . import components, mcp
-from .base import Stop, encode, line, need, sha, visible
+from . import components, consent, mcp
+from .base import Stop, encode, home, line, lock, need, private, read, save, sha, utc, visible
 
 FOLDER = "open-capability-catalog"
 CLIENT = "tools/capabilities.py"
@@ -211,17 +214,31 @@ def plan(goal, jobs, done, retired=()):
     # An empty folder as project: what is active elsewhere does not change the answer.
     with components.sandbox() as empty:
         options = [f"--done-when={done}", f"--project={empty}", *(f"--job={j}" for j in jobs)]
-        try:
-            text = run(cfg, "evolve", "--plan", *options, "--", goal, seconds=100)
-        except subprocess.TimeoutExpired:
-            raise Stop("The open catalogue did not answer in time. Go on without a plan.") from None
-        except Stop as e:
-            why = str(e).splitlines()[-1].removeprefix("Open catalogue · ")[:300]
-            raise Stop("Open catalogue · no plan: " + why) from None
-    return {"done_when": done, **planned(cfg, text, jobs, names, retired)}
+        words = ("Go on without a plan.", "no plan")
+        rows = evolved(cfg, words, "--plan", *options, "--", goal)
+    out = {"done_when": done, **planned(cfg, rows, jobs, names, retired)}
+    pid = "g-" + secrets.token_hex(4)
+    with lock():
+        kept = {"goal": goal, "done_when": done, "jobs": out["jobs_without_authority"]}
+        save(record(pid), {**kept, "asks": {}, "log": []})
+    return {"plan": pid, **out}
 
 
-def planned(cfg, text, jobs, names, retired):
+def evolved(cfg, words, *args):
+    """The lines of one answer of `evolve`, without hidden characters. A failure is one line."""
+    late, failed = words
+    try:
+        text = run(cfg, "evolve", *args, seconds=100)
+    except subprocess.TimeoutExpired:
+        raise Stop("The open catalogue did not answer in time. " + late) from None
+    except (Stop, OSError) as e:
+        why = str(e).splitlines()[-1].removeprefix("Open catalogue · ")[:300]
+        raise Stop(f"Open catalogue · {failed}: {why}") from None
+    # Only a line feed ends a line, and no hidden character goes on.
+    return ["".join(c for c in r if visible(c)) for r in text.split("\n")]
+
+
+def planned(cfg, clean, jobs, names, retired):
     """Reads the answer as data. Marks stay as they come, also those of a later edition."""
     known, rows, now = cards(cfg), {j: {"job": j, "candidates": []} for j in jobs}, None
     seen, notes, hidden = set(), [], set()
@@ -242,8 +259,6 @@ def planned(cfg, text, jobs, names, retired):
         row["description"] = description or c["purpose"][:100]
         rows[job]["candidates"].append({k: v for k, v in row.items() if v})
 
-    # Only a line feed ends a line, and no hidden character goes on.
-    clean = ["".join(c for c in r if visible(c)) for r in text.split("\n")]
     need(clean[0].startswith("Plan from state"), "The open catalogue answered in another shape.")
     for r in clean[1:]:
         if m := ASKED.fullmatch(r):
@@ -266,6 +281,209 @@ def planned(cfg, text, jobs, names, retired):
         "without_candidates": [j for j in jobs if not rows[j]["candidates"]],
         **({"notes": notes} if notes else {}),
     }
+
+
+# The rest of the cycle. A plan shown is kept here; its state in the catalogue belongs to an empty
+# folder of its own, so that nothing of the person's repositories moves.
+PLANS, NONE = "evolve", "none"
+# What the person says, and what the catalogue understands. It has no word for "partly".
+RESULTS = {
+    "worked": ("it worked", "ok"),
+    "failed": ("it did not work", "fail"),
+    "partly": ("partly", None),
+}
+ASK = (
+    "Nothing has changed. Ask with AskUserQuestion, header the id, one line in their language and "
+    "below it only this exact text, with three options starting with ✓ (yes), ✎ (change) and ✗ "
+    "(no). After ✓, run the same command again. Without that hook nothing can be chosen."
+)
+NO_PLAN = "No such plan. Show one with ./savia cap plan."
+
+
+def record(pid):
+    need(re.fullmatch(r"g-[0-9a-f]{8}", pid), NO_PLAN)
+    return home() / PLANS / (pid + ".json")
+
+
+def stored(pid):
+    plan = read(record(pid), keys=("goal", "done_when", "jobs", "asks", "log"))
+    need(plan, NO_PLAN)
+    return plan
+
+
+def awaiting():
+    """What was shown and waits for the yes, for the same gate as the proposals of memory."""
+    for path in private(home() / PLANS).glob("g-*.json"):
+        with contextlib.suppress(Stop, KeyError, TypeError, AttributeError):
+            yield from read(path, keys=("asks",))["asks"].values()
+
+
+def own_state(cfg, pid):
+    """The catalogue, told where the state of this plan lives. Git may not climb out of it."""
+    folder = private(home() / PLANS / pid)
+    folder.mkdir(mode=0o700, exist_ok=True)
+    return {**cfg, "env": {"GIT_CEILING_DIRECTORIES": str(folder.parent)}}, f"--project={folder}"
+
+
+def chosen(plan):
+    """By job, the choices that were made."""
+    done = [r for r in plan["log"] if r["what"] == "choice" and r["state"] != "unconfirmed"]
+    return {r["job"]: r["method"] for r in done}
+
+
+def unsettled(plan, what, job=None):
+    need(
+        all(
+            r["state"] == "unconfirmed"
+            for r in plan["log"]
+            if (r["what"], r.get("job")) == (what, job)
+        ),
+        f"This plan already has its {what} for that. Show a new plan to decide again.",
+    )
+
+
+def agreed(pid, screen, row):
+    """(id, None) once, when the person chose ✓ under exactly this screen; if not, (id, what to ask).
+    The assistant cannot declare it: without what the hook recorded the answer is no, in any client.
+    """
+    from . import memory  # which uses this module
+
+    eid = "e-" + sha(screen.encode())[:8]
+    with lock():
+        plan = stored(pid)
+        unsettled(plan, row["what"], row.get("job"))
+        note = {"text": screen, "source": "catalogue"}
+        new = {"id": eid, "date": memory.instant(), "notes": [note], "retire": None}
+        # Only the date is taken from the file: the gate must show the text of this very choice.
+        rec = plan["asks"][eid] = {**new, "date": plan["asks"].get(eid, new)["date"]}
+        ask = None
+        try:
+            consent.spend([(eid, memory.fingerprint(rec))])
+        except Stop:
+            ask = {"changed": False, "ask": {"header": eid, "question": screen}, "next": ASK}
+        else:
+            said = {"when": utc(), "consent": consent.CHECKED, "ask": eid, "shown": screen}
+            plan["log"].append({**row, **said, "state": "started"})
+        save(record(pid), plan)
+    return eid, ask
+
+
+def settle(pid, eid, state, said=()):
+    with lock():
+        plan = stored(pid)
+        row = next(r for r in reversed(plan["log"]) if r["ask"] == eid)
+        row.update(state=state, **({"catalogue": list(said)} if said else {}))
+        save(record(pid), plan)
+    return {"changed": True, "catalogue_without_authority": list(said)}
+
+
+def moved(pid, eid, cfg, *args):
+    """One move, noted before and after. Whatever cuts it, the trail says that it was tried."""
+    unsure = f"It may or may not have moved: see ./savia cap check {pid}"
+    try:
+        said = evolved(cfg, (unsure, "not confirmed. " + unsure), *args)
+        need(said[0].startswith(("State ", "Noted (")), f"{said[0][:200]}. {unsure}")
+    except BaseException:
+        settle(pid, eid, "unconfirmed")
+        raise
+    return settle(pid, eid, "done", said)
+
+
+def choose(pid, job, method, retired=()):
+    """One candidate, or none, for one job of a plan that was shown."""
+    plan = stored(pid)
+    need(1 <= job <= len(plan["jobs"]), "That plan has no such job.")
+    row = plan["jobs"][job - 1]
+    found = next((c for c in row["candidates"] if c["id"] == method), None)
+    need(found or method == NONE, "That is not a candidate of this job in this plan.")
+    unsettled(plan, "choice", job)
+    screen = f"Choose in plan {pid}\nGoal: {plan['goal']}\nDone when: {plan['done_when']}\n"
+    screen += f"Job {job}: {row['job']}\n"
+    entry = {"what": "choice", "job": job, "method": method}
+    if not found:
+        screen += "Method: none of the catalogue\n"
+        screen += (
+            "Effect: Savia2 notes that this job goes without one. The catalogue is not called."
+        )
+        eid, ask = agreed(pid, screen, entry)
+        return ask or settle(pid, eid, "done")
+    need(method not in retired, "That method is retired here.")
+    cfg = connected()
+    known = cards(cfg).get(method)
+    need(known, "The catalogue no longer offers that method. Show a new plan.")
+    cfg, project = own_state(cfg, pid)
+    options = [project, f"--done-when={plan['done_when']}", "--add", f"--job={row['job']}"]
+    options += [f"--pick={method}", "--", plan["goal"]]
+    trial = evolved(cfg, ("Nothing was chosen.", "nothing was chosen"), "--plan", *options)
+    # Only this method may come in, besides what the person had already chosen.
+    mine = {method, *chosen(plan).values()}
+    lines = {m[2]: m[1] for r in trial if (m := SETTLED.fullmatch(r))}
+    need(
+        set(lines) <= mine
+        and (method in lines or any(r.startswith(f"= {method}") for r in trial))
+        and not any(ASKED.fullmatch(r) or r.startswith("- Stop") for r in trial),
+        "The catalogue would move more than this choice. Nothing was chosen: show a new plan.",
+    )
+    marks = found.get("marks", [])
+    if any(r.startswith("Unconfirmed source") and method in r for r in trial):
+        marks = list(dict.fromkeys([*marks, MEANS["*"]]))
+    effect = "the catalogue follows it for this job. Nothing is loaded or run."
+    if lines.get(method, "").startswith("~"):
+        effect = "it does not fit in the budget: the catalogue notes it as pending, not followed."
+    screen += f"Method: {method} {known['version']} · from {found['origin']}\n"
+    screen += f"Marked: {'; '.join(marks)}\n" if marks else ""
+    screen += f"What it is for: {found.get('description', '')}\nEffect: {effect}"
+    eid, ask = agreed(pid, screen, {**entry, "marks": marks})
+    return ask or moved(pid, eid, cfg, *options)
+
+
+def follow(pid, ident):
+    """Tell the catalogue that a chosen method was read, so that its result can be counted."""
+    need(ident in chosen(stored(pid)).values(), "That method was not chosen in this plan.")
+    cfg, project = own_state(connected(), pid)
+    run(cfg, "load", "--brief", project, "--", ident, seconds=100)
+
+
+def check(pid):
+    """What the plan said would end it, and what the catalogue asks to see. It decides nothing."""
+    plan = stored(pid)
+    picks = chosen(plan)
+    try:
+        cfg, project = own_state(connected(), pid)
+        said = evolved(cfg, ("Check by hand.", "no check"), project, "--check")
+    except Stop as e:
+        said = [str(e)]
+    jobs = enumerate(plan["jobs"], 1)
+    return {
+        "plan": pid,
+        "done_when": plan["done_when"],
+        "jobs": [{"job": r["job"], "choice": picks.get(n, "not chosen")} for n, r in jobs],
+        "catalogue_without_authority": said,
+        "trail": plan["log"],
+        "result": f"The person says it. Ask them, then ./savia cap outcome {pid} RESULT",
+    }
+
+
+def outcome(pid, result):
+    """How it went, in the word of the person."""
+    plan = stored(pid)
+    said, known = RESULTS[result]
+    used = sorted(set(chosen(plan).values()) - {NONE})
+    unsettled(plan, "outcome")
+    counted = bool(used and known)
+    screen = f"Note the result of plan {pid}\nGoal: {plan['goal']}\nDone when: {plan['done_when']}"
+    screen += f"\nResult: {said}\nMethods chosen: {', '.join(used) or 'none'}\nEffect: " + (
+        "the catalogue counts it, as seen by a person, for those that were loaded."
+        if counted
+        else "only Savia2 notes it. The catalogue is not called."
+    )
+    cfg, project = own_state(connected(), pid) if counted else (None, None)
+    eid, ask = agreed(pid, screen, {"what": "outcome", "result": result})
+    if ask:
+        return ask
+    if not counted:
+        return settle(pid, eid, "done")
+    return moved(pid, eid, cfg, project, f"--outcome={known}", "--witness=person")
 
 
 def show_map(where=""):

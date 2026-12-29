@@ -17,7 +17,8 @@ from .base import Damaged, Stop, encode, home, lock, need, read, save, sha, utc
 
 TOOL = "AskUserQuestion"
 FILE = "consent.json"
-PROPOSAL = re.compile(r"p-[0-9a-f]{8}")
+# A proposal of memory (p-) or a choice about the catalogue (e-).
+PROPOSAL = re.compile(r"[pe]-[0-9a-f]{8}")
 # In front of each label, whatever the language: the person sees them and the program reads them.
 MARKS = {"✓": "yes", "✎": "change", "✗": "no"}
 TO, NOTHING = "\n→\n", "\n→ ∅"
@@ -129,12 +130,19 @@ def named(questions):
     return found
 
 
+def waiting():
+    """Everything that may be asked about, by its number."""
+    from . import open_catalog, proposals  # which use this module
+
+    return {r["id"]: r for r in [*proposals.stored()[0], *open_catalog.awaiting()]}
+
+
 def before(event, asked):
     """Note what is about to be shown. Returns why it must not be, or None."""
-    from . import memory, proposals  # which use this module
+    from . import memory  # which uses this module
 
     texts = [r["question"] for r in event["tool_input"]["questions"]]
-    recs = {r["id"]: r for r in proposals.stored()[0]}
+    recs = waiting()
     why, new = [], {}
     if event["tool_input"].get("answers"):
         why.append("Only the person answers.")
@@ -156,11 +164,11 @@ def before(event, asked):
 
 def after(event, asked):
     """Note what the person chose for each proposal that was shown."""
-    from . import memory, proposals  # which use this module
+    from . import memory  # which uses this module
 
     said = event["tool_response"]
     answers, beside = said.get("answers") or {}, said.get("annotations") or {}
-    recs = {r["id"]: r for r in proposals.stored()[0]}
+    recs = waiting()
     kept = notes()
     for ident, rows in asked.items():
         row, rec = kept.pop(ident, {}), recs.get(ident)
