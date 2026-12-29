@@ -3,11 +3,15 @@
 These checks are the whole coupling. A component may change anything else.
 """
 
+import subprocess
 from pathlib import Path
 
 from . import components, copies, open_catalog
 from . import transport as ct
 from .base import Stop, encode, need, sha
+
+# How the rehearsal of a gain can fail. None of these may refuse the edition.
+NO_GAIN = (Stop, OSError, ValueError, KeyError, TypeError, IndexError, subprocess.TimeoutExpired)
 
 
 def catalog(repo):
@@ -34,7 +38,7 @@ def tools(opening):
     try:
         with opening() as s:
             return sorted(t["name"] for t in s.tools())
-    except (Stop, OSError, ValueError, KeyError, TypeError):
+    except NO_GAIN:
         return []
 
 
@@ -125,7 +129,7 @@ def public(repo, mcp, has_fields):
             need(seen(started) == both[0], "start")
             past = ct.invoke(new, "history", {"record_id": ripe})[0]["versions"]
             need([v["state"] for v in past] == ["current"], "history")
-        except (Stop, KeyError, TypeError, ValueError):
+        except NO_GAIN:
             return False
     return True
 
@@ -168,7 +172,7 @@ def fields(repo):
                 "a withdrawn text comes back under another project",
             )
             copying(cfg, ct.invoke(cfg, "export", {})[0])
-        except (Stop, KeyError, TypeError, ValueError):
+        except NO_GAIN:
             return False
     return True
 

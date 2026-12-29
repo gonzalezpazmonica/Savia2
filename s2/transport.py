@@ -347,12 +347,15 @@ def fail(raw, detail=None, cfg=None):
 
 
 def reported(value):
-    """The code and detail of a failed MCP call: a bare code, "CODE: detail" or JSON."""
+    """The code and detail of a failed MCP call: a bare code, "CODE: detail" or JSON.
+
+    A server may add what to do on a line of its own: only the first says what failed.
+    """
     if isinstance(value, str):
         try:
             value = parse(value)
         except (ValueError, RecursionError, Stop):
-            code, _, detail = value.partition(":")
+            code, _, detail = value.partition("\n")[0].partition(":")
             return code, detail.strip()
     if isinstance(value, dict):
         return value.get("error", value.get("code")), value.get("detail")
@@ -532,11 +535,14 @@ def start(cfg, args):
 def history(cfg, args):
     """The versions of one note, oldest first. Only a Cortex that keeps them can give them."""
     ident, none = args["record_id"], "This memory does not offer the history of a note."
+    gone = {"versions": [], "truncated": False, "state": "withdrawn"}
     need(cfg["kind"] != "dome", none)
     if cfg.get("read"):
         (step,), warnings = read_steps(cfg, [{"op": "history", "record_id": ident}])
         if step["status"] == "not_found":
             fail("NOT_FOUND", cfg=cfg)
+        if step["status"] == "withdrawn":
+            return gone, warnings
         versions = [(v["state"], v) for v in step["versions"]]
         truncated = False
     else:
@@ -544,7 +550,14 @@ def history(cfg, args):
         need(cfg["mcp"] or (Path(cfg["repo"]) / "src/mcp.ts").is_file(), none)
         with server(cfg) as s:
             need(any(t["name"] == "cortex_history" for t in s.tools()), none)
-            data, warnings = asked(s, cfg, "history", {"record_id": ident})
+            try:
+                data, warnings = asked(s, cfg, "history", {"record_id": ident})
+            except Refused:
+                # The server has no history of a withdrawn note: the note itself tells them apart.
+                row, warnings = asked(s, cfg, "get", {"record_id": ident})
+                if row.get("withdrawn_at") is None:
+                    raise
+                return gone, warnings
         versions = [
             ("current" if v["validity"] == "vigente" else "replaced", v) for v in data["versions"]
         ]

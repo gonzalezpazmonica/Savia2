@@ -67,7 +67,8 @@ def versions(cfg, ident, offset, limit):
             row["untrusted_text"] = text[offset : offset + limit]
             row["next"] = offset + limit if len(text) > offset + limit else None
         out.append(row)
-    return {"id": ident, "versions": out, "truncated": found["truncated"], "warnings": w}
+    state = {"state": found["state"]} if "state" in found else {}
+    return {"id": ident, **state, "versions": out, "truncated": found["truncated"], "warnings": w}
 
 
 def search(query, limit=3, rank=False):
@@ -131,6 +132,11 @@ def takes_fields(cfg):
     return bool(entry.get("fields")) and cfg["repo"] == entry["path"]
 
 
+def reads_fields(cfg):
+    """Whether kind and project can be read back: by the adapter, or through `cortex read`."""
+    return bool(cfg.get("read")) or takes_fields(cfg)
+
+
 def once(rows):
     """The same note with its label and without it is shown once. The first one stays."""
     seen = {}
@@ -167,6 +173,11 @@ OLDEST = "The oldest may be missing. "
 
 UNASKED = (
     "This Cortex was rehearsed before fields. To use them if it has them: "
+    "./savia component use cortex --repo {}"
+)
+
+UNREAD = (
+    "This Cortex was rehearsed before `cortex read`. To use it if it has it: "
     "./savia component use cortex --repo {}"
 )
 
@@ -248,25 +259,30 @@ def field_notes(cfg, project):
     else:
         asked = {"queries": [], "limit": WINDOW, "cut": SHOWN, "all": True}
         said, warned = ct.invoke(cfg, "recall", asked)
-    rows, kept, old, elsewhere = {k: {} for k in CLASSES}, set(), 0, False
+    rows, kept, old = {k: {} for k in CLASSES}, set(), 0
+    writes = takes_fields(cfg)
     elsewhere = bool(said.get("other_projects"))
     # The same note with its label and without it is shown once, in its new form.
     newest = sorted(said["records"], key=age, reverse=True)
     whole = long_texts(cfg, newest)
     for row in sorted(newest, key=lambda r: movable(r)):
         text = row["text"]
-        if not text or TOOL_CARD.match(text):
+        if not text:
             continue
+        # Before tool cards are set aside: `start` counts those of other projects too.
         where = owner(text, row.get("project"))
         if where not in (None, project):
             elsewhere = True
+            continue
+        if TOOL_CARD.match(text):
             continue
         body, full = bare(text), whole.get(row["record_id"], text)
         if full is None:
             # Withdrawn since the first reading.
             continue
         full = bare(full)
-        old += movable(row)
+        # Only a memory that writes fields can move a label to them.
+        old += writes and movable(row)
         same = (where, length(row) - len(text) + len(body), full)
         if same not in kept:
             kept.add(same)
@@ -274,7 +290,7 @@ def field_notes(cfg, project):
     ordered = {k: sorted(v.values(), key=age, reverse=True) for k, v in rows.items()}
     counted = {ident for found in rows.values() for ident in found}
     partial = set(CLASSES) if said.get("dropped") else set()
-    warnings = capacity_warnings(said, None) + in_words(warned)
+    warnings = capacity_warnings(said, None) + in_words(warned) + unasked(cfg)
     return ordered, counted, partial, None, elsewhere, warnings, old
 
 
@@ -321,6 +337,17 @@ def capacity_warnings(said, failed):
     return warnings
 
 
+def unasked(cfg):
+    """What to say of an edition adopted before it was asked what it offers."""
+    entry = components.state()["in_use"].get("cortex") if cfg["kind"] != "dome" else None
+    if not entry or cfg["repo"] != entry["path"]:
+        return []
+    for key, said in (("fields", UNASKED), ("read", UNREAD)):
+        if key not in entry:
+            return [said.format(cfg["repo"])]
+    return []
+
+
 def known_notes(cfg, project):
     """The notes of this project and the shared ones by class, newest first.
 
@@ -328,11 +355,8 @@ def known_notes(cfg, project):
     class a reading in full found, or None without one, whether other projects have notes,
     the warnings, and how many still have labels that could be fields.
     """
-    if takes_fields(cfg):
+    if reads_fields(cfg):
         return field_notes(cfg, project)
-    # Adopted before editions were asked whether they have fields.
-    entry = components.state()["in_use"].get("cortex") if cfg["kind"] != "dome" else None
-    unasked = bool(entry) and "fields" not in entry and cfg["repo"] == entry["path"]
     tags = [f"[project:{project}]"] * bool(project) + ["[shared]"]
     kinds = CLASSES[:-1]
     asked = [(t, k) for t in tags for k in (*kinds, None)]
@@ -371,9 +395,7 @@ def known_notes(cfg, project):
             rows[kind].setdefault(row["record_id"], row)
     ordered = {k: sorted(v.values(), key=age, reverse=True) for k, v in rows.items()}
     full = None if whole is None else {k: len(v) for k, v in further.items()}
-    warnings = capacity_warnings({"capacity": capacity}, failed) + in_words(warned)
-    if unasked:
-        warnings.append(UNASKED.format(cfg["repo"]))
+    warnings = capacity_warnings({"capacity": capacity}, failed) + in_words(warned) + unasked(cfg)
     return ordered, counted, partial, full, elsewhere, warnings, 0
 
 
@@ -464,7 +486,7 @@ def recall(query=None, limit=5, budget=1600):
         # Relevance search takes up to sixteen terms.
         terms = [w for w in re.findall(r"\w+", line(query, 2000)) if len(w) > 2][:14]
         asked, most = [("find", " ".join(terms) or query)], 2 * limit
-        if takes_fields(cfg):
+        if reads_fields(cfg):
             # The most Cortex gives, and again among those of the project: others must not fill it.
             most = WINDOW
             asked += [(*asked[0], {"project": project})] if project else []
