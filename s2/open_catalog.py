@@ -131,19 +131,22 @@ def command(cfg, *args):
     return [sys.executable, *plain, str(Path(cfg["repo"]) / CLIENT), *args]
 
 
-def server(cfg=None):
+def server(cfg=None, cwd=None):
     cfg = cfg or connected()
-    return mcp.Session(command(cfg, "mcp"), cfg["repo"], environment(cfg), 120)
+    return mcp.Session(command(cfg, "mcp"), cwd or cfg["repo"], environment(cfg), 120)
 
 
 def run(cfg, *args, declared=(), seconds=180):
-    done = subprocess.run(
-        command(cfg, *args),
-        capture_output=True,
-        cwd=cfg["repo"],
-        env=environment(cfg, declared),
-        timeout=seconds,
-    )
+    # A load notes in the state of a project that the method was read, and with no --project that
+    # is the folder it starts in: an empty one, so that it counts for none.
+    with components.sandbox() if args[0] == "load" else contextlib.nullcontext(cfg["repo"]) as cwd:
+        done = subprocess.run(
+            command(cfg, *args),
+            capture_output=True,
+            cwd=cwd,
+            env=environment(cfg, declared),
+            timeout=seconds,
+        )
     if done.returncode:
         detail = done.stderr.decode("utf-8", "replace").strip().removeprefix("Error: ")
         raise Stop("Open catalogue · " + (detail[:900] or "unavailable"))
@@ -256,7 +259,7 @@ def planned(cfg, clean, jobs, names, retired):
             return
         c = known[ident]
         row = {"id": ident, "origin": origin(c), "marks": [m for m in marks if m[:1] != "~"]}
-        row["description"] = description or c["purpose"][:100]
+        row["description"] = description or flat(c["purpose"])[:100]
         rows[job]["candidates"].append({k: v for k, v in row.items() if v})
 
     need(clean[0].startswith("Plan from state"), "The open catalogue answered in another shape.")
@@ -298,6 +301,16 @@ ASK = (
     "(no). After ✓, run the same command again. Without that hook nothing can be chosen."
 )
 NO_PLAN = "No such plan. Show one with ./savia cap plan."
+
+
+def flat(value):
+    """One line without hidden characters: a text of others cannot pass for a line of ours."""
+    return " ".join("".join(c for c in " ".join(str(value).split()) if visible(c)).split())
+
+
+def to_approve(title, *rows):
+    """The exact text of a yes. Every value goes through here, whoever wrote it."""
+    return "\n".join([title, *(f"{label}: {flat(value)}" for label, value in rows)])
 
 
 def record(pid):
@@ -371,7 +384,7 @@ def agreed(pid, screen, row):
 def settle(pid, eid, state, said=()):
     with lock():
         plan = stored(pid)
-        row = next(r for r in reversed(plan["log"]) if r["ask"] == eid)
+        row = next(r for r in reversed(plan["log"]) if r.get("ask") == eid)
         row.update(state=state, **({"catalogue": list(said)} if said else {}))
         save(record(pid), plan)
     return {"changed": True, "catalogue_without_authority": list(said)}
@@ -397,15 +410,17 @@ def choose(pid, job, method, retired=()):
     found = next((c for c in row["candidates"] if c["id"] == method), None)
     need(found or method == NONE, "That is not a candidate of this job in this plan.")
     unsettled(plan, "choice", job)
-    screen = f"Choose in plan {pid}\nGoal: {plan['goal']}\nDone when: {plan['done_when']}\n"
-    screen += f"Job {job}: {row['job']}\n"
+    title, mine = f"Choose in plan {pid}", {method, *chosen(plan).values()}
+    rows = [("Goal", plan["goal"]), ("Done when", plan["done_when"]), (f"Job {job}", row["job"])]
     entry = {"what": "choice", "job": job, "method": method}
     if not found:
-        screen += "Method: none of the catalogue\n"
-        screen += (
-            "Effect: Savia2 notes that this job goes without one. The catalogue is not called."
-        )
-        eid, ask = agreed(pid, screen, entry)
+        rows.append(("Method", "none of the catalogue"))
+        # The catalogue is not asked here: a choice that was cut may have moved it.
+        cut = {r["method"] for r in plan["log"] if r["state"] == "unconfirmed" and "job" in r}
+        if left := sorted(cut - mine - {NONE}):
+            rows.append(("May still be followed, not confirmed", ", ".join(left)))
+        effect = "Savia2 notes that this job goes without one. The catalogue is not called."
+        eid, ask = agreed(pid, to_approve(title, *rows, ("Effect", effect)), entry)
         return ask or settle(pid, eid, "done")
     need(method not in retired, "That method is retired here.")
     cfg = connected()
@@ -416,11 +431,11 @@ def choose(pid, job, method, retired=()):
     options += [f"--pick={method}", "--", plan["goal"]]
     trial = evolved(cfg, ("Nothing was chosen.", "nothing was chosen"), "--plan", *options)
     # Only this method may come in, besides what the person had already chosen.
-    mine = {method, *chosen(plan).values()}
+    stay = {r.split()[1] for r in trial if r.startswith("= ")}
     lines = {m[2]: m[1] for r in trial if (m := SETTLED.fullmatch(r))}
     need(
         set(lines) <= mine
-        and (method in lines or any(r.startswith(f"= {method}") for r in trial))
+        and (method in lines or method in stay)
         and not any(ASKED.fullmatch(r) or r.startswith("- Stop") for r in trial),
         "The catalogue would move more than this choice. Nothing was chosen: show a new plan.",
     )
@@ -430,18 +445,42 @@ def choose(pid, job, method, retired=()):
     effect = "the catalogue follows it for this job. Nothing is loaded or run."
     if lines.get(method, "").startswith("~"):
         effect = "it does not fit in the budget: the catalogue notes it as pending, not followed."
-    screen += f"Method: {method} {known['version']} · from {found['origin']}\n"
-    screen += f"Marked: {'; '.join(marks)}\n" if marks else ""
-    screen += f"What it is for: {found.get('description', '')}\nEffect: {effect}"
-    eid, ask = agreed(pid, screen, {**entry, "marks": marks})
+    rows.append(("Method", f"{method} {known['version']} · from {found['origin']}"))
+    if marks:
+        rows.append(("Marked", "; ".join(marks)))
+    rows.append(("What it is for", found.get("description", "")))
+    if left := sorted(stay - mine):
+        rows.append(("Already followed there, from a choice not confirmed", ", ".join(left)))
+    eid, ask = agreed(pid, to_approve(title, *rows, ("Effect", effect)), {**entry, "marks": marks})
     return ask or moved(pid, eid, cfg, *options)
 
 
 def follow(pid, ident):
     """Tell the catalogue that a chosen method was read, so that its result can be counted."""
-    need(ident in chosen(stored(pid)).values(), "That method was not chosen in this plan.")
+    plan = stored(pid)
+    job = next((j for j, m in chosen(plan).items() if m == ident), None)
+    need(job, "That method was not chosen in this plan.")
     cfg, project = own_state(connected(), pid)
-    run(cfg, "load", "--brief", project, "--", ident, seconds=100)
+    of = next(r["ask"] for r in plan["log"] if (r.get("job"), r.get("method")) == (job, ident))
+    with lock():
+        plan = stored(pid)
+        entry = {"what": "loaded", "job": job, "method": ident, "when": utc(), "choice": of}
+        plan["log"].append({**entry, "state": "started"})
+        at = len(plan["log"]) - 1
+        save(record(pid), plan)
+    state = "unconfirmed"
+    try:
+        run(cfg, "load", "--brief", project, "--", ident, seconds=100)
+        state = "done"
+    except (Stop, OSError, subprocess.TimeoutExpired):
+        raise Stop(
+            f"The catalogue may not have noted the reading: ./savia cap check {pid}"
+        ) from None
+    finally:
+        with lock():
+            plan = stored(pid)
+            plan["log"][at]["state"] = state
+            save(record(pid), plan)
 
 
 def check(pid):
@@ -471,11 +510,16 @@ def outcome(pid, result):
     used = sorted(set(chosen(plan).values()) - {NONE})
     unsettled(plan, "outcome")
     counted = bool(used and known)
-    screen = f"Note the result of plan {pid}\nGoal: {plan['goal']}\nDone when: {plan['done_when']}"
-    screen += f"\nResult: {said}\nMethods chosen: {', '.join(used) or 'none'}\nEffect: " + (
-        "the catalogue counts it, as seen by a person, for those that were loaded."
-        if counted
-        else "only Savia2 notes it. The catalogue is not called."
+    effect = "only Savia2 notes it. The catalogue is not called."
+    if counted:
+        effect = "the catalogue counts it, as seen by a person, for those that were loaded."
+    screen = to_approve(
+        f"Note the result of plan {pid}",
+        ("Goal", plan["goal"]),
+        ("Done when", plan["done_when"]),
+        ("Result", said),
+        ("Methods chosen", ", ".join(used) or "none"),
+        ("Effect", effect),
     )
     cfg, project = own_state(connected(), pid) if counted else (None, None)
     eid, ask = agreed(pid, screen, {"what": "outcome", "result": result})

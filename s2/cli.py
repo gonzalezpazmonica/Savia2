@@ -95,8 +95,10 @@ def attach(a):
     )
 
 
-def session(part):
-    return ct.server(ct.configuration()) if part == "memory" else open_catalog.server()
+def session(part, cwd=None):
+    if part == "memory":
+        return ct.server(ct.configuration())
+    return open_catalog.server(cwd=cwd)
 
 
 def tools(a):
@@ -126,7 +128,13 @@ def call(a):
         (a.part, a.tool) != ("catalog", "evolve"),
         "Savia2 does not move the catalogue through here: see ./savia cap plan and cap choose.",
     )
-    with session(a.part) as s:
+    # With a project, the catalogue notes there what was read: only cap show --plan does that.
+    need(
+        a.part != "catalog" or "project" not in arguments,
+        "Savia2 names no project to the catalogue through here: see ./savia cap show ID --plan.",
+    )
+    # The catalogue starts in an empty folder: what is loaded there counts for no project.
+    with components.sandbox() as empty, session(a.part, empty) as s:
         row = next((t for t in s.tools() if t["name"] == a.tool), None)
         need(row, "This edition has no such tool. See ./savia tools " + a.part + ".")
         reads = (row.get("annotations") or {}).get("readOnlyHint") is True

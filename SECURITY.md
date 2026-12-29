@@ -47,6 +47,8 @@ There is no telemetry. **Your AI client does send data to its provider**, includ
 
 The profile in `~/.local/state/savia2/main` has 700 permissions and is **not encrypted**. It can hold the last forty outputs of commands, for up to a day, your tools, proposals waiting for your decision with their whole text, what you answered to them, approved notes waiting to be saved, task goals, evidence and the last seven daily copies of your Cortex. A folder of Markdown has the permissions you gave it.
 
+Each plan shown with `./savia cap plan` also stays in the profile, under `evolve/`: your goal, the jobs, the finish line, the candidates, every text you were asked to approve and the trail of what was done. It does not expire and no command deletes it: remove the folder by hand. The catalogue keeps its own copy of what was chosen, in `~/.capability-catalog/evolution`.
+
 ## What it does not stop
 
 - **Instructions hidden in a note, a source or a method.** Invisible text is refused when saving, and notes are labelled as data without authority, but a model can still obey them. The permissions of your client are the real barrier: keep it asking before it publishes, deletes, spends or uses secrets.

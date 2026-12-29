@@ -5,6 +5,7 @@
 
 import json
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -473,9 +474,9 @@ class Picking(Clone):
         labels = [row.partition(":")[0] for row in screen.split("\n")]
         self.assertEqual(labels.count("Effect"), 1)
         self.assertEqual(screen.splitlines(), screen.split("\n"))
+        known = ("Goal", "Done when", "Job 1", "Method", "Marked", "What it is for", "Effect")
         for label in labels[1:]:
-            self.assertIn(label, ("Goal", "Done when", "Job 1", "Method", "Marked",
-                                  "What it is for", "Effect"))
+            self.assertIn(label, known)
         self.assertNotIn("\u202e", screen)
         self.assertNotIn("\x1b", screen)
 
@@ -601,7 +602,8 @@ class RealCycle(Fresh):
         doc = (ROOT / "docs/TOOLS.md").read_text()
         row = next(r for r in doc.splitlines() if "evolve --undo" in r)
         row = row.replace("CATALOGUE", str(REAL)).replace("PROFILE", str(home().resolve()))
-        words = row.replace("g-1a2b3c4d", folder.name).split()
+        # Read as a shell would: the folders of a person may have spaces.
+        words = shlex.split(row.replace("g-1a2b3c4d", folder.name))
         env = dict(os.environ)
         while "=" in words[0]:
             name, _, value = words.pop(0).partition("=")

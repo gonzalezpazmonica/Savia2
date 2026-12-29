@@ -68,10 +68,10 @@ It only looks: nothing is activated or chosen, and the state of the catalogue st
 - **`check`** shows your finish line and what the catalogue asks to see. It decides nothing: you say whether it worked.
 - **`outcome`** needs your ✓ too. The catalogue knows `ok` and `fail`, and notes them as seen by a person, once for each state. `partly` stays in Savia2 only.
 
-`check` also shows the trail: what was chosen, when, and the text you said yes to. Each command asks the catalogue for one fixed action, and `./savia call catalog evolve` is refused, so Savia2 cannot undo or forget anything there. You can, by hand, with the catalogue's own client, where the project is the folder `evolve/PLAN` of your Savia2 profile (`./savia doctor` shows it):
+`check` also shows the trail: what was chosen, when, the text you said yes to, and which methods the catalogue was told were read (`unconfirmed` if that was cut). If an earlier choice was cut, the text of the next one names the method that the catalogue may still follow. Each command asks the catalogue for one fixed action, and `./savia call catalog evolve` is refused, so Savia2 cannot undo or forget anything there. You can, by hand, with the catalogue's own client, where the project is the folder `evolve/PLAN` of your Savia2 profile (`./savia doctor` shows it):
 
 ```bash
-python3 CATALOGUE/tools/capabilities.py evolve --undo --project=PROFILE/evolve/g-1a2b3c4d
+GIT_CEILING_DIRECTORIES="PROFILE/evolve" python3 "CATALOGUE/tools/capabilities.py" evolve --undo --project="PROFILE/evolve/g-1a2b3c4d"
 python3 CATALOGUE/tools/capabilities.py evolve --forget experience    # every result noted, of every project
 ```
 
