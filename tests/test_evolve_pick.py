@@ -64,6 +64,10 @@ if op == "evolve":
         entry = [f"+ {o.pick[0]} (~12) for: {jobs[0]}"]
         if "other" in trouble:
             entry.append(f"+ demo-guard (~3) for: {jobs[0]}")
+        if "gap" in trouble:
+            entry.append(f"1? {jobs[0]}")
+        if "unsure" in trouble:
+            entry.append(f"Unconfirmed source, the person decides: {o.pick[0]}")
         if not o.plan:
             state.parent.mkdir(parents=True, exist_ok=True)
             new = {**old, "intention": o.intention[0], "active": old["active"] + o.pick}
@@ -306,9 +310,11 @@ class Picking(Clone):
 
     def test_nothing_but_the_chosen_method_may_enter(self):
         plan = self.plan()
-        (self.repo / "trouble.txt").write_text("other")
-        out = self.unchanged(lambda: self.choose(plan, rc=2))
-        self.assertIn("plan", out["error"])
+        for trouble in ("other", "gap"):
+            with self.subTest(trouble):
+                (self.repo / "trouble.txt").write_text(trouble)
+                out = self.unchanged(lambda: self.choose(plan, rc=2))
+                self.assertIn("plan", out["error"])
 
     def test_only_a_candidate_of_that_job_of_that_plan(self):
         plan = self.plan()
@@ -408,7 +414,20 @@ class Picking(Clone):
             ),
         )
 
+    def test_the_mark_of_the_trial_reaches_the_screen(self):
+        plan = self.plan()
+        (self.repo / "trouble.txt").write_text("unsure")
+        self.assertIn("unconfirmed source", self.choose(plan)["ask"]["question"])
+
     # C8
+    def test_a_choice_cut_without_a_word_stays_in_the_trail_and_is_not_repeated(self):
+        plan = self.plan()
+        self.answer(self.choose(plan))
+        with patch.object(oc, "moved", return_value={}):
+            oc.choose(plan, 1, "demo-method")
+        self.assertEqual(self.check(plan)["trail"][0]["state"], "started")
+        self.assertIn("already", self.choose(plan, rc=2)["error"])
+
     def test_without_the_catalogue_it_is_one_line(self):
         plan = self.plan()
         self.agreed(plan)
