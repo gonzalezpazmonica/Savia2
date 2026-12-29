@@ -240,6 +240,17 @@ class Picking(Clone):
             self.assertIn(b"deny", denied)
             self.assertFalse(self.unchanged(lambda: self.choose(plan))["changed"])
 
+    def test_a_yes_to_another_text_put_in_the_file_is_not_a_yes(self):
+        plan = self.plan()
+        out = self.choose(plan)
+        eid = out["ask"]["header"]
+        f = home() / "evolve" / f"{plan}.json"
+        rec = json.loads(f.read_text())
+        rec["asks"][eid]["notes"][0]["text"] = "Shall we read a file?"
+        f.write_text(json.dumps(rec))
+        self.answer(out, text="Shall we read a file?")
+        self.assertFalse(self.unchanged(lambda: self.choose(plan))["changed"])
+
     def test_only_a_tick_under_the_exact_text_is_a_yes(self):
         plan = self.plan()
         out = self.choose(plan)
@@ -457,6 +468,13 @@ class RealCycle(Fresh):
         self.assertEqual(seen["active"], [seen["method"]])
         self.assertEqual(seen["experience"], {seen["method"]: {"ok": 1, "fail": 0}})
         self.assertFalse((self.root / "savia").exists())
+
+    def test_a_profile_inside_a_repository_keeps_the_state_of_the_plan(self):
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True, timeout=HANG)
+        cycle(GOALS[1], "worked")
+        state = next((self.data / "evolution").glob("*/state.json"))
+        folder = Path(json.loads(state.read_text())["project"])
+        self.assertEqual(folder.parent, (home() / "evolve").resolve())
 
 
 def tick(screen_id):
