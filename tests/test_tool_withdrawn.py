@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from test_memory import needs_node
-from test_savia import must
+from test_savia import must, yes
 from test_tools import ROWS, Bench
 
 from s2 import contracts, kept, proposals, setup, start, ways
@@ -380,6 +380,85 @@ class Turned(Bench):
         asked = mem.change(*gone)
         with patch("s2.transport.invoke", side_effect=answer_lost), self.assertRaises(Stop):
             must(asked)
+        self.assert_nothing_comes_back("csv-rows", ROWS)
+
+    def cut_withdrawal(self, step):
+        """The person withdraws the note of the tool and Savia2 dies at that step."""
+        (row,) = kept.notes("shop", "csv-rows")
+        asked = mem.change([], row["record_id"], row["version"], "No longer wanted")
+        with (
+            patch(f"s2.kept.{step}", side_effect=KeyboardInterrupt),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            must(asked)
+        self.assertEqual(kept.notes("shop", "csv-rows"), [])
+
+    def test_a_withdrawal_cut_before_it_stops_what_waits_is_finished_later(self):
+        for step in ("cancel", "link", "move_aside"):
+            with self.subTest(step):
+                self.keep()
+                self.kept_as(True, "csv-rows", ROWS, does="Other words")
+                self.cut_withdrawal(step)
+                self.assert_nothing_comes_back("csv-rows", ROWS)
+                # Once finished, it does not touch what is kept afterwards.
+                self.assertEqual(self.keep()["in_memory"], "saved")
+                self.assertNotIn("memory", self.run_it())
+                kept.drop("csv-rows", "Next round")
+
+    def test_asking_again_for_a_withdrawal_that_was_cut_finishes_it(self):
+        self.keep()
+        self.kept_as(True, "csv-rows", ROWS, does="Other words")
+        self.cut_withdrawal("cancel")
+        entries = [read(p) for p in queued()]
+        (entry,) = [e for e in entries if e.get("operation") == "withdraw"]
+        out = mem.deliver(entry)
+        self.assertTrue(out["already_recorded"])
+        (aside,) = (home() / mem.OUTBOX).glob("*.withdrawn")
+        self.assertIn(str(aside), out["set_aside"])
+        self.assertNotIn("set_aside", mem.deliver(entry))
+        self.assert_nothing_comes_back("csv-rows", ROWS)
+
+    def test_a_withdrawal_that_was_cut_keeps_what_was_kept_since(self):
+        self.keep()
+        self.kept_as(True, "csv-rows", ROWS, does="Other words")
+        self.cut_withdrawal("cancel")
+        self.assertEqual(self.kept_as(True, "csv-rows", ROWS)["in_memory"], "waiting")
+        mem.flush()
+        self.assertEqual(queued(), [])
+        self.assertEqual(len(alive("csv-rows", ROWS)), 1)
+        self.assertNotIn("memory", self.run_it())
+
+    def correct(self, text):
+        (row,) = kept.notes("shop", "csv-rows")
+        new = {"text": text(row["text"]), "source": "test"}
+        return mem.change([new], row["record_id"], row["version"], "By hand")
+
+    def test_correcting_the_note_by_hand_stops_what_waits(self):
+        self.keep()
+        self.kept_as(True, "csv-rows", ROWS, does="Other words")
+        out = must(self.correct(lambda text: "Rows are counted by hand"))
+        (aside,) = (home() / mem.OUTBOX).glob("*.withdrawn")
+        self.assertIn(str(aside), out["set_aside"])
+        self.assert_nothing_comes_back("csv-rows", ROWS)
+
+    def test_correcting_only_its_words_by_hand_leaves_one_note_and_the_tool(self):
+        self.keep()
+        self.kept_as(True, "csv-rows", ROWS, does="Other words")
+        must(self.correct(lambda text: text.replace("Count data rows", "Count the rows")))
+        mem.flush()
+        self.assertEqual(queued(), [])
+        (row,) = alive("csv-rows", ROWS)
+        self.assertIn("Count the rows", row["text"])
+        self.assertNotIn("memory", self.run_it())
+        self.withdraw()
+        self.assert_off()
+
+    def test_a_correction_that_waits_goes_before_the_note_it_stops(self):
+        self.keep()
+        self.kept_as(True, "csv-rows", ROWS, does="Other words")
+        asked = self.correct(lambda text: "Rows are counted by hand")
+        with patch("s2.transport.invoke", **AWAY):
+            self.assertTrue(yes(asked)["queued"])
         self.assert_nothing_comes_back("csv-rows", ROWS)
 
     def test_asking_for_the_same_withdrawal_again_keeps_what_was_kept_since(self):

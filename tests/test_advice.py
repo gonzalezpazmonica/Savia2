@@ -1,6 +1,7 @@
 """What Savia2 advises when the memory fails. Advice must never cost data by mistake."""
 
 import os
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -129,6 +130,43 @@ class RealDatabase(Fresh):
         text = said("UNAVAILABLE", cfg={**self.cfg, "kind": "cortex"})
         self.assertNotIn("./savia memory restore", text)
         self.assertIn("is lost", text)
+
+    def throwing(self, error):
+        """What a local reading says when the Cortex inside fails with that error."""
+        repo = self.root / "edition"
+        shutil.copytree(ct.ENGINE, repo, dirs_exist_ok=True)
+        store = repo / "src/store.ts"
+        opening = "    // Fail closed before the caller's database file is opened or created.\n"
+        source = (ct.ENGINE / "src/store.ts").read_text()
+        self.assertIn(opening, source)
+        thrown = "    throw Object.assign(new Error('x'), " + error + ");\n"
+        store.write_text(source.replace(opening, thrown + opening))
+        cmd = [*ct.node(), str(ct.LOCAL), str(repo / "src"), *ct.paths(self.cfg), "search"]
+        args = b'{"query":"kettle","limit":3}'
+        env = ct.environment(self.cfg)
+        done = subprocess.run(cmd, input=args, env=env, capture_output=True, timeout=60)
+        self.assertEqual((done.returncode, done.stdout), (1, b""))
+        self.cfg["repo"] = str(repo)
+        return done.stderr, self.reason()
+
+    def test_the_reason_of_a_local_reading_reaches_the_advice(self):
+        self.db.chmod(0o666)
+        text = self.reason()
+        self.assertIn("DATABASE_OPEN_TO_OTHERS", text)
+        self.assertIn("chmod 600", text)
+
+    def test_a_local_reading_shows_no_unknown_detail(self):
+        for detail in ("'SOMETHING_NEW: /secret/path'", "7", "{secret: 1}", "null"):
+            with self.subTest(detail):
+                _, text = self.throwing("{code:'UNAVAILABLE', detail:" + detail + "}")
+                self.assertIn("not known", text)
+                self.assertNotIn("SOMETHING_NEW", text)
+                self.assertNotIn("secret", text)
+
+    def test_a_local_reading_without_detail_says_the_same_as_before(self):
+        raw, text = self.throwing("{code:'NOT_FOUND'}")
+        self.assertEqual(raw, b'{"error":"NOT_FOUND"}\n')
+        self.assertEqual(text, "Cortex \u00b7 NOT_FOUND")
 
     def note(self, text):
         note = {
