@@ -58,6 +58,8 @@ try {
     for (const w of store.warnings) process.stderr.write(JSON.stringify(w)+'\n')
   } finally {store.close()}
 } catch (e) {
-  process.stderr.write(JSON.stringify({error:e.code || 'UNAVAILABLE'})+'\n')
+  // Without a detail the field is left out. Savia2 only uses the reasons that it knows.
+  const detail = typeof e.detail === 'string' ? e.detail : undefined
+  process.stderr.write(JSON.stringify({error:e.code || 'UNAVAILABLE', detail})+'\n')
   process.exitCode = 1
 }

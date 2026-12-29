@@ -352,19 +352,27 @@ def card_of(text):
     return None
 
 
-def cancel(card, since, where):
-    """A note of this script was withdrawn. What still waits to say it again must not arrive, and
-    the tool it would have kept on turns off.
+def cancel(card, where, until, new=None):
+    """A note of this script was withdrawn. What waited by then to say it again must not arrive, and
+    the tool it would have kept on turns off, unless the `new` note of a correction holds it.
     """
     with lock():
         old = []
         for path, entry in queued(card["project"], card["name"]):
             waits = card_of(entry["notes"][0]["text"])
-            if waits and waits["digest"] == card["digest"] and entry.get("memory") in (where, None):
+            same = waits and waits["digest"] == card["digest"]
+            if same and entry.get("memory") in (where, None) and entry["date"] <= until:
                 old.append(path)
+    if not old:
+        return None
+    # The tool first: cut between the two, what waits is still there to start again.
+    tool = {k: card[k] for k in ("project", "name", "digest")}
+    if new and card_of(new["text"]) == tool:
+        link(card, memory=where, id=new["record_id"])
+    else:
+        link(card, withdrawn=True, since=card["since"])
+    with lock():
         aside = move_aside(old, ".withdrawn")
-    if old:
-        link(card, withdrawn=True, since=since)
     return set_aside("What waited to say this again", aside) if aside else None
 
 

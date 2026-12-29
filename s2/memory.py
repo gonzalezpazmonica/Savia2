@@ -230,7 +230,9 @@ def apply(entry):
                     "Only the card of a tool changes without a proposal.",
                 )
                 # Once withdrawn the text is gone, and a second try still has to know the tool.
-                tool = kept.card_of(old["text"]) if old["text"] and not observations else None
+                # A newer edition from `tool keep` settles what waits by itself.
+                edition = card and observations
+                tool = kept.card_of(old["text"]) if old["text"] and not edition else None
                 if tool:
                     prev["tool"] = {**tool, "since": old["observed_at"]}
             elif entry.get("attempted") and not again:
@@ -253,13 +255,12 @@ def apply(entry):
             prev.pop("warning", None)
             save(path, prev)
         warnings = check(cfg, prev["receipt"], body)
-        gone = None
         if prev["state"] != "verified":
             prev.update(state="verified", verified_at=utc())
+            if prev.get("tool"):
+                # Until what waits is set aside. Cut before that, asking again finishes it.
+                prev["stopping"] = instant()
             save(path, prev)
-            # Only the first time: asked again, it must not undo what was kept since.
-            gone = prev.get("tool")
-            where = brains.current() if brains.table()["default"] else None
         out = {
             "operation": op,
             "verified": True,
@@ -267,11 +268,15 @@ def apply(entry):
             **prev["receipt"],
             "warnings": list(dict.fromkeys(prev["warnings"] + warnings)),
         }
-    if gone:
+    if prev.get("stopping"):
         # Outside the lock, which cannot be taken twice.
-        aside = kept.cancel(gone, gone["since"], where)
+        where = brains.current() if brains.table()["default"] else None
+        new = {"text": observations[0]["text"], **out["observe"][0]} if observations else None
+        aside = kept.cancel(prev["tool"], where, prev["stopping"], new)
         if aside:
             out["set_aside"] = aside
+        with lock():
+            save(path, {k: v for k, v in prev.items() if k != "stopping"})
     return out
 
 
@@ -394,9 +399,11 @@ def deliver(entry):
 
 
 def withdraws(path):
-    """A withdrawal goes first: it may stop another note that waits to say the same again."""
+    """What withdraws a note, also to correct it, goes first: it may stop another one that waits to
+    say the same again.
+    """
     with contextlib.suppress(Stop, AttributeError):
-        return read(path).get("operation") == "withdraw"
+        return read(path).get("operation") in ("withdraw", "correct")
     return False
 
 
