@@ -9,6 +9,7 @@ import contextlib
 import hmac
 import re
 import secrets
+import unicodedata
 from datetime import datetime, timezone
 from uuid import uuid4
 
@@ -250,6 +251,11 @@ def apply(entry):
                 tool = None
                 if old["text"] and not edition:
                     tool = kept.card_of(old["text"], old.get("project"))
+                said = old["text"] and phrase(old["text"])
+                if said and cfg["kind"] != "dome":
+                    # A correction of its labels alone leaves the phrase in force.
+                    if not observations or phrase(observations[0]["text"]) != said:
+                        prev["phrase"] = seal(cfg, said)
                 if tool:
                     prev["tool"] = {**tool, "since": old["observed_at"]}
             elif entry.get("attempted") and not again:
@@ -288,6 +294,9 @@ def send(cfg, path, prev, body, withdrawn):
     """Ask the memory and write down its receipt. From the moment the note of a tool is withdrawn
     until what waits to say it again is set aside, `stopping` says when: cut, asking again ends it.
     """
+    if withdrawn:
+        # An earlier try withdrew it, whatever becomes of this one.
+        note_phrase(cfg, prev)
     try:
         if any(held(cfg, item) for item in body["observe"]):
             ct.fail("WITHDRAWN_BEFORE")
@@ -305,6 +314,8 @@ def send(cfg, path, prev, body, withdrawn):
             prev.update(state="unconfirmed", warning=str(exc))
             save(path, prev)
         raise
+    # Before the receipt: cut between the two, asking again comes back here.
+    note_phrase(cfg, prev)
     prev.update(receipt=result, warnings=w, state="applied_unverified")
     prev.pop("warning", None)
     if prev.get("tool"):
@@ -380,6 +391,31 @@ KINDS = ("decision", "lesson", "preference", "fact", "hypothesis")
 STACKED = re.compile(
     rf"\s*\[(?:shared|project:(?P<project>[^\]]*)|{'|'.join(KINDS)})\]\s*", re.IGNORECASE
 )
+
+
+def phrase(text):
+    """What a note says, without any of the labels in front of it and as Cortex compares texts."""
+    while found := STACKED.match(text):
+        text = text[found.end() :]
+    return " ".join(unicodedata.normalize("NFC", text).split()).lower()
+
+
+def seal(cfg, said):
+    return key_for(cfg)(["phrase", said])
+
+
+def phrase_file(cfg, digest):
+    return home() / "receipts" / space(cfg) / f"phrase-{digest}.json"
+
+
+def note_phrase(cfg, prev):
+    """Cortex marks a withdrawn text word for word, with its labels. The phrase alone is noted here,
+    as a digest, so that it is known whatever labels it had and however many.
+    """
+    if "phrase" in prev:
+        save(phrase_file(cfg, prev["phrase"]), {"date": prev["date"]})
+
+
 # The most that one question to the memory holds: beginnings, and bytes to compare.
 BEGINNINGS, COMPARED = 50_000, 100_000_000
 
@@ -402,11 +438,12 @@ def beginnings(names, typed=()):
 
 
 def held(cfg, item):
-    """Whether this phrase was withdrawn under any label. The memory knows a withdrawn text word for
-    word, so it is asked for every form that the phrase can have had. One that cannot tell, through
-    its MCP server or without a way to ask, still refuses the very same text.
+    """Whether this phrase was withdrawn under any label. What Savia2 withdrew is noted by its phrase.
+    What others did, or a Savia2 before those notes, only the memory knows, word for word: it is asked
+    for the forms that the phrase can have had. One that cannot tell, through its MCP server or
+    without a way to ask, still refuses the very same text.
     """
-    if cfg["kind"] == "dome" or cfg["mcp"]:
+    if cfg["kind"] == "dome":
         return False
     text = body = item["text"]
     names, typed = {item.get("project"), *projects.table()}, []
@@ -416,15 +453,8 @@ def held(cfg, item):
         body = body[found.end() :]
     if not body:
         return False
-    # The same words as now, with all or some of the labels that they begin with.
-    typed = [t[: len(t) - len(body)] for t in typed]
-    asked = beginnings(names - {None}, typed)
-    size = max(1, min(BEGINNINGS, COMPARED // (len(body.encode()) + 100)))
-    parts = (asked[i : i + size] for i in range(0, len(asked), size))
-    question = {"queries": [], "limit": 1, "rest": body}
-    if not any(
-        any(ct.invoke(cfg, "recall", {**question, "withdrawn": part})[0]["withdrawn"] or ())
-        for part in parts
+    if not phrase_file(cfg, seal(cfg, phrase(body))).exists() and not asked_for(
+        cfg, body, names - {None}, typed
     ):
         return False
     # A label that moved to the fields leaves its old form withdrawn, while the note is there.
@@ -433,6 +463,22 @@ def held(cfg, item):
     return not any(
         r["text"] and bare(r["text"]) == body and owner(r["text"], r.get("project")) == project
         for r in rows
+    )
+
+
+def asked_for(cfg, body, names, typed):
+    """Whether the memory holds as withdrawn one of the forms of this phrase."""
+    if cfg["mcp"]:
+        return False
+    # The same words as now, with all or some of the labels that they begin with.
+    typed = [t[: len(t) - len(body)] for t in typed]
+    asked = beginnings(names, typed)
+    size = max(1, min(BEGINNINGS, COMPARED // (len(body.encode()) + 100)))
+    parts = (asked[i : i + size] for i in range(0, len(asked), size))
+    question = {"queries": [], "limit": 1, "rest": body}
+    return any(
+        any(ct.invoke(cfg, "recall", {**question, "withdrawn": part})[0]["withdrawn"] or ())
+        for part in parts
     )
 
 

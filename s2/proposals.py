@@ -213,6 +213,13 @@ def amend(notes, ident, version, reason):
     need("folder" not in rec, "The configuration is damaged. Run ./savia setup.")
     memory.normalize(rec["notes"])
     room(rec["notes"])
+    if notes and rec["notes"][0]["text"] == row["text"]:
+        had = {k: row[k] for k in ("project", "kind") if row.get(k)}
+        need(
+            rec["notes"][0].get("fields", {}) == had,
+            "This memory cannot correct a note in only its project or class: it would hold its words "
+            "as withdrawn.",
+        )
     need(
         not notes or rec["notes"][0]["text"] != row["text"],
         "A correction must bring new content.",

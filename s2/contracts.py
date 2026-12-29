@@ -70,6 +70,13 @@ def cortex(repo):
             refusal("WITHDRAWN_BEFORE", ct.invoke, cfg, "batch", back),
             "a withdrawn text is not refused as such",
         )
+        if not cfg["mcp"]:
+            # The adapter works this out with the marks of the edition. A wrong answer would let a
+            # withdrawn phrase come back; None says that it cannot tell.
+            asked = {"queries": [], "limit": 1}
+            asked["withdrawn"] = ["The kettle is red.", "The parsley is green."]
+            told = ct.invoke(cfg, "recall", asked)[0]["withdrawn"]
+            need(told in (None, [True, False]), "it tells wrongly what was withdrawn")
         need(not ct.invoke(cfg, "search", {"query": "kettle", "limit": 3})[0]["hits"], "search")
         bundle = ct.invoke(cfg, "export", {})[0]
         need(bundle.get("watermark") and len(bundle["records"]) == 3, "the export is incomplete")

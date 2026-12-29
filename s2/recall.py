@@ -225,9 +225,12 @@ def field_notes(cfg, project):
         if where not in (None, project):
             elsewhere = True
             continue
+        body, full = bare(text), whole.get(row["record_id"], text)
+        if full is None:
+            # Withdrawn since the first reading.
+            continue
+        full = bare(full)
         old += movable(row)
-        body = bare(text)
-        full = bare(whole.get(row["record_id"], text))
         same = (where, length(row) - len(text) + len(body), full)
         if same not in kept:
             kept.add(same)
