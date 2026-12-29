@@ -131,19 +131,30 @@ def command(cfg, *args):
     return [sys.executable, *plain, str(Path(cfg["repo"]) / CLIENT), *args]
 
 
+def ceiling(cfg, folder):
+    """The catalogue, told that Git may not climb above this folder to look for a project."""
+    env = cfg.get("env", {})
+    tops = (env.get("GIT_CEILING_DIRECTORIES"), str(folder.parent))
+    return {**cfg, "env": {**env, "GIT_CEILING_DIRECTORIES": os.pathsep.join(filter(None, tops))}}
+
+
 def server(cfg=None, cwd=None):
     cfg = cfg or connected()
+    if cwd:
+        cfg = ceiling(cfg, cwd)
     return mcp.Session(command(cfg, "mcp"), cwd or cfg["repo"], environment(cfg), 120)
 
 
 def run(cfg, *args, declared=(), seconds=180):
     # A load notes in the state of a project that the method was read, and with no --project that
     # is the folder it starts in: an empty one, so that it counts for none.
-    with components.sandbox() if args[0] == "load" else contextlib.nullcontext(cfg["repo"]) as cwd:
+    with components.sandbox() if args[0] == "load" else contextlib.nullcontext() as empty:
+        if empty:
+            cfg = ceiling(cfg, empty)
         done = subprocess.run(
             command(cfg, *args),
             capture_output=True,
-            cwd=cwd,
+            cwd=empty or cfg["repo"],
             env=environment(cfg, declared),
             timeout=seconds,
         )
@@ -335,7 +346,7 @@ def own_state(cfg, pid):
     """The catalogue, told where the state of this plan lives. Git may not climb out of it."""
     folder = private(home() / PLANS / pid)
     folder.mkdir(mode=0o700, exist_ok=True)
-    return {**cfg, "env": {"GIT_CEILING_DIRECTORIES": str(folder.parent)}}, f"--project={folder}"
+    return ceiling(cfg, folder), f"--project={folder}"
 
 
 def chosen(plan):
@@ -471,11 +482,17 @@ def follow(pid, ident):
     state = "unconfirmed"
     try:
         run(cfg, "load", "--brief", project, "--", ident, seconds=100)
-        state = "done"
     except (Stop, OSError, subprocess.TimeoutExpired):
         raise Stop(
             f"The catalogue may not have noted the reading: ./savia cap check {pid}"
         ) from None
+    else:
+        # A load says nothing when its note fails: only the check of the catalogue shows it.
+        read_as = re.compile(rf"- {re.escape(ident)}(?: must leave:|: go back to|: its text has).*")
+        with contextlib.suppress(Stop):
+            said = evolved(cfg, ("Check by hand.", "no check"), project, "--check")
+            if any(map(read_as.fullmatch, said)):
+                state = "done"
     finally:
         with lock():
             plan = stored(pid)

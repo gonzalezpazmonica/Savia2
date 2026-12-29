@@ -344,7 +344,7 @@ def capabilities(branch):
     p = add(
         c,
         "choose",
-        "A candidate, or none, for one job of a plan. It changes nothing without the person's yes.",
+        "A candidate, or none, for one job of a plan. It asks for the person's yes first; its limits are in SECURITY.md.",
         lambda a: open_catalog.choose(a.plan, a.job, a.method, catalog.registry()["retired"]),
     )
     p.add_argument("plan", help="As cap plan gave it")
@@ -360,7 +360,7 @@ def capabilities(branch):
     p = add(
         c,
         "outcome",
-        "Note how a plan went, in the word of the person. It needs their yes.",
+        "Note how a plan went, in the word of the person. It asks for their yes; its limits are in SECURITY.md.",
         lambda a: open_catalog.outcome(a.plan, a.result),
     )
     p.add_argument("plan")

@@ -185,8 +185,9 @@ class Picking(Clone):
             {k for k in ("add", "check", "outcome", "undo", "forget", "without") if c[k]}
             for c in self.moves()
         ]
-        self.assertEqual(acts, [{"add"}, {"check"}, {"outcome"}])
-        move, _, note = self.moves()
+        # The first check is the one that confirms the reading of `show --plan`.
+        self.assertEqual(acts, [{"add"}, {"check"}, {"check"}, {"outcome"}])
+        move, *_, note = self.moves()
         self.assertEqual((move["pick"], move["job"]), (["demo-method"], [JOB]))
         self.assertEqual((note["outcome"], note["witness"]), ("ok", "person"))
 

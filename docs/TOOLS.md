@@ -62,13 +62,13 @@ It only looks: nothing is activated or chosen, and the state of the catalogue st
 `choose` takes one candidate for one job of that plan, by its number, or `none` to do that job without a method. The first time it changes nothing: it gives the exact text of the choice, with the marks of the candidate (`unconfirmed source` included). The assistant asks you with that text under three options, ✓, ✎ and ✗, the same question and the same check as for [a proposal of memory](MEMORY.md). Only after your ✓ does the same command make the choice.
 
 - **One yes, one choice.** It does not serve for another candidate, job or plan, nor twice. If what you were shown changes, it asks again. A job is decided once in each plan; to decide again, ask for a new plan.
-- **Only Claude Code, for now.** Where no program records your answer, nothing is chosen or noted. Unlike memory, a yes declared by the assistant is not enough here.
+- **Only Claude Code, for now.** Where no program records your answer, nothing is chosen or noted. Unlike memory, a yes declared by the assistant is not enough here. The yes stops mistakes, not [someone who can already write in your profile](../SECURITY.md#what-it-does-not-stop).
 - **`none`** is noted by Savia2. The catalogue is not called and counts nothing.
 - **`show --plan`** tells the catalogue that the method was read. It only counts a result for methods that were read.
 - **`check`** shows your finish line and what the catalogue asks to see. It decides nothing: you say whether it worked.
 - **`outcome`** needs your ✓ too. The catalogue knows `ok` and `fail`, and notes them as seen by a person, once for each state. `partly` stays in Savia2 only.
 
-`check` also shows the trail: what was chosen, when, the text you said yes to, and which methods the catalogue was told were read (`unconfirmed` if that was cut). If an earlier choice was cut, the text of the next one names the method that the catalogue may still follow. Each command asks the catalogue for one fixed action, and `./savia call catalog evolve` is refused, so Savia2 cannot undo or forget anything there. You can, by hand, with the catalogue's own client, where the project is the folder `evolve/PLAN` of your Savia2 profile (`./savia doctor` shows it):
+`check` also shows the trail: what was chosen, when, the text you said yes to, and which methods the catalogue was told were read (`unconfirmed` if that was cut, or if the catalogue does not show it as read, for instance because the method did not fit in its budget). If an earlier choice was cut, the text of the next one names the method that the catalogue may still follow. Each command asks the catalogue for one fixed action, and `./savia call catalog evolve` is refused, so Savia2 cannot undo or forget anything there. You can, by hand, with the catalogue's own client, where the project is the folder `evolve/PLAN` of your Savia2 profile (`./savia doctor` shows it):
 
 ```bash
 GIT_CEILING_DIRECTORIES="PROFILE/evolve" python3 "CATALOGUE/tools/capabilities.py" evolve --undo --project="PROFILE/evolve/g-1a2b3c4d"

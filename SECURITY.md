@@ -54,5 +54,6 @@ Each plan shown with `./savia cap plan` also stays in the profile, under `evolve
 - **Instructions hidden in a note, a source or a method.** Invisible text is refused when saving, and notes are labelled as data without authority, but a model can still obey them. The permissions of your client are the real barrier: keep it asking before it publishes, deletes, spends or uses secrets.
 - **A tool that lies about its effects.** Savia2 checks its digest, hides your secrets from it and compares the Git state of the repository. It does not confine it. Outside Claude Code, nobody asks before keeping one.
 - **Another process of your user.** It can read or change the profile, the receipts and the digests.
+- **A yes written by hand.** Your ✓, both to save a memory note and to choose or note something of the catalogue, is a file in your profile. The question protects you from mistakes and from programs that cannot reach that folder. It does not protect you from whoever can already write there: they can give themselves the yes.
 - **Mixing projects in a shared memory.** `memory search` looks everywhere, and so does `memory recall TEXT` outside any project. Give confidential work its own memory.
 - **Copies already made.** Withdrawing a note does not reach transcripts, old backups or the Git history of a dome.

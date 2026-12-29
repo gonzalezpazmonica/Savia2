@@ -10,7 +10,7 @@
 - The start says how many proposals, refused notes and damaged notes wait for a decision, and does not repeat a lesson that lost its source.
 - When Cortex cannot be read in full for a reason other than its size, the start says so with the code of the error.
 - `./savia cap plan GOAL --job "field: job" --done-when "…"` shows, for one to four jobs, the candidates of the open catalogue, where each one comes from and which jobs are left without one. It activates and chooses nothing. [What a goal could use](docs/TOOLS.md#see-what-a-goal-could-use)
-- `./savia cap choose`, `cap check` and `cap outcome` close the cycle: one candidate, or none, for one job of a plan; the finish line; and how it went, in your word. Nothing changes without your ✓ under the exact text, which only Claude Code can record for now. `cap show ID --plan PLAN` tells the catalogue that a chosen method was read, and the trail says so. [Choose, check and note how it went](docs/TOOLS.md#choose-check-and-note-how-it-went)
+- `./savia cap choose`, `cap check` and `cap outcome` close the cycle: one candidate, or none, for one job of a plan; the finish line; and how it went, in your word. Nothing changes without your ✓ under the exact text, which only Claude Code can record for now; it does not stop [whoever can already write in your profile](SECURITY.md#what-it-does-not-stop). `cap show ID --plan PLAN` tells the catalogue that a chosen method was read, and the trail says so, or says `unconfirmed` when the catalogue does not show it as read. [Choose, check and note how it went](docs/TOOLS.md#choose-check-and-note-how-it-went)
 
 ### Changed
 
