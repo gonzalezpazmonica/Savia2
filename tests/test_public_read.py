@@ -141,6 +141,10 @@ class McpErrors(unittest.TestCase):
         out = self.history({"cortex_get": gone, "cortex_history": None})
         self.assertEqual((out["state"], out["versions"]), ("withdrawn", []))
 
+    def test_a_history_refused_for_a_note_in_force_is_still_refused(self):
+        with self.assertRaisesRegex(Refused, "NOT_FOUND"):
+            self.history({"cortex_get": row("b"), "cortex_history": None})
+
     def test_the_history_of_a_missing_note_is_still_refused(self):
         with self.assertRaisesRegex(Refused, "NOT_FOUND"):
             self.history({"cortex_get": None, "cortex_history": None})
@@ -440,12 +444,15 @@ class Public(Projected):
         self.assertNotIn("labels_in_text", said)
 
     def test_an_edition_read_by_its_server_still_searches_the_project(self):
-        self.outside({"text": "The fig of the kitchen.", "project": "kitchen"})
-        self.outside(*({"text": f"Fig {i}.", "project": "garden"} for i in range(12)))
+        # It ranks below those of the other project: only asking for the project reaches it.
+        self.outside({"text": "Pots and pans.\nOne fig.", "project": "kitchen"})
+        self.outside(*({"text": f"Fig fig {i}.", "project": "garden"} for i in range(30)))
         one, two = self.through(mcp=True, fields=False)
         with self.project("garden"), self.project("kitchen"), one, two:
             said = mem.recall("fig")
-        self.assertEqual([n["text"] for n in said["notes"]], ["The fig of the kitchen."])
+        # Found by the search itself: the start, given when nothing matches, shows it too.
+        self.assertIs(said["matched"], True)
+        self.assertEqual([n["text"] for n in said["notes"]], ["Pots and pans.\nOne fig."])
 
     def test_an_edition_whose_inside_changed_is_read_by_its_server_and_adopted(self):
         copy = self.root / "edition"
