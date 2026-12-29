@@ -461,6 +461,82 @@ class Turned(Bench):
             self.assertTrue(yes(asked)["queued"])
         self.assert_nothing_comes_back("csv-rows", ROWS)
 
+    def cut_correction(self, step, text):
+        """The person corrects the note of the tool by hand and Savia2 dies at that step, once the
+        memory has already taken the correction.
+        """
+        real = ct.invoke
+
+        def answer_lost(cfg, op, args):
+            out = real(cfg, op, args)
+            if op == "batch":
+                raise KeyboardInterrupt
+            return out
+
+        asked = self.correct(text)
+        how = {"side_effect": answer_lost if step == "transport.invoke" else KeyboardInterrupt}
+        with patch(f"s2.{step}", **how), self.assertRaises(KeyboardInterrupt):
+            must(asked)
+
+    def corrected(self, words):
+        (row,) = mem.search(words)["references"]
+        return row["record_id"], row["version"]
+
+    CUTS = ("transport.invoke", "memory.check", "kept.cancel")
+
+    def test_a_cut_correction_stops_what_waits_also_if_its_note_changes_again(self):
+        rows = itertools.product(self.CUTS, ("withdrawn", "corrected"))
+        for n, (step, change) in enumerate(rows):
+            # Other words each time: Cortex does not take back a withdrawn text.
+            first, second = f"Rows are counted by hand {n}", f"Counted by eye {n}"
+            with self.subTest(cut=step, then=change):
+                self.keep()
+                self.kept_as(True, "csv-rows", ROWS, does="Other words")
+                self.cut_correction(step, lambda text, first=first: first)
+                notes = [{"text": second, "source": "test"}] if change == "corrected" else []
+                must(mem.change(notes, *self.corrected(first), "Changed"))
+                self.assertIn("refused", mem.flush())
+                self.assert_nothing_comes_back("csv-rows", ROWS)
+                # The refused one goes back to the person, and nothing is left half done.
+                (told,) = proposals.pending()["proposals"]
+                proposals.reject(told["id"])
+                # What is kept afterwards is not touched.
+                self.assertEqual(self.keep()["in_memory"], "saved")
+                self.assertNotIn("memory", self.run_it())
+                kept.drop("csv-rows", "Next round")
+
+    def test_a_cut_correction_of_its_words_leaves_the_tool_with_the_last_note(self):
+        for step in self.CUTS:
+            with self.subTest(cut=step):
+                self.keep()
+                self.kept_as(True, "csv-rows", ROWS, does="Other words")
+                self.cut_correction(step, lambda text: text.replace("Count data", "Count the"))
+                must(self.correct(lambda text: text.replace("Count the", "Count all the")))
+                mem.flush()
+                (row,) = alive("csv-rows", ROWS)
+                self.assertIn("Count all the rows", row["text"])
+                self.assertNotIn("memory", self.run_it())
+                self.withdraw()
+                self.assert_off()
+                proposals.reject([r["id"] for r in proposals.pending()["proposals"]])
+                kept.drop("csv-rows", "Next round")
+
+    def test_a_withdrawal_cut_before_it_is_verified_keeps_what_was_kept_since(self):
+        self.keep()
+        self.kept_as(True, "csv-rows", ROWS, does="Other words")
+        (row,) = kept.notes("shop", "csv-rows")
+        asked = mem.change([], row["record_id"], row["version"], "No longer wanted")
+        with (
+            patch("s2.memory.check", side_effect=KeyboardInterrupt),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            must(asked)
+        self.assertEqual(self.kept_as(True, "csv-rows", ROWS)["in_memory"], "waiting")
+        mem.flush()
+        self.assertEqual(queued(), [])
+        self.assertEqual(len(alive("csv-rows", ROWS)), 1)
+        self.assertNotIn("memory", self.run_it())
+
     def test_asking_for_the_same_withdrawal_again_keeps_what_was_kept_since(self):
         self.keep()
         (row,) = kept.notes("shop", "csv-rows")
