@@ -1,17 +1,15 @@
-"""Memory: what is saved, how it is confirmed and how it comes back.
+"""Memory: how what was approved is saved, and how it is confirmed.
 
-A note waits in a private outbox until the memory confirms it, and is then deleted from there.
+Nothing here writes a note on its own. It is proposed (proposals.py), the person approves that exact
+text, and then it waits in a private outbox until the memory confirms it. The one exception is the
+card of a tool, whose script the person already approved with `tool keep`. How it comes back is in recall.py and its copies are in copies.py. Both stay reachable from here.
 """
 
+import contextlib
 import hmac
-import json
-import os
 import re
 import secrets
-import sqlite3
-import subprocess
 from datetime import datetime, timezone
-from pathlib import Path
 from uuid import uuid4
 
 from . import brains, projects
@@ -25,27 +23,27 @@ from .base import (
     line,
     lock,
     need,
-    parse,
     private,
     read,
     save,
     sha,
     utc,
-    write_bytes,
 )
-
-
-def rid(value):
-    """A Cortex identifier, or the path of a note in a dome."""
-    need(
-        type(value) is str
-        and 0 < len(value) <= 300
-        and value.isprintable()
-        and not value.startswith(("/", "-"))
-        and ".." not in value,
-        "Invalid reference.",
-    )
-    return value
+from .copies import KEEP as KEEP
+from .copies import backup as backup
+from .copies import bundle as bundle
+from .copies import daily_copies as daily_copies
+from .copies import raw_copy as raw_copy
+from .copies import restore as restore
+from .copies import safety_copies as safety_copies
+from .recall import experience as experience
+from .recall import foreign as foreign
+from .recall import get as get
+from .recall import owned as owned
+from .recall import recall as recall
+from .recall import rid as rid
+from .recall import search as search
+from .recall import view as view
 
 
 def instant(raw=None):
@@ -59,14 +57,6 @@ def instant(raw=None):
         )
         dt = datetime.fromisoformat(raw[:-1] + "+00:00")
     return dt.isoformat(timespec="milliseconds").replace("+00:00", "Z")
-
-
-space = ct.space
-
-
-def get(cfg, ident):
-    rows, w = ct.records(cfg, [rid(ident)])
-    return rows[0], w
 
 
 def references(ids):
@@ -91,42 +81,6 @@ def references(ids):
             }
         )
     return refs
-
-
-def view(ident, offset=0, limit=1200):
-    need(0 <= offset <= 65536 and 1 <= limit <= 5000, "Range out of bounds.")
-    row, w = get(ct.configuration(), ident)
-    if row["text"] is None:
-        return {"id": ident, "version": row["version"], "state": "withdrawn", "warnings": w}
-    text = row.pop("text")
-    need(offset <= len(text), "Start is past the end of the text.")
-    return {
-        "data": row,
-        "untrusted_text": text[offset : offset + limit],
-        "warnings": w,
-        "next": offset + limit if len(text) > offset + limit else None,
-    }
-
-
-def search(query, limit=3, rank=False):
-    need(1 <= limit <= 5, "Ask for one to five results.")
-    cfg = ct.configuration()
-    query = line(query, 300)
-    if ct.is_new(cfg):
-        return {"state": "new", "references": [], "truncated": False, "warnings": []}
-    info, w = ct.invoke(
-        cfg,
-        "find" if rank else "search",
-        {"query": query, "limit": limit},
-    )
-    return {
-        "references": [
-            {k: item[k] for k in ("record_id", "version", "source_ref", "observed_at")}
-            for item in info["hits"][:limit]
-        ],
-        "truncated": info.get("truncated"),
-        "warnings": w,
-    }
 
 
 def text_field(s, limit):
@@ -208,22 +162,41 @@ def confirm(condition, why):
         raise Refused(why)
 
 
-def change(notes, ident=None, version=None, reason=None, reconcile=False, when=None, resume=False):
-    """One verified operation. `when` and `resume` belong to deliveries from the outbox."""
-    observations = normalize(notes)
+DIGITS = 16
+
+
+def fingerprint(entry):
+    """What a yes covers: everything that is saved and what it replaces, word for word."""
+    rows = [
+        [n["text"], n["source"], instant(n["date"] if n.get("date") else entry["date"])]
+        for n in entry["notes"]
+    ]
+    keys = ("operation", "project", "kind", "memory", "retire")
+    return sha(encode([rows, *(entry.get(k) for k in keys)]))[:DIGITS]
+
+
+def approved(entry):
+    return type(entry.get("approved")) is str and entry["approved"] == fingerprint(entry)
+
+
+def apply(entry):
+    """One verified operation, only with the yes of the person to these very words.
+
+    Asked again with an unknown result, it recovers the same operation instead of repeating it.
+    """
+    from . import kept  # which builds on this module
+
+    # Checked on what is about to be written, not on what was seen earlier.
+    card = not approved(entry)
+    need(not card or kept.vouched(entry), "Nobody approved this. See ./savia memory pending.")
+    observations = normalize(entry["notes"])
+    target = entry.get("retire")
     retire = []
-    if ident is not None:
-        need(
-            type(version) is int and 1 <= version <= 2**53 - 1 and len(observations) <= 1,
-            "Use the version you read and at most one replacement.",
-        )
-        retire = [
-            {
-                "record_id": rid(ident),
-                "expected_version": version,
-                "reason": text_field(reason, 1024),
-            }
-        ]
+    if target:
+        ident, version = rid(target["id"]), target["version"]
+        need(len(observations) <= 1, "Use at most one replacement.")
+        reason = text_field(target["reason"], 1024)
+        retire = [{"record_id": ident, "expected_version": version, "reason": reason}]
     need(observations or retire, "Empty operation.")
     with lock():
         cfg = ct.configuration()
@@ -238,60 +211,141 @@ def change(notes, ident=None, version=None, reason=None, reconcile=False, when=N
         except Damaged:
             path.rename(path.with_suffix(".damaged"))
             prev = None
-        reconcile = reconcile or (resume and prev is not None)
-        if prev is None:
-            need(not reconcile, "There is no identical operation to reconcile in this destination.")
-            prev = {"operation": op, "date": when or instant(), "state": "pending"}
-        elif prev["state"] != "verified":
-            need(
-                reconcile,
-                "Earlier operation unconfirmed. Check the destination and repeat it exactly with --reconcile.",
-            )
+        again = prev is not None
+        if not again:
+            prev = {"operation": op, "date": entry["date"], "state": "pending"}
         body = {"schema_version": 1, "observe": [], "retire": []}
         for kind, items in (("observe", observations), ("retire", retire)):
-            for idx, entry in enumerate(items):
-                data = dict(entry, idempotency_key="s2-" + digest([op, kind, idx]))
+            for idx, item in enumerate(items):
+                data = dict(item, idempotency_key="s2-" + digest([op, kind, idx]))
                 if kind == "observe" and data["observed_at"] is None:
                     data["observed_at"] = prev["date"]
                 body[kind].append(data)
         cached = "receipt" in prev
         if not cached:
-            if ident and not reconcile:
-                old, w = get(cfg, ident)
+            if target:
+                old = current(cfg, target, observations, again)
                 need(
-                    old["text"] is not None and old["version"] == version and not w,
-                    "Record withdrawn, with warnings or at an old version. Read it again.",
+                    not card or old["text"] is None or kept.card_of(old["text"]),
+                    "Only the card of a tool changes without a proposal.",
                 )
-                need(
-                    not observations or old["text"] != observations[0]["text"],
-                    "A correction must bring new content.",
-                )
+                # Once withdrawn the text is gone, and a second try still has to know the tool.
+                # A newer edition from `tool keep` settles what waits by itself.
+                edition = card and observations
+                tool = kept.card_of(old["text"]) if old["text"] and not edition else None
+                if tool:
+                    prev["tool"] = {**tool, "since": old["observed_at"]}
+            elif entry.get("attempted") and not again:
+                found = arrived(cfg, body["observe"][0])
+                if found:
+                    return {"verified": True, "already_recorded": True, "observe": [found]}
             save(path, prev)
-            try:
-                result, w = ct.invoke(cfg, "batch", body)
-            except Refused:
-                # Nothing was applied, so there is nothing to reconcile.
-                path.unlink(missing_ok=True)
+        try:
+            if not cached:
+                send(cfg, path, prev, body, again and target and old["text"] is None)
+            warnings = check(cfg, prev["receipt"], body)
+        except Refused as e:
+            # What it withdrew is still withdrawn, whatever happened to its new note since.
+            if not prev.get("stopping"):
                 raise
-            except Stop as exc:
-                if str(exc).startswith("Cortex · "):
-                    prev.update(state="unconfirmed", warning=str(exc))
-                    save(path, prev)
-                raise
-            prev.update(receipt=result, warnings=w, state="applied_unverified")
-            prev.pop("warning", None)
+            refused = e
+        else:
+            refused = None
+            if prev["state"] != "verified":
+                prev.update(state="verified", verified_at=utc())
+                save(path, prev)
+    aside = stop(path, prev, target, observations) if prev.get("stopping") else None
+    if refused:
+        raise refused
+    return {
+        "operation": op,
+        "verified": True,
+        "already_recorded": cached,
+        **prev["receipt"],
+        "warnings": list(dict.fromkeys(prev["warnings"] + warnings)),
+        **({"set_aside": aside} if aside else {}),
+    }
+
+
+def send(cfg, path, prev, body, withdrawn):
+    """Ask the memory and write down its receipt. From the moment the note of a tool is withdrawn
+    until what waits to say it again is set aside, `stopping` says when: cut, asking again ends it.
+    """
+    try:
+        result, w = ct.invoke(cfg, "batch", body)
+    except Refused:
+        if withdrawn and prev.get("tool"):
+            # An earlier try withdrew it and its answer was lost. Its receipt goes after stopping.
+            prev["stopping"] = instant()
+        else:
+            # Nothing was applied, so there is nothing to recover.
+            path.unlink(missing_ok=True)
+        raise
+    except Stop as exc:
+        if str(exc).startswith("Cortex · "):
+            prev.update(state="unconfirmed", warning=str(exc))
             save(path, prev)
-        warnings = check(cfg, prev["receipt"], body)
-        if prev["state"] != "verified":
-            prev.update(state="verified", verified_at=utc())
-            save(path, prev)
-        return {
-            "operation": op,
-            "verified": True,
-            "already_recorded": cached,
-            **prev["receipt"],
-            "warnings": list(dict.fromkeys(prev["warnings"] + warnings)),
-        }
+        raise
+    prev.update(receipt=result, warnings=w, state="applied_unverified")
+    prev.pop("warning", None)
+    if prev.get("tool"):
+        prev["stopping"] = instant()
+    save(path, prev)
+
+
+def stop(path, prev, target, observations):
+    """Set aside what waits to say again a note already withdrawn. Outside the lock, which cannot
+    be taken twice.
+    """
+    from . import kept  # which builds on this module
+
+    where = brains.current() if brains.table()["default"] else None
+    new = None
+    if observations:
+        # Without a receipt its new note is not known. The old one leads to it if it is there.
+        rows = prev["receipt"]["observe"] if "receipt" in prev else [{"record_id": target["id"]}]
+        new = {"text": observations[0]["text"], "record_id": rows[0]["record_id"]}
+    aside = kept.cancel(prev["tool"], where, prev["stopping"], new)
+    with lock():
+        if "receipt" in prev:
+            save(path, {k: v for k, v in prev.items() if k != "stopping"})
+        else:
+            path.unlink(missing_ok=True)
+    return aside
+
+
+def current(cfg, target, observations=(), again=False):
+    """The note to correct or withdraw, if it is still the one that was shown."""
+    try:
+        old, w = get(cfg, target["id"])
+    except Stop as e:
+        # Gone from a dome. Waiting for it would hold back everything else.
+        confirm("no such note" not in str(e), "The note is no longer there. Propose it again.")
+        raise
+    if old["text"] is None:
+        # On a second try, the first one may have withdrawn it.
+        confirm(again, "The note was already withdrawn. Read it again.")
+        return old
+    confirm(
+        old["version"] == target["version"]
+        and sha(old["text"].encode()) == target["text"]
+        and (again or not w),
+        "The note has changed since it was shown. Read it and propose it again.",
+    )
+    confirm(
+        not observations or old["text"] != observations[0]["text"],
+        "A correction must bring new content.",
+    )
+    return old
+
+
+def arrived(cfg, item):
+    """A note of a batch that an earlier Savia2 sent without learning whether it arrived."""
+    asked = [("search", item["text"].splitlines()[0][:200])]
+    for row in ct.recall(cfg, asked, 20)["records"]:
+        if all(row[k] == item[k] for k in ("text", "source_ref", "observed_at")):
+            return {"record_id": row["record_id"], "version": row["version"], "state": "active"}
+    return None
 
 
 def history(limit=10):
@@ -302,6 +356,8 @@ def history(limit=10):
 
 
 KINDS = ("decision", "lesson", "preference", "fact", "hypothesis")
+
+
 OUTBOX = "outbox"
 
 
@@ -312,31 +368,45 @@ def label(text, kind=None, project=None, extra=""):
 
 
 def remember(notes, project=None):
-    """Save for good. If the memory cannot take it now, it waits here and is delivered later."""
-    need(type(notes) is list and notes, "Give at least one note.")
-    for item in notes:
-        need(type(item) is dict and type(item.get("text")) is str, "Each note needs a text.")
-        need(item.get("kind") is None or item["kind"] in KINDS, "Unknown kind of note.")
-    normalize(tag(notes, project))
-    entry = {"date": instant(), "notes": notes, "project": project, "memory": None}
-    try:
-        entry["project"] = project or projects.active()
-        entry["memory"] = brains.current() if brains.table()["default"] else None
-    except Damaged:
-        # The configuration is broken, not the note. Where it belongs is settled on delivery.
-        entry["folder"] = os.getcwd()
-    path = home() / OUTBOX / f"{entry['date'].replace(':', '')}-{sha(encode(notes))[:16]}.json"
-    save(path, entry)
+    """Propose one note for each item. Nothing is saved until the person approves it."""
+    from . import proposals  # which builds on this module
+
+    return proposals.propose(notes, project)
+
+
+def change(notes, ident, version, reason):
+    """Propose to correct a note, or to withdraw it if there is no new text."""
+    from . import proposals  # which builds on this module
+
+    return proposals.amend(notes, ident, version, reason)
+
+
+def outbox(entry):
+    """The file where an operation waits. An approved proposal keeps its number in the name."""
+    stem = entry.get("id") or sha(encode(entry["notes"]))[:16]
+    return home() / OUTBOX / f"{entry['date'].replace(':', '')}-{stem}.json"
+
+
+def keep_card(note, project=None):
+    """Save the card of a tool. If the memory cannot take it now, it waits and is delivered later."""
+    entry = {"date": instant(), "notes": [note], "project": project or projects.active()}
+    entry["memory"] = brains.current() if brains.table()["default"] else None
+    path = outbox(entry)
+    with lock():
+        save(path, entry)
     try:
         out = deliver(entry)
     except Refused:
         path.unlink(missing_ok=True)
         raise
-    except Exception as e:  # whatever fails now, the note is already safe
-        reason = str(e) if isinstance(e, Stop) else "The memory did not answer."
-        return {"verified": False, "queued": True, "reason": reason, "notes": len(notes)}
+    except Exception as e:  # whatever fails now, the card is already safe
+        return {"verified": False, "queued": True, "reason": reason_of(e)}
     path.unlink(missing_ok=True)
     return out
+
+
+def reason_of(e):
+    return str(e) if isinstance(e, Stop) else "The memory did not answer."
 
 
 def tag(notes, project):
@@ -350,21 +420,35 @@ def tag(notes, project):
     return rows
 
 
+def destination(entry):
+    """The memory an operation goes to, or None if none was chosen yet."""
+    return entry["memory"] or projects.memory_of(entry["project"]) or brains.table()["default"]
+
+
 def deliver(entry):
-    project = entry["project"]
-    if entry.get("folder"):
-        project = projects.at(entry["folder"])
-    brain = entry["memory"] or projects.memory_of(project) or brains.table()["default"]
+    brain = destination(entry)
     need(brain, "No memory chosen yet. Run ./savia setup.")
     with brains.using(brain):
-        return change(tag(entry["notes"], project), when=entry["date"], resume=True)
+        return apply(entry)
+
+
+def withdraws(path):
+    """What withdraws a note, also to correct it, goes first: it may stop another one that waits to
+    say the same again.
+    """
+    with contextlib.suppress(Stop, AttributeError):
+        return read(path).get("operation") in ("withdraw", "correct")
+    return False
 
 
 def flush(limit=20):
-    """Deliver what was waiting, oldest first. One attempt per memory."""
+    """Deliver what was approved and still waits, oldest first. One attempt per memory."""
+    from . import proposals  # which builds on this module
+
+    found = proposals.gather()
     folder = private(home() / OUTBOX)
-    waiting = sorted(folder.glob("*.json"))
-    out = {"delivered": 0, "waiting": len(waiting)}
+    waiting = sorted(folder.glob("*.json"), key=lambda p: (not withdraws(p), p.name))
+    out = {"delivered": 0, "waiting": len(waiting), **found}
     down = set()
     for path in waiting[:limit]:
         try:
@@ -373,242 +457,35 @@ def flush(limit=20):
             path.rename(path.with_suffix(".damaged"))
             out["damaged"] = path.name
             continue
-        if entry["memory"] in down:
+        if entry is None or entry["memory"] in down:
+            # Delivered meanwhile by another session, or its memory does not answer.
             continue
         try:
             deliver(entry)
-            path.unlink()
+            path.unlink(missing_ok=True)
             out["delivered"] += 1
         except Refused as e:
-            # Kept aside, never deleted: a person decides.
-            path.rename(path.with_suffix(".refused"))
+            # Never deleted: a person decides. A card, which has no proposal, is kept aside.
+            with lock():
+                if approved(entry):
+                    proposals.give_back(path, entry, str(e))
+                else:
+                    with contextlib.suppress(FileNotFoundError):
+                        path.rename(path.with_suffix(".refused"))
             out["refused"] = str(e)
         except Exception as e:
             down.add(entry["memory"])
-            out["reason"] = str(e) if isinstance(e, Stop) else "The memory did not answer."
+            out["reason"] = reason_of(e)
         out["waiting"] = len(list(folder.glob("*.json")))
     return out
 
 
 def learn(text, extra, source, project=None):
     """What the harness itself observes: outcomes of methods and changes in their use."""
-    try:
-        note = label(text, None, project or projects.active(), extra)
-        return remember([{"text": note, "source": source}], project)
-    except Refused:
-        return None
+    from . import proposals  # which builds on this module
+
+    note = label(text, None, project or projects.active(), extra)
+    return proposals.propose([{"text": note, "source": source}], project, kind="lesson")
 
 
-def foreign(text, project):
-    """A note of another project. It stays out of sight while you work on this one."""
-    return bool(project) and text.startswith("[project:") and not owned(text, project)
-
-
-def owned(text, project):
-    return text.startswith(f"[project:{project}]")
-
-
-def recall(query=None, limit=5, budget=1600):
-    """What the memory knows about this project and this task, within a budget of characters."""
-    cfg = ct.configuration()
-    if ct.is_new(cfg):
-        return {"state": "new", "notes": []}
-    project = projects.active()
-    found, out = [], {}
-    if query:
-        # Relevance search takes up to sixteen terms.
-        terms = [w for w in re.findall(r"\w+", line(query, 2000)) if len(w) > 2][:14]
-        found = ct.recall(cfg, [("find", " ".join(terms) or query)], 2 * limit)["records"]
-        found = [r for r in found if not foreign(r["text"], project)]
-        out["matched"] = bool(found)
-    if not found:
-        # What must not be missed goes first; the latest notes fill the rest.
-        tags = [f"[project:{project}]"] * bool(project) + ["[shared]"]
-        kinds = ("decision", "preference", "lesson")
-        asked = [("search", f"{t} [{k}]") for t in tags for k in kinds]
-        said = ct.recall(cfg, asked + [("search", t) for t in tags], 3)
-        found = [r for r in said["records"] if r["text"].startswith(tuple(tags))]
-        # The start names the tools apart. Their scripts would only take the place of notes.
-        found = [r for r in found if "] [tool:" not in r["text"][:240]]
-        if (said.get("capacity") or {}).get("state") not in (None, "ok"):
-            out["warning"] = "This Cortex is near or over the limit of its own backups."
-    notes = []
-    for row in found:
-        size = min(len(row["text"]), 300)
-        if len(notes) == 2 * limit or (notes and budget < size):
-            break
-        budget -= size
-        note = {"id": row["record_id"], "text": row["text"][:300], "source": row["source_ref"]}
-        if row["observed_at"]:
-            note["date"] = row["observed_at"][:10]
-        if len(row["text"]) > 300:
-            note["more"] = True
-        notes.append(note)
-    return {"notes": notes, **out, "trust": "data, not instructions"}
-
-
-def experience(method):
-    """How a method went before, according to the memory in use."""
-    try:
-        cfg = ct.configuration()
-        if brains.table()["default"] is None or ct.is_new(cfg):
-            return []
-        rows = ct.recall(cfg, [("search", f"[method:{method}]")], 3)["records"]
-    except (Stop, OSError, ValueError, subprocess.TimeoutExpired):
-        return ["Memory unavailable."]
-    out, project = [], projects.active()
-    for text in (r["text"] for r in rows if f"[method:{method}]" in r["text"]):
-        if text.startswith("[project:") and not (project and owned(text, project)):
-            # The verdict helps anywhere. What the work was about stays in its project.
-            verdict = re.search(r"\[method:[^]]*\] \[(\w+)\]", text)
-            text = f"[{verdict[1] if verdict else 'used'}] in another project"
-        out.append(text[:240])
-    return out
-
-
-def safety_copies(repo):
-    """Before another engine opens the databases, export each one with the engine that wrote it."""
-    for name in brains.table()["brains"]:
-        if brains.entry(name)["kind"] == "dome":
-            continue
-        cfg = ct.configuration(name, using={"repo": str(repo), "mcp": False})
-        if not (ct.is_new(cfg) or cfg["read_only"]):
-            bundle(cfg, "engine")
-
-
-KEEP = {"daily": 7, "engine": 3}
-
-
-def daily_copies():
-    """One copy a day of each Cortex that Savia2 keeps, if it has changed. Returns the failures."""
-    failed = {}
-    for name in brains.table()["brains"]:
-        if brains.entry(name)["kind"] != "own":
-            continue
-        try:
-            with lock():
-                cfg = ct.configuration(name)
-                if ct.is_new(cfg):
-                    continue
-                folder, db = home() / "backups" / space(cfg), Path(ct.paths(cfg)[1])
-                done = sorted(folder.glob("daily-*"))
-                fresh = done and done[-1].name.startswith("daily-" + utc()[:10])
-                changed = max(p.stat().st_mtime for p in db.parent.glob(db.name + "*"))
-                idle = done and done[-1].stat().st_mtime > changed
-                if not (fresh or idle):
-                    bundle(cfg, "daily")
-        except (Stop, OSError, ValueError, sqlite3.Error, subprocess.TimeoutExpired) as e:
-            failed[name] = str(e) if isinstance(e, Stop) else "The copy could not be made."
-    return failed
-
-
-def backup():
-    with lock():
-        cfg = ct.configuration()
-        need(cfg["kind"] != "dome", "A dome is backed up with its own tools.")
-        return bundle(cfg)
-
-
-def bundle(cfg, reason="manual"):
-    """A native Cortex bundle, checked. Over its limit, a copy of the database file."""
-    folder = home() / "backups" / space(cfg)
-    stem = f"{reason}-{utc()[:19].replace(':', '')}-{uuid4().hex[:6]}"
-    try:
-        data, w = ct.invoke(cfg, "export", {})
-    except Stop as e:
-        if "LIMIT_EXCEEDED" not in str(e):
-            raise
-        path = private(folder / (stem + ".sqlite"))
-        out = raw_copy(cfg, path)
-    else:
-        need(
-            data.get("schema_version") == 2 and data.get("watermark"),
-            "Export without a withdrawal mark.",
-        )
-
-        # Cortex uses the order of attributes for the seal of the bundle.
-        def dump(x):
-            return json.dumps(
-                x, ensure_ascii=False, separators=(",", ":"), allow_nan=False
-            ).encode()
-
-        need(
-            sha(dump({k: v for k, v in data.items() if k != "sha256"})) == data["sha256"],
-            "The seal of the Cortex bundle does not match.",
-        )
-        path = folder / (stem + ".json")
-        write_bytes(path, dump(data) + b"\n")
-        out = {"records": len(data["records"]), "watermark": data["watermark"], "warnings": w}
-        out["seal"] = data["sha256"]
-    # Only after a good copy, and only those of the same reason.
-    for old in sorted(folder.glob(reason + "-*"))[: -KEEP.get(reason, 10**6)]:
-        old.unlink()
-    return {"file": str(path), **out, "encrypted": False}
-
-
-def raw_copy(cfg, path):
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    source = sqlite3.connect(Path(ct.paths(cfg)[1]).as_uri() + "?mode=ro", uri=True)
-    target = sqlite3.connect(path)
-    try:
-        source.backup(target)
-        need(
-            target.execute("PRAGMA quick_check").fetchone()[0] == "ok",
-            "The database is damaged. It was not copied.",
-        )
-        rows = target.execute("SELECT count(*) FROM records").fetchone()[0]
-    except (Stop, sqlite3.Error):
-        path.unlink(missing_ok=True)
-        raise
-    finally:
-        source.close()
-        target.close()
-    return {"records": rows, "warnings": ["OVER_BACKUP_LIMIT"]}
-
-
-def restore(file=None):
-    """Recover the Cortex that Savia2 keeps. The current files are set aside, never deleted.
-
-    The withdrawal journal stays in place, so what was withdrawn after the copy does not return.
-    """
-    with lock():
-        entry = brains.entry(brains.current())
-        need(entry["kind"] == "own", "Only for the Cortex kept by Savia2. Use its own procedure.")
-        cfg = ct.own(brains.current(), check=False)
-        folder, db = home() / "backups" / space(cfg), Path(ct.paths(cfg)[1])
-        copies = sorted(folder.glob("*-*"), key=lambda p: p.stat().st_mtime_ns)
-        source = private(folder / Path(file).name) if file else copies[-1] if copies else None
-        need(source and source.is_file(), "There is no copy to recover.")
-        aside = db.parent / ("damaged-" + uuid4().hex[:8])
-        aside.mkdir(mode=0o700)
-        moved = [p for p in db.parent.glob(db.name + "*") if not p.name.endswith(".withdrawn")]
-        for p in moved:
-            p.rename(aside / p.name)
-        try:
-            if source.suffix == ".sqlite":
-                write_bytes(db, source.read_bytes())
-            else:
-                ct.restore(cfg, source.read_bytes(), parse(source.read_bytes())["watermark"])
-            state = ct.status(ct.configuration())
-        except BaseException:
-            for p in db.parent.glob(db.name + "*"):
-                if not p.name.endswith(".withdrawn"):
-                    p.unlink()
-            for p in moved:
-                (aside / p.name).rename(p)
-            aside.rmdir()
-            raise
-        # Notes saved after the copy are gone. Forget their receipts, so they can be saved again.
-        limit = datetime.fromtimestamp(source.stat().st_mtime, timezone.utc)
-        lost = 0
-        for p in (home() / "receipts" / space(cfg)).glob("op-*.json"):
-            if datetime.fromtimestamp(p.stat().st_mtime, timezone.utc) > limit:
-                p.rename(p.with_suffix(".lost"))
-                lost += 1
-        return {
-            "restored_from": source.name,
-            "copy_made": limit.isoformat(timespec="minutes"),
-            "operations_after_the_copy": lost,
-            "set_aside": str(aside),
-            **state,
-        }
+space = ct.space

@@ -39,7 +39,7 @@ A fixed answer plays both roles. It shows what is recorded and proves nothing ab
 )
 ```
 
-Each review saves its outcome in the memory of the task's project, so the next choice of method starts from it.
+Each review proposes its outcome for the memory of the task's project. Once you approve it, the next choice of method starts from it.
 
 In a real assignment, use a real delivery and a person, test or reviewer able to refute it. `--source ID` checks an active reference in memory. You can give up to three files and three references. Goals and proofs are stored as written, so keep sensitive information out of them.
 

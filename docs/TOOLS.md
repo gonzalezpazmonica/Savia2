@@ -21,7 +21,7 @@ So in Savia2 the model orchestrates and tools solve. If one command it knows is 
 ./savia how "count open orders"
 ```
 
-It answers without a model: in about 0.6 s with the catalogue in use, and in 1.8 s if nothing fits and it has to search by meaning. The project is read as data: nothing runs until your client allows the command. It compares words, so name the task briefly. English works everywhere; tools of the catalogue are also found in Spanish.
+It answers without a model: in about 0.6 s with the catalogue in use, and in 1.8 s if nothing fits and it has to search by meaning. With tools of your own, it also reads your memory to leave out the withdrawn ones. The project is read as data: nothing runs until your client allows the command. It compares words, so name the task briefly. English works everywhere; tools of the catalogue are also found in Spanish.
 
 ## Bring one from the catalogue
 
@@ -54,6 +54,36 @@ The first time, a problem may need a model that writes a script. The second time
 - **If it changes something**, keep it with `--changes`. It is not rehearsed, and every use needs `--write` and your permission.
 
 Tools receive a short list of environment variables, so your tokens and keys stay out. Do not write secrets in a script: your memory would hold them. `tool list`, `tool show` and `tool drop` manage them.
+
+### Withdraw it
+
+Withdraw the note of a tool and the tool stops. `tool use` does not run it and says why, `how` and the start of a session no longer offer it, `tool list` shows it apart, and it cannot check a delivery. It stays off even if the memory stops answering later.
+
+Nothing is deleted or written back on its own. The script stays in your private profile, and the message says where. To remove it, `./savia tool drop NAME --reason "…"`. To keep it again, save the script that `./savia tool show NAME` prints to a file and run `tool keep` as the message writes it, with its sample: you approve it as the first time. Cortex does not take back a withdrawn text, so the new note says when it was kept again. So does the note that a tool kept while the memory does not answer has to send, because it could not refuse it until later. A Savia2 from before this change cannot recover a note that says so.
+
+`tool drop` also sets aside a note of the tool that still waits, so it does not reach the memory afterwards. Nothing deletes that file: it holds the whole script, in the `outbox` folder of your private profile, with a name ending in `.dropped`. `tool drop` gives its path in `set_aside`, with the `rm` command that deletes it.
+
+When `tool keep` or `tool recover` gets its note confirmed, any other note of that tool and script still waiting for the same memory is removed from the outbox, so it cannot arrive as a twin or come back after a withdrawal. If the memory does not confirm, a waiting note of that same script stays.
+
+The last keep is the one that counts. A note of another card of the tool (another script, or other words for it) that still waits for the same memory is set aside in the `outbox` folder, with a name ending in `.replaced`, and `tool keep` gives its path in `set_aside` with the `rm` command that deletes it.
+
+The profile remembers the last note the memory confirmed, also after you keep other editions. If you keep that card again, unchanged, while the memory does not answer, nothing new is queued and `tool keep` says `saved before, not checked now`. That does not apply once a later edition has reached the memory: then the note is sent again. Should that note have been withdrawn from another computer, the tool turns off when the memory answers, and you can keep it again then. A change of `--does` or of the sample made while the memory does not answer does queue its note, and once delivered it stays beside the earlier one. So does going back to an edition after a later one reached the memory.
+
+Withdrawing a note, or correcting it by hand, also stops what still waits to say it again. A waiting note of the same tool and script, for the same memory, is set aside in the `outbox` folder with a name ending in `.withdrawn`, the tool turns off, and the answer gives its path in `set_aside` with the `rm` command that deletes it. If your correction still holds the same script, the tool goes on with that note. Cut halfway, it is finished the next time that what you approved is delivered. This covers withdrawals made with Savia2 on this computer. One made from another computer or another client does not reach this outbox, so the waiting note is still delivered. Neither does it stop a note that another session is delivering at that moment.
+
+Only a withdrawal turns it off. In these cases it runs and `tool use` says so in `memory`:
+
+| What happens | Why it still runs |
+|---|---|
+| The memory does not answer | The note could not be checked |
+| The note is still waiting to reach the memory | It was not delivered yet |
+| The note is not in the memory in use, for instance its file was deleted by hand from a folder of notes | That is not a withdrawal |
+| The tool was kept before notes were linked, and no note has its exact text | Its note is not known. Keep it again to link it |
+| The memory has a newer edition than this profile | `tool recover` brings it |
+
+Only a note later than the withdrawn one counts. An older one left alive, of the same script or of another, as when a note reached the memory late and did not replace it, does not keep the tool on, and `tool list` does not offer to recover it.
+
+The profile where you keep a newer edition is already up to date, so replacing the old note does not stop anything there. Tools of the catalogue have no note: they follow [the catalogue](#bring-one-from-the-catalogue).
 
 ## Read less
 

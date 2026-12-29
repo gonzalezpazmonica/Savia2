@@ -12,11 +12,13 @@ from . import (
     brief,
     catalog,
     components,
+    consent,
     jobs,
     kept,
     memory,
     open_catalog,
     projects,
+    proposals,
     setup,
     start,
     ways,
@@ -46,16 +48,23 @@ def limited(p, n=3, top=10):
 
 
 def note(a):
+    """Save, correct and withdraw only propose. The person approves the exact text."""
     if a.action == "withdraw":
-        rows = []
-    else:
-        text = stdin().decode()
-        if a.action == "correct":
-            text = memory.label(text.strip(), a.kind, projects.active())
-        rows = [{"text": text, "source": a.source, "date": a.date}]
-    if a.action == "save":
-        return memory.remember([{**rows[0], "kind": a.kind}])
-    return memory.change(rows, a.id, a.version, a.reason, a.reconcile)
+        return memory.change([], a.id, a.version, a.reason)
+    row = {"text": stdin().decode(), "source": a.source, "date": a.date, "kind": a.kind}
+    if a.action == "correct":
+        return memory.change([row], a.id, a.version, a.reason)
+    return memory.remember([row])
+
+
+def approve(a):
+    """ID --digest DIGEST, as many times as proposals. A digest never serves for another one."""
+    words = [w for x in a.pairs for w in (x.split("=", 1) if x.startswith("--digest=") else [x])]
+    need(
+        words and len(words) % 3 == 0 and all(w == "--digest" for w in words[1::3]),
+        "Give each proposal with its own digest: ID --digest DIGEST.",
+    )
+    return proposals.approve(list(zip(words[::3], words[2::3])))
 
 
 def attach(a):
@@ -121,8 +130,11 @@ def call(a):
             reads or a.write,
             "This tool does not declare itself read-only. Add --write if your mandate covers it.",
         )
-        if not reads and a.part == "memory":
-            need(not ct.configuration()["read_only"], "Read-only profile.")
+        need(
+            reads or a.part != "memory",
+            "Notes change only with the yes of the person. Propose it with ./savia memory save, "
+            "correct or withdraw.",
+        )
         ok, value = s.call(a.tool, arguments)
     return {"ok": ok, "result_without_authority": value}
 
@@ -154,7 +166,7 @@ def cortex(branch):
         add(
             branch,
             "memory",
-            "Save, find, correct and withdraw knowledge, in Cortex or a dome.",
+            "Propose, approve, find, correct and withdraw knowledge, in Cortex or a dome.",
             aliases=["cortex"],
         )
     )
@@ -190,7 +202,7 @@ def cortex(branch):
     )
     p.add_argument("query", nargs="?")
     limited(p, 5)
-    add(c, "flush", "Deliver what is waiting to be saved.", lambda a: memory.flush())
+    add(c, "flush", "Deliver what was approved and still waits.", lambda a: memory.flush())
     for verb, desc in [("search", "Literal search."), ("find", "Search by relevance.")]:
         p = add(c, verb, desc, lambda a: memory.search(a.query, a.limit, a.action == "find"))
         p.add_argument("query")
@@ -205,9 +217,9 @@ def cortex(branch):
     p.add_argument("--start", type=int, default=0)
     p.add_argument("--length", type=int, default=1200)
     for verb, desc in [
-        ("save", "Add the text from standard input. It is never lost: if needed, it waits."),
-        ("correct", "Replace in one transaction. New text from standard input."),
-        ("withdraw", "Withdraw a note at the version you read."),
+        ("save", "Propose the text from standard input. It is saved when the person approves it."),
+        ("correct", "Propose to replace a note. New text from standard input."),
+        ("withdraw", "Propose to withdraw a note at the version you read."),
     ]:
         p = add(c, verb, desc, note)
         if verb in ("correct", "withdraw"):
@@ -218,18 +230,35 @@ def cortex(branch):
             p.add_argument("--source", required=True)
             p.add_argument("--date", help="UTC instant of observation, ending in Z")
             p.add_argument("--kind", choices=memory.KINDS)
-        if verb != "save":
-            p.add_argument(
-                "--reconcile",
-                action="store_true",
-                help="Recover the same operation after an uncertain result",
-            )
     add(
         c,
         "batch",
-        "Add a JSON list of up to ten notes from standard input.",
+        "Propose each note of a JSON list of up to ten from standard input.",
         lambda a: memory.remember(parse(stdin(262144))),
     )
+    add(
+        c,
+        "pending",
+        "What was proposed and waits for the person, with its exact text and digest.",
+        lambda a: proposals.pending(),
+    )
+    p = add(
+        c,
+        "approve",
+        "Save what the person approved: ID --digest DIGEST, repeated for each proposal. "
+        "In Claude Code it needs the yes that the question left.",
+        approve,
+    )
+    # argparse cannot tie each option to the word before it.
+    p.add_argument("pairs", nargs=argparse.REMAINDER, metavar="ID --digest DIGEST")
+    add(
+        c,
+        "gate",
+        "For the client: note what a question showed and what the person chose.",
+        lambda a: consent.gate(sys.stdin.buffer.read(1 << 24)),
+    )
+    p = add(c, "reject", "Discard proposals and their text.", lambda a: proposals.reject(a.id))
+    p.add_argument("id", nargs="+")
     limited(
         add(
             c,
@@ -255,7 +284,12 @@ def cortex(branch):
         "Recover the Cortex kept by Savia2 from a copy. Sets the current files aside.",
         lambda a: memory.restore(a.file),
     )
-    p.add_argument("file", nargs="?", help="Name of a copy. By default, the latest")
+    p.add_argument(
+        "file",
+        nargs="?",
+        help="Name of a copy. By default, the latest. COPY:returning=ID,ID accepts that those "
+        "notes may come back",
+    )
 
 
 def capabilities(branch):

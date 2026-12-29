@@ -3,9 +3,11 @@
 These checks are the whole coupling. A component may change anything else.
 """
 
-from . import components, open_catalog
+from pathlib import Path
+
+from . import components, copies, open_catalog
 from . import transport as ct
-from .base import Stop, encode, need
+from .base import Stop, encode, need, sha
 
 
 def catalog(repo):
@@ -61,9 +63,17 @@ def cortex(repo):
         need(new["retire"][0]["state"] == "withdrawn", "a withdrawal does not take effect")
         rows, _ = ct.records(cfg, [red, new["observe"][0]["record_id"]])
         need(rows[0]["text"] is None and rows[1]["text"], "a withdrawn note can still be read")
+        # A tool is kept again on purpose when its note is refused for this.
+        back = batch(["The kettle is red."])
+        back["observe"][0]["idempotency_key"] = "again"
+        need(
+            refusal("WITHDRAWN_BEFORE", ct.invoke, cfg, "batch", back),
+            "a withdrawn text is not refused as such",
+        )
         need(not ct.invoke(cfg, "search", {"query": "kettle", "limit": 3})[0]["hits"], "search")
         bundle = ct.invoke(cfg, "export", {})[0]
         need(bundle.get("watermark") and len(bundle["records"]) == 3, "the export is incomplete")
+        copying(cfg, bundle)
         return {"mcp": cfg["mcp"], "tools": tools(lambda: ct.server(cfg))}
 
 
@@ -75,6 +85,58 @@ def reading(cfg, ident):
         need(hits[0]["record_id"] == ident, f"{op} does not find a note")
     found = ct.recall(cfg, [("search", "parsley")], 3)
     need(found["records"][0]["text"], "recall returns no text")
+    # A note that is not there must not pass for a memory that does not answer.
+    need(refusal("NOT_FOUND", ct.records, cfg, [ident + "-none"]), "a missing note is not told")
+    # The start searches up to fifty at a time and says whether something was left out.
+    for query, limit, more in (("The", 1, True), ("parsley", 50, False)):
+        said = ct.invoke(cfg, "search", {"query": query, "limit": limit})[0]
+        need(said.get("truncated") is more, "search does not say whether it left hits out")
+    if not cfg["mcp"]:
+        # Beyond that window the adapter reads the export, which the MCP server does not offer.
+        asked = {"queries": [["search", "The"]], "limit": 1, "whole": 1}
+        whole = ct.invoke(cfg, "recall", asked)[0].get("whole", [])
+        need(ident in [r["record_id"] for r in whole] and len(whole) == 2, "no reading in full")
+
+
+def refusal(code, call, *args):
+    """Whether the call fails with this code. Savia2 decides by it."""
+    try:
+        call(*args)
+    except Stop as e:
+        return code in str(e)
+    return False
+
+
+def copying(cfg, bundle):
+    """What copies.py knows of the files of Cortex, to copy them and to recover from a copy."""
+    db, mirror = Path(ct.paths(cfg)[1]), copies.mirror(cfg)
+    need(mirror.is_file(), "the mirror of the withdrawal ledger is not where it was")
+    text = copies.ledger_text(Path(f"{db}.withdrawn"))
+    for ledger in (copies.ledger_of(text, "test"), *copies.beside(cfg, "test")):
+        same = not ledger.broken and ledger.mark == bundle["watermark"]
+        need(same, "the withdrawal ledger does not give the mark of the export")
+    need(copies.genuine(bundle), "the seal of the export is another")
+    held = {r["id"]: r["text"] and sha(r["text"].encode()) for r in bundle["records"]}
+    need(copies.notes(db, "test") == held, "the database does not hold the notes as before")
+    # An export builds a base elsewhere, with its ledger and the key.
+    apart = {**cfg, "dir": f"{cfg['dir']}/apart"}
+    scope, new = map(Path, ct.paths(apart))
+    new.parent.mkdir(mode=0o700)
+    scope.write_bytes(Path(ct.paths(cfg)[0]).read_bytes())
+    Path(f"{new}.withdrawn").write_text(text, "utf-8")
+    try:
+        ct.restore(apart, copies.dump(bundle), bundle["watermark"])
+    except Stop as e:
+        raise Stop(f"an export cannot recover the notes. {e}") from None
+    need(copies.notes(new, "test") == held, "an export does not recover the notes")
+    with copies.turn(cfg, db):
+        try:
+            ct.invoke(cfg, "status", {})
+        except Stop as e:
+            respected = str(e).startswith("Cortex · RESTORE_IN_PROGRESS")
+        else:
+            respected = False
+    need(respected, "the lock of a recovery is not respected")
 
 
 def batch(texts, retire=()):

@@ -5,12 +5,13 @@ import os
 import shutil
 import subprocess
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-from test_savia import Fresh
+from test_savia import Fresh, must, yes
 
-from s2 import brains, components, contracts, projects, setup, start
+from s2 import brains, components, contracts, kept, projects, proposals, setup, start
 from s2 import catalog as cat
 from s2 import jobs as j
 from s2 import memory as mem
@@ -37,7 +38,7 @@ class Kept(Fresh):
         setup.answer("memory", f"dome:{self.dome}")
 
     def save(self, text, **kw):
-        return mem.remember([{"text": text, "source": "test", **kw}])
+        return yes(mem.remember([{"text": text, "source": "test", **kw}]))
 
     def texts(self, query=None):
         return [n["text"] for n in mem.recall(query)["notes"]]
@@ -54,6 +55,12 @@ class Kept(Fresh):
         self.assertEqual(said[0]["text"], "[shared] [decision] We deploy on Mondays")
         self.assertRaises(Stop, self.save, "x", kind="gossip")
         self.assertEqual(list((home() / mem.OUTBOX).glob("*")), [])
+
+    def test_saying_it_is_not_saving_it(self):
+        mem.remember([{"text": "The parrot sings", "source": "test"}])
+        mem.learn("The parrot failed", " [method:parrot] [failed]", "test")
+        self.cli("memory", "save", "--source", "test", raw=b"A parrot from the terminal")
+        self.assertEqual([t for t in self.texts("parrot") if "parrot" in t], [])
 
     def test_nothing_is_lost_while_the_memory_is_away(self):
         with patch("s2.transport.invoke", side_effect=Stop("away")):
@@ -80,16 +87,29 @@ class Kept(Fresh):
         self.assertEqual(sum("Only once" in t for t in self.texts("once")), 1)
 
     def test_a_refusal_is_kept_aside(self):
+        # The card of a tool, which has no proposal to go back to.
+        file = self.root / "script"
+        file.write_text("#!/bin/sh\necho mine\n")
         with patch("s2.transport.invoke", side_effect=Stop("away")):
-            self.save("Refused later")
+            out = kept.keep("mine", file, "Say mine", shared=True, where=str(self.root))
+        self.assertEqual(out["in_memory"], "waiting")
         with patch("s2.transport.invoke", side_effect=Refused("no")):
             self.assertEqual(mem.flush()["refused"], "no")
         self.assertEqual(len(list((home() / mem.OUTBOX).glob("*.refused"))), 1)
 
+    def test_a_refusal_of_what_was_approved_goes_back_to_pending(self):
+        with patch("s2.transport.invoke", side_effect=Stop("away")):
+            self.save("Refused later")
+        with patch("s2.transport.invoke", side_effect=Refused("no")):
+            self.assertEqual(mem.flush()["refused"], "no")
+        (row,) = proposals.pending()["proposals"]
+        self.assertEqual((row["text"], row["refused"]), ("[shared] Refused later", "no"))
+        self.assertEqual(list((home() / mem.OUTBOX).glob("*")), [])
+
     def test_correct_and_withdraw(self):
         ident = self.save("Water on Mondays")["observe"][0]["record_id"]
         new = [{"text": "[shared] Water on Tuesdays", "source": "test"}]
-        mem.change(new, ident, 1, "New plan")
+        must(mem.change(new, ident, 1, "New plan"))
         self.assertEqual(mem.view(ident)["state"], "withdrawn")
         self.assertEqual(self.texts("water"), ["[shared] Water on Tuesdays"])
         self.assertRaises(Stop, mem.change, [], ident, 1, "Again")
@@ -135,7 +155,7 @@ class Kept(Fresh):
         # Reviewed from elsewhere, the lesson still goes to the memory and project of the task.
         with self.project("beta"):
             out = j.review(ident, digest, "other", ["c1=no date"], "Leaves the date out")
-            self.assertEqual(out["learned"], "saved")
+            self.assertTrue(yes(out["learned"])["verified"])
             past = cat.show("meeting-agreements")["experience"]
             self.assertEqual(past, ["[failed] in another project"])
         with self.project("alpha"):
@@ -152,7 +172,8 @@ class Kept(Fresh):
         self.assertEqual(len(list(other.rglob("*.md"))), 1)
         self.assertTrue(j.show(ident)["valid"])
         j.delegate(ident)
-        j.review(ident, j.deliver(ident, self.dest)["sha256"], "other", ["c1=no"], "No date")
+        digest = j.deliver(ident, self.dest)["sha256"]
+        must(j.review(ident, digest, "other", ["c1=no"], "No date")["learned"])
         self.assertEqual(self.texts(), [])
         self.assertEqual(len(list(other.rglob("*.md"))), 2)
         self.assertRaises(Stop, brains.remove, "client")
@@ -171,7 +192,7 @@ class Dome(Kept):
         ident = "notes/supplier.md"
         self.task(refs=[ident])
         with self.assertRaisesRegex(Stop, "did not write"):
-            mem.change([], ident, 1, "No")
+            must(mem.change([], ident, 1, "No"))
         for bad in ("../x.md", "/etc/passwd", "a/../../x.md"):
             self.assertRaises(Stop, mem.view, bad)
         (self.dome / "out.md").symlink_to(ROOT / "README.md")
@@ -198,7 +219,7 @@ class Cortex(Kept):
         repo = self.root / "engine"
         shutil.copytree(ct.ENGINE, repo)
         self.assertEqual(components.use("cortex", repo=repo)["cortex"]["source"], "path")
-        self.assertEqual(len(list((home() / "backups").rglob("*.json"))), 1)
+        self.assertEqual(len(list((home() / "backups").rglob("engine-*.zip"))), 1)
         store = repo / "src/store.ts"
         store.write_text(store.read_text().replace("withdrawn_at", "gone_at"))
         components.set_policy("follow")
@@ -217,7 +238,7 @@ class Cortex(Kept):
         self.save("Stays")
         gone = self.save("Withdrawn later")["observe"][0]["record_id"]
         self.assertNotIn("backup_failed", start.start())
-        mem.change([], gone, 1, "End")
+        must(mem.change([], gone, 1, "End"))
         self.save("Said after the copy")
         self.damage()
         state = start.start()["memory"]
@@ -239,7 +260,7 @@ class Cortex(Kept):
     def test_one_copy_a_day_and_seven_at_most(self):
         self.save("One")
         for day in range(1, 10):
-            with patch("s2.memory.utc", return_value=f"2027-01-{day:02}T10:00:00+00:00"):
+            with patch("s2.copies.utc", return_value=f"2027-01-{day:02}T10:00:00+00:00"):
                 self.save(f"Day {day}")
                 mem.daily_copies()
                 mem.daily_copies()
@@ -247,7 +268,7 @@ class Cortex(Kept):
         self.assertEqual(len(copies), 7)
         self.assertTrue(copies[0].startswith("daily-2027-01-03"))
         self.damage()
-        with patch("s2.memory.utc", return_value="2027-02-01T10:00:00+00:00"):
+        with patch("s2.copies.utc", return_value="2027-02-01T10:00:00+00:00"):
             self.assertIn("main", mem.daily_copies())
         self.assertEqual(len(list((home() / "backups").rglob("daily-*"))), 7)
 
@@ -262,8 +283,9 @@ class Cortex(Kept):
             return real(cfg, op, args)
 
         with patch("s2.transport.invoke", side_effect=full):
-            self.assertTrue(mem.backup()["file"].endswith(".sqlite"))
-        mem.change([], gone, 1, "End")
+            with zipfile.ZipFile(mem.backup()["file"]) as copy:
+                self.assertIn("cortex.sqlite", copy.namelist())
+        must(mem.change([], gone, 1, "End"))
         self.damage()
         mem.restore()
         self.assertEqual(self.texts(), ["[shared] Stays"])
@@ -281,7 +303,7 @@ class Cortex(Kept):
 
 class Setup(Fresh):
     def test_what_is_said_before_choosing_waits(self):
-        out = mem.remember([{"text": "Early", "source": "test"}])
+        out = yes(mem.remember([{"text": "Early", "source": "test"}]))
         self.assertIn("setup", out["reason"])
         folder = self.root / "dome"
         folder.mkdir()

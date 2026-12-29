@@ -1,18 +1,37 @@
 # Memory: Cortex, a dome or your brain
 
-Everything Savia2 learns goes to the memory you choose, and every session starts by recovering it from there. The local profile only holds configuration, tasks, receipts and what is still waiting to be delivered.
+Savia2 proposes what is worth keeping and you approve it, one fact per note. What you approve goes to the memory you choose, and every session starts by recovering it from there. The local profile only holds configuration, tasks, receipts, and what waits for your yes or to be delivered.
 
 ## What is guaranteed, and what is not
 
 | Moment | What happens | Depends on |
 |---|---|---|
 | A session opens, resumes or is compacted | The notes of the project enter the context | Code: a hook in Claude Code, `./savia start` elsewhere |
-| `memory save` | The note is written to a private outbox, delivered, read back and only then removed from the outbox | Code |
-| The memory is away, blocked or not chosen yet | The note waits, and the next start delivers it with its original date | Code |
-| A task is reviewed, or a method is retired | The outcome is saved | Code |
-| Something important is said in conversation | The model decides to save it | **The model**, following CLAUDE.md |
+| A task is reviewed, or a method is retired | The outcome is proposed | Code |
+| Something important is said in conversation | The model proposes it, and you decide | **The model** to notice it, **you** to save it |
 
-The last row has no mechanical guarantee: a program cannot know what deserved to be kept. After each compaction, Savia2 reminds the model to save what is missing.
+### From saying it to saving it
+
+| Step | What happens | Depends on |
+|---|---|---|
+| 1. Something is decided, corrected or learned | The model notices that it is worth keeping | **The model**, following CLAUDE.md. A program cannot know what deserved it. After each compaction, Savia2 reminds it to look for what is missing |
+| 2. `memory save`, `correct` or `withdraw` | A proposal is left in the private profile, with its exact text and a digest. No memory changes | Code |
+| 3. The question | You see the exact text and choose ✓ save, ✎ change or ✗ do not save. Up to four proposals at a time | **The model** to ask, at a moment that does not cut your work. In Claude Code, a hook stops a question about a proposal that shows another text, or part of it |
+| 4. Your answer | In Claude Code, a hook notes which option you chose. Cancelling, another option or your own words are not a yes | Code in Claude Code. Elsewhere, **the word of the assistant** |
+| 5. `memory approve ID --digest DIGEST` | It is refused if the proposal has changed since. In Claude Code, also without your yes, which serves once | Code |
+| 6. Delivery | The note waits in a private outbox, is delivered, read back and only then removed | Code |
+| The memory is away, blocked or not chosen yet | What you approved waits, and the next start delivers it with its original date | Code |
+| You do not answer | The proposal goes on waiting. `memory pending` lists it | Code |
+
+**How far the check goes.** It covers the text, and what a correction or a withdrawal replaces. The rest of the proposal, such as its source or its reason, is in `memory pending`; if it changes after the question, the yes no longer counts. The first line of each question and the words after each mark are the model's: read them.
+
+The check prevents mistakes, not malice. An assistant that can run commands as you can get around it, for instance by hiding from Savia2 that it runs in Claude Code, or by writing in the profile or in the memory. To prevent that, run it as another user or without access to those folders.
+
+**Where nobody checks it.** In a client without the hook, `memory approve` works, and both its output and the source of the note say `yes declared by the assistant`. The same is written if you approve from your own terminal, because Savia2 cannot tell who is typing. A withdrawal leaves no note, so only the output says it. The same goes for a note that an earlier version sent without learning whether it arrived. A note approved again in another client is still the same note: it keeps the source it was saved with, and if you withdrew it, it does not come back. The exception is a folder of Markdown: there, a text you withdrew can be saved again with a new yes if it comes from another source, or by correcting a note.
+
+**If the question cannot be asked.** Claude Code does not show questions of more than about 2,000 characters. Split the text into facts, or approve it from your own terminal. The same goes for a session of Claude Code that does not load the hooks of this project.
+
+The card of a tool is the one exception: `tool keep` already showed its script, and `tool drop` withdraws it.
 
 ## Choose a memory
 
@@ -53,7 +72,7 @@ The active project is the one that holds the current folder, or the one you name
 
 - If scope and database are not called `scope.json` and `cortex.sqlite`, or live apart, use `--scope` and `--database`.
 - `--keys PATH` is the Cortex state folder that holds the withdrawal key. `CORTEX_STATE_DIR` is also respected. Otherwise Savia2 uses the XDG folder of Savia Cortex, or that of a space it created. Do not point to an empty folder if there are withdrawals.
-- `--read-only` blocks writes. What you save meanwhile waits in the outbox.
+- `--read-only` blocks writes. What you approve meanwhile waits in the outbox. A correction or a withdrawal cannot be proposed.
 - The engine is chosen apart, for every Cortex: see [Evolution](EVOLUTION.md). Before a new one opens your databases, Savia2 exports them with the previous one.
 
 ## Write with judgement
@@ -62,25 +81,33 @@ A note holds one claim that can be corrected on its own, the minimum sufficient 
 
 | Operation | Contract |
 |---|---|
-| `recall [TEXT]` | Without text, the decisions, preferences and lessons of the project, and its latest notes. With text, what matches it; if nothing does, `matched` is false and you get the former. About 1,600 characters |
-| `save --source REF [--kind KIND] [--date UTC]` | UTF-8 text from standard input, up to 65,536 bytes. Kinds: decision, lesson, preference, fact, hypothesis |
-| `batch` | JSON list of up to ten notes with `text`, `source` and optional `date` and `kind` |
+| `recall [TEXT]` | Without text, the oldest and the newest notes of each class, with how many there are and how many are left out. `recall '[CLASS]'` lists one class. Over fifty notes of a class in Cortex, the figure says "at least". With text, what matches it; if nothing does, `matched` is false and you get the former. About 1,600 characters |
+| `save --source REF [--kind KIND] [--date UTC]` | Propose a note. UTF-8 text from standard input, up to 65,536 bytes. Kinds: decision, lesson, preference, fact, hypothesis |
+| `batch` | Propose each note of a JSON list of up to ten notes with `text`, `source` and optional `date` and `kind` |
 | `search TEXT`, `find TEXT` | Literal and by relevance. References only, up to five. No results does not prove absence |
 | `read ID` | Up to 1,200 characters. Use `--start N --length N` for up to 5,000 per call |
-| `correct ID --version N --reason TEXT --source REF` | A new note and the withdrawal of the earlier one |
-| `withdraw ID --version N --reason TEXT` | Checked withdrawal. There is no way to force a version |
+| `correct ID --version N --reason TEXT --source REF` | Propose a new note and the withdrawal of the earlier one |
+| `withdraw ID --version N --reason TEXT` | Propose a checked withdrawal. There is no way to force a version |
+| `pending` | What waits for you, with its exact text and its digest |
+| `approve ID --digest DIGEST [ID --digest DIGEST …]` | Save it. All of them, or none if one lacks its digest or its yes |
+| `reject ID` | Delete the proposal and its text |
 | `impact ID`, `maintenance` | Tasks to review, unconfirmed operations and what is waiting |
-| `flush` | Deliver now what is waiting |
+| `flush` | Deliver now what was approved and still waits |
 | `backup`, `restore [COPY]` | Make a copy now, or recover one. By default, the latest |
 
 Use short, opaque values for source and reason: they can appear in the process list. The AI client may keep commands, output and conversations, so do not show the model what must stay local.
 
 ## If something goes wrong
 
-- **`queued`**: the note is safe in the private profile. The reason says what to fix, and the next start delivers it.
-- **A `.refused` file in `outbox`**: the memory said no, for instance because that text had been withdrawn. It is kept for you to decide. Do not reword a text to dodge a withdrawal.
-- **`correct` or `withdraw` with an unknown result**: repeat the **same** request, with `--reconcile`.
-- **The database is damaged**: `./savia memory restore` recovers the latest copy. The current files are set aside, what you withdrew after the copy stays withdrawn, and the answer says how many operations came later. Only for the Cortex that Savia2 keeps; one of your own has its own procedure.
+- **`queued`**: what you approved is safe in the private profile. The reason says what to fix, and the next start delivers it.
+- **`refused` in a proposal**: you approved it and the memory said no, for instance because that text had been withdrawn. It waits for you to decide. The card of a tool stays in `outbox` as a `.refused` file. Do not reword a text to dodge a withdrawal.
+- **A `correct` or `withdraw` you approved, with an unknown result**: it waits, and the next start recovers the same operation. If the note changed meanwhile it is refused, and returns to `pending` with the reason: propose it again.
+- **`approve` says that you have not said yes**: ask again. A yes serves once, for the text it was given to.
+- **`awaiting_decision` at the start**: how many proposals wait for you, and how many refused or damaged notes there are in the `outbox`.
+- **The database is busy**: repeat the request. Nothing needs recovering.
+- **The database is damaged**: `./savia memory restore` recovers the latest copy. What was saved after that copy is lost. The current files are set aside, what you withdrew after the copy stays withdrawn, and the answer says how many operations came later. Only for the Cortex that Savia2 keeps; one of your own has its own procedure. A missing key or withdrawal ledger is not damage: put the file back. If the key changed, add the other key's line to `withdrawal.key` and keep the lines it has.
+- **Recovering stops because withdrawals are missing**: the ledger went back to an earlier day and no copy holds them. Put the current `cortex.sqlite.withdrawn` back and repeat it. If you accept that those notes may come back, the message gives the command that names them, `./savia memory restore COPY:returning=ID,ID`.
+- **`backup_failed` says that the memory went back to an earlier day**: its folder was put back from another day. No daily copy is made and none is deleted until you run `./savia memory restore`.
 - **The setup reopens at the memory step**: the database, its identity or the dome is not where it was. Recover it, or connect it at its new path. Savia2 never creates an empty one in its place.
 
 Verification compares text, provenance, moment and version. It does not certify that the content is true. A withdrawal does not purge clients, transcripts, old backups or assignments already handed out.
@@ -91,7 +118,13 @@ It is in `~/.local/state/savia2/main`, or in `$SAVIA2_HOME`, with 700 permission
 
 **Copies.** Once a day, the first session copies the Cortex that Savia2 keeps, if it has changed, and holds the last seven in `backups`. It also makes one before changing the engine. They stay on the same disk and are not encrypted, and **a note you withdraw remains in earlier copies for up to seven copies**. Delete them if it must not. For a disk that fails, take copies elsewhere.
 
-`./savia memory backup` makes one at any time, in the native format of Cortex and with its seal checked. Over the limit of that format, 4,096 notes or 8 MiB, it copies the database file. To recover it on another computer you also need the current journal `<database>.withdrawn`, its mirror and the withdrawal key: follow [Cortex's recovery procedure](https://github.com/gonzalezpazmonica/savia-cortex) against a trial destination. A dome is backed up with its own tools.
+`./savia memory backup` makes one at any time: a `.zip` with `export.json`, in the native format of Cortex, `withdrawn.jsonl`, the withdrawal ledger, and `copy.json`, its mark. Over the limit of that format, 4,096 notes or 8 MiB, it holds the database file, `cortex.sqlite`. It does not hold the withdrawal key: the answer says where it is, and you should keep it apart. To recover a copy on another computer you need that key: follow [Cortex's recovery procedure](https://github.com/gonzalezpazmonica/savia-cortex) against a trial destination, with `withdrawn.jsonl` as its `<database>.withdrawn`. Copies made by earlier versions are still recovered. A dome is backed up with its own tools.
+
+## Coming from 0.6
+
+Your profile and your memory serve as they are. What 0.6 had left waiting was never shown to you, so it becomes proposals: `./savia memory pending`.
+
+To go back to 0.6, first settle what is pending and run `./savia memory flush`, because 0.6 does not read proposals. It does not recover `.zip` copies either: take `export.json` out of the copy and give it the name `manual-DATE.json` in the same folder.
 
 ## Coming from 0.2
 

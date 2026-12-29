@@ -5,17 +5,38 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
+from s2 import brains, consent, proposals, start
 from s2 import catalog as cat
 from s2 import jobs as j
 from s2 import memory as mem
-from s2 import start
 from s2 import transport as ct
-from s2.base import ROOT, Stop, encode, home, parse, read, save
+from s2.base import ROOT, Stop, encode, home, parse, save
 from tools.compare import compare
 from tools.pulse import pulse
+
+
+def yes(done):
+    """The person approves what was just proposed. What the memory answered, all together."""
+    rows = proposals.approve([(r["id"], r["digest"]) for r in done["proposals"]])["approved"]
+    out = {k: v for r in rows for k, v in r.items()}
+    out.update({k: [x for r in rows for x in r.get(k, [])] for k in ("observe", "retire")})
+    return {**out, "verified": all(r["verified"] for r in rows)}
+
+
+def must(done):
+    """The same, for what has to be saved now."""
+    out = yes(done)
+    if not out["verified"]:
+        raise Stop(out["reason"])
+    return out
+
+
+def saved(notes):
+    return must(mem.remember(notes))
 
 
 class Fresh(unittest.TestCase):
@@ -29,6 +50,8 @@ class Fresh(unittest.TestCase):
                 "SAVIA2_HOME": str(self.root / "state"),
                 "CORTEX_STATE_DIR": "",
                 "SAVIA2_PROJECT": "",
+                # The tests may run inside Claude Code. Those about its hook say so.
+                "CLAUDECODE": "",
                 "HOME": str(self.root),
             },
         )
@@ -213,7 +236,7 @@ class Delegation(Fresh):
         with patch("s2.transport.shutil.which", return_value=None):
             self.assertIsNone(start.probe())
             self.assertEqual(start.demo()["view"], "basic")
-            self.assertRaises(Stop, mem.change, [{"text": "a", "source": "b"}])
+            self.assertRaises(Stop, saved, [{"text": "a", "source": "b"}])
 
 
 @unittest.skipUnless(start.probe(), "Node.js 22.16+ with SQLite FTS5 is needed")
@@ -226,55 +249,70 @@ class Cortex(Fresh):
         }
     ]
 
+    def saved(self, notes):
+        brains.put("main", {"kind": "own"}, True)
+        return saved(notes)
+
     def test_add_repeat_and_search(self):
-        r = mem.change(self.note)
+        r = self.saved(self.note)
         key = r["observe"][0]["record_id"]
-        self.assertEqual(mem.change(self.note)["observe"], r["observe"])
+        self.assertEqual(self.saved(self.note)["observe"], r["observe"])
         self.assertEqual(mem.search("workshop")["references"][0]["record_id"], key)
         self.assertNotIn("Tuesday", str(mem.search("workshop", rank=True)))
-        self.assertEqual(mem.view(key, 4, 8)["untrusted_text"], "workshop")
+        self.assertEqual(mem.view(key, len("[shared] The "), 8)["untrusted_text"], "workshop")
         self.assertNotIn(self.note[0]["text"], str(mem.history()))
 
     def test_replacement_and_dependencies(self):
-        key = mem.change(self.note)["observe"][0]["record_id"]
+        key = self.saved(self.note)["observe"][0]["record_id"]
         ident = self.task(refs=[key])
         self.assertEqual(j.impact(key)["revalidate"][0]["task"], ident)
         new = [{"text": "The workshop is on Friday.", "source": "minutes:2"}]
         self.assertRaises(Stop, mem.change, new, key, 4, "changed version")
         self.assertFalse(mem.search("friday")["references"])
-        changed = mem.change(new, key, 1, "Change")
+        done = mem.change(new, key, 1, "Change")
+        (asked,) = done["proposals"]
+        # As it is delivered here, where no hook checks the yes.
+        entry = consent.declared(proposals.find(asked["id"]))
+        entry["approved"] = mem.fingerprint(entry)
+        changed = must(done)
         self.assertTrue(changed["verified"])
         self.assertIn(ident, j.maintenance()["review"])
         self.assertEqual(mem.view(key)["state"], "withdrawn")
         self.assertFalse(j.show(ident)["valid"])
         self.assertRaises(Stop, j.delegate, ident)
-        self.assertRaises(Stop, mem.change, self.note)
-        self.assertEqual(mem.change(new, key, 1, "Change")["observe"], changed["observe"])
+        self.assertRaises(Stop, self.saved, self.note)
+        self.assertEqual(mem.deliver(entry)["observe"], changed["observe"])
 
     def test_no_resurrection_or_partial_batch(self):
-        key = mem.change(self.note)["observe"][0]["record_id"]
-        mem.change([], key, 1, "Expiry")
+        key = self.saved(self.note)["observe"][0]["record_id"]
+        must(mem.change([], key, 1, "Expiry"))
+        again = {**self.note[0], "source": "minutes:3"}
         with self.assertRaisesRegex(Stop, "WITHDRAWN_BEFORE"):
-            mem.change([{"text": "indivisible trial", "source": "minutes:2"}, self.note[0]])
-        self.assertEqual(mem.search("indivisible")["references"], [])
+            self.saved([{"text": "divisible trial", "source": "minutes:2"}, again])
+        # One note, one yes: what was withdrawn does not drag the other down.
+        self.assertEqual(len(mem.search("divisible")["references"]), 1)
         self.assertEqual(mem.search("tuesday")["references"], [])
+
+    def exported(self, copy):
+        with zipfile.ZipFile(copy) as z:
+            return z.read("export.json")
 
     def test_batch_and_sealed_backup(self):
         self.cli("memory", "init")
         received = self.cli("memory", "batch", raw=(ROOT / "examples/batch.json").read_bytes())
-        self.assertEqual(len(received["observe"]), 2)
+        self.assertEqual(len(must(received)["observe"]), 2)
         meta = mem.backup()
         p = Path(meta["file"])
         self.assertEqual(meta["records"], 2)
         self.assertEqual(p.stat().st_mode & 0o777, 0o600)
-        self.assertEqual(read(p)["sha256"], meta["seal"])
+        self.assertEqual(parse(self.exported(p))["sha256"], meta["seal"])
         self.assertEqual(home().stat().st_mode & 0o777, 0o700)
 
     def test_restore_old_backup_keeps_withdrawals(self):
         items = self.note + [{"text": "The stable agreement stands.", "source": "trial:b"}]
-        key = mem.change(items)["observe"][0]["record_id"]
+        key = self.saved(items)["observe"][0]["record_id"]
         old = mem.backup()
-        mem.change([], key, 1, "No longer valid")
+        must(mem.change([], key, 1, "No longer valid"))
         latest = mem.backup()
         cfg = ct.configuration()
         scope, db = ct.paths(cfg)
@@ -285,7 +323,7 @@ class Cortex(Fresh):
         env["CORTEX_WITHDRAWAL_WATERMARK"] = latest["watermark"]
         proc = subprocess.run(
             ct.node() + [str(ct.ENGINE / "src/cli.ts"), "restore", scope, str(target)],
-            input=Path(old["file"]).read_bytes(),
+            input=self.exported(old["file"]),
             env=env,
             capture_output=True,
             timeout=18,
@@ -299,7 +337,7 @@ class Cortex(Fresh):
         ct.init(ct.configuration())
         d = home() / "cortex"
         ct.attach("main", "cortex", True, True, directory=d)
-        self.assertRaises(Stop, mem.change, self.note)
+        self.assertRaises(Stop, saved, self.note)
         self.assertRaises(Stop, mem.backup)
         save(d / "scope.json", {"principal": "other", "namespace": "personal"})
         self.assertRaises(Stop, ct.configuration)
@@ -332,12 +370,12 @@ class Cortex(Fresh):
                 raise subprocess.TimeoutExpired("batch", 0.1)
             return r
 
+        brains.put("main", {"kind": "own"}, True)
         with patch("s2.transport.invoke", side_effect=uncertain):
-            self.assertRaises(subprocess.TimeoutExpired, mem.change, self.note)
-        self.assertRaises(Stop, mem.change, self.note)
+            self.assertTrue(yes(mem.remember(self.note))["queued"])
         self.assertEqual(j.maintenance()["unconfirmed"], 1)
-        r = mem.change(self.note, reconcile=True)
-        self.assertTrue(r["observe"][0]["replayed"])
+        self.assertEqual(mem.flush()["delivered"], 1)
+        self.assertTrue(mem.history()[0]["receipt"]["observe"][0]["replayed"])
         self.assertEqual(len(mem.search("tuesday")["references"]), 1)
 
     def test_bad_input_does_not_leak_text(self):
@@ -348,6 +386,13 @@ class Cortex(Fresh):
 
     def test_isolated_demo(self):
         self.assertFalse(start.demo()["real_data_used"])
+        self.assertFalse(home().exists())
+
+    def test_the_demo_ends_inside_claude_code_and_leaves_its_check_on(self):
+        with patch.dict(os.environ, {"CLAUDECODE": "1"}):
+            self.assertIn("without_a_yes", self.cli("demo"))
+            start.demo()
+            self.assertTrue(consent.watched())
         self.assertFalse(home().exists())
 
 
