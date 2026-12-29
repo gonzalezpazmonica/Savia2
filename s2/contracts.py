@@ -61,6 +61,13 @@ def cortex(repo):
         need(new["retire"][0]["state"] == "withdrawn", "a withdrawal does not take effect")
         rows, _ = ct.records(cfg, [red, new["observe"][0]["record_id"]])
         need(rows[0]["text"] is None and rows[1]["text"], "a withdrawn note can still be read")
+        # A tool is kept again on purpose when its note is refused for this.
+        back = batch(["The kettle is red."])
+        back["observe"][0]["idempotency_key"] = "again"
+        need(
+            refusal("WITHDRAWN_BEFORE", ct.invoke, cfg, "batch", back),
+            "a withdrawn text is not refused as such",
+        )
         need(not ct.invoke(cfg, "search", {"query": "kettle", "limit": 3})[0]["hits"], "search")
         bundle = ct.invoke(cfg, "export", {})[0]
         need(bundle.get("watermark") and len(bundle["records"]) == 3, "the export is incomplete")
@@ -75,6 +82,17 @@ def reading(cfg, ident):
         need(hits[0]["record_id"] == ident, f"{op} does not find a note")
     found = ct.recall(cfg, [("search", "parsley")], 3)
     need(found["records"][0]["text"], "recall returns no text")
+    # A note that is not there must not pass for a memory that does not answer.
+    need(refusal("NOT_FOUND", ct.records, cfg, [ident + "-none"]), "a missing note is not told")
+
+
+def refusal(code, call, *args):
+    """Whether the call fails with this code. Savia2 decides by it."""
+    try:
+        call(*args)
+    except Stop as e:
+        return code in str(e)
+    return False
 
 
 def batch(texts, retire=()):

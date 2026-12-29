@@ -11,24 +11,29 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from s2 import components, contracts
+from s2 import components, contracts, proposals
 from s2 import memory as m
 from s2 import transport as ct
 from s2.base import Stop, home, need
 
 
+def yes(done):
+    (row,) = done["proposals"]
+    return proposals.approve([(row["id"], row["digest"])])["approved"][0]
+
+
 def cycle(word):
-    first = m.remember([{"text": f"The {word} is on Monday", "source": "trial:a"}])
+    first = yes(m.remember([{"text": f"The {word} is on Monday", "source": "trial:a"}]))
     need(first["verified"], "A note was not saved.")
     ident = first["observe"][0]["record_id"]
     for rank in (True, False):
         need(m.search(word, rank=rank)["references"], "Search failed.")
     new = [{"text": f"The {word} is on Tuesday", "source": "trial:b"}]
-    second = m.change(new, ident, 1, "New minutes")["observe"][0]["record_id"]
+    second = yes(m.change(new, ident, 1, "New minutes"))["observe"][0]["record_id"]
     need(m.view(ident)["state"] == "withdrawn", "The earlier note is still served.")
     need("Tuesday" in m.view(second)["untrusted_text"], "Reading failed.")
     need(m.recall(word)["notes"][0]["text"].endswith("Tuesday"), "Recall failed.")
-    m.change([], second, 1, "End of the trial")
+    yes(m.change([], second, 1, "End of the trial"))
     need(not m.search("Tuesday")["references"], "Search still returns the note.")
 
 

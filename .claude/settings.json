@@ -89,6 +89,16 @@
             "timeout": 15
           }
         ]
+      },
+      {
+        "matcher": "AskUserQuestion",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/savia memory gate",
+            "timeout": 15
+          }
+        ]
       }
     ],
     "PreToolUse": [
@@ -98,6 +108,16 @@
           {
             "type": "command",
             "command": "\"$CLAUDE_PROJECT_DIR\"/savia task gate",
+            "timeout": 15
+          }
+        ]
+      },
+      {
+        "matcher": "AskUserQuestion",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/savia memory gate",
             "timeout": 15
           }
         ]

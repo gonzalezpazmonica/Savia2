@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from test_memory import needs_node
 from test_open_catalog import Clone, card
-from test_savia import Fresh
+from test_savia import Fresh, must, saved
 
 from s2 import brief, kept, projects, setup, start, ways
 from s2 import jobs as j
@@ -117,10 +117,10 @@ class Kept(Bench):
         card.update(changes=False, sample=[])
         for text in (json.dumps(card), "{", "[]", ""):
             note = {"text": f"[project:shop] [tool:bad] x\n{text}", "source": "t"}
-            mem.remember([note])
+            saved([note])
             self.assertRaises((Stop, ValueError, IndexError), kept.recover, "bad")
             for row in kept.notes("shop", "bad"):
-                mem.change([], row["record_id"], row["version"], "test")
+                must(mem.change([], row["record_id"], row["version"], "test"))
 
     def test_secrets_stay_out_and_arguments_are_not_commands(self):
         self.keep('#!/bin/sh\nenv | grep -c hush\necho "$1"\n', "look", "Look", sample=["a"])
@@ -164,7 +164,7 @@ class Kept(Bench):
 
     def test_scripts_do_not_hide_notes_at_the_start(self):
         self.keep()
-        mem.remember([{"text": "We use euros", "source": "t"}])
+        saved([{"text": "We use euros", "source": "t"}])
         self.assertEqual(
             [n["text"] for n in mem.recall()["notes"]], ["[project:shop] We use euros"]
         )

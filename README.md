@@ -64,7 +64,7 @@ flowchart LR
   C -.->|new editions, rehearsed| S
 ```
 
-Every session starts by recovering what the memory knows about the project. Each review leaves its outcome there, and it returns the next time that method is considered. If the memory is not available, what you save waits and is delivered later.
+Every session starts by recovering what the memory knows about the project. Each review proposes its outcome, and once you approve it, it returns the next time that method is considered. If the memory is not available, what you approve waits and is delivered later.
 
 Memory and methods evolve in their own repositories. Savia2 rehearses each new edition with synthetic data and adopts it if it still does what is needed, so [it gains their improvements without a change of its own](docs/EVOLUTION.md).
 

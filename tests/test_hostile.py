@@ -13,9 +13,9 @@ from unittest.mock import patch
 
 from test_memory import needs_node
 from test_open_catalog import Clone
-from test_savia import Fresh
+from test_savia import Fresh, saved, yes
 
-from s2 import brains, components, dome, mcp, setup, start
+from s2 import brains, components, dome, mcp, proposals, setup, start
 from s2 import catalog as cat
 from s2 import jobs as j
 from s2 import memory as mem
@@ -84,7 +84,7 @@ class Servers(Fresh):
         for mode in "silent endless deaf array null list paths odd deep".split():
             with self.subTest(mode), patch.object(mcp, "PATIENCE", 1):
                 self.connect(mode)
-                out = mem.remember([{"text": "x" * 60000 + mode, "source": "test"}])
+                out = yes(mem.remember([{"text": "x" * 60000 + mode, "source": "test"}]))
                 self.assertTrue(out["queued"])
                 began = time.monotonic()
                 self.assertIn(start.start()["memory"]["state"], ("available", "blocked"))
@@ -107,7 +107,13 @@ class Damage(Fresh):
         out = start.start()
         self.assertIn(out["memory"]["state"], ("available", "blocked"))
         start.doctor()
-        note = mem.remember([{"text": "Kept whatever happens", "source": "test"}])
+        done = mem.remember([{"text": "Kept whatever happens", "source": "test"}])
+        (row,) = done["proposals"]
+        if "blocked" in row:
+            # Its project cannot be read, so its text is not final. It waits without a digest.
+            self.assertIn(row["id"], [r["id"] for r in proposals.waiting()])
+            return
+        note = yes(done)
         self.assertTrue(note["verified"] or note["queued"])
 
     def test_configuration(self):
@@ -139,7 +145,7 @@ class Damage(Fresh):
         (self.root / "dome").mkdir()
         setup.answer("memory", f"dome:{self.root / 'dome'}")
         with patch("s2.transport.invoke", side_effect=Stop("away")):
-            mem.remember([{"text": "Good", "source": "test"}])
+            yes(mem.remember([{"text": "Good", "source": "test"}]))
         save(home() / mem.OUTBOX / "0.json", 7)
         self.assertEqual(mem.flush()["delivered"], 1)
         self.assertEqual(len(list((home() / mem.OUTBOX).glob("*.damaged"))), 1)
@@ -155,9 +161,10 @@ class Damage(Fresh):
         table = (home() / "projects.json").read_bytes()
         (home() / "projects.json").write_bytes(b"{")
         with patch("os.getcwd", return_value=str(repo)):
-            self.assertTrue(mem.remember([{"text": "Of alpha", "source": "test"}])["queued"])
+            (row,) = mem.remember([{"text": "Of alpha", "source": "test"}])["proposals"]
+            self.assertNotIn("digest", row)
         (home() / "projects.json").write_bytes(table)
-        mem.flush()
+        yes(proposals.pending())
         self.assertEqual(mem.recall()["notes"], [])
         with patch.dict(os.environ, {"SAVIA2_PROJECT": "alpha"}):
             self.assertIn("[project:alpha]", mem.recall("alpha")["notes"][0]["text"])
@@ -165,13 +172,13 @@ class Damage(Fresh):
     @needs_node
     def test_scope_and_key_of_cortex(self):
         setup.answer("memory", "own")
-        mem.remember([{"text": "Before", "source": "test"}])
+        saved([{"text": "Before", "source": "test"}])
         cfg = ct.configuration()
         key = home() / "receipts" / mem.space(cfg) / "key.json"
         for path in (Path(ct.paths(cfg)[0]), key):
             for bad in self.BAD:
                 path.write_bytes(bad)
-                out = mem.remember([{"text": f"After {path.name} {bad}", "source": "test"}])
+                out = saved([{"text": f"After {path.name} {bad}", "source": "test"}])
                 self.assertTrue(out["verified"], out)
         self.assertTrue(mem.recall("before")["notes"])
 
@@ -180,7 +187,7 @@ class Damage(Fresh):
         odd = self.root / "a?b#c%20d"
         with patch.dict(os.environ, {"SAVIA2_HOME": str(odd)}):
             setup.answer("memory", "own")
-            mem.remember([{"text": "Inside", "source": "test"}])
+            saved([{"text": "Inside", "source": "test"}])
             out = mem.raw_copy(ct.configuration(), odd / "copy.sqlite")
         self.assertEqual(out["records"], 1)
 

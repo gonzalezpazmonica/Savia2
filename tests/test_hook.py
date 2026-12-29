@@ -151,6 +151,8 @@ class Rules(unittest.TestCase):
         self.assertFalse(any("lease" in rule for rule in deny))
         self.assertIn("brief --hook", json.dumps(data["hooks"]["PostToolUse"]))
         self.assertNotIn("Agent", deny)
+        for event in ("PreToolUse", "PostToolUse"):
+            self.assertIn("memory gate", json.dumps(data["hooks"][event]))
 
 
 if __name__ == "__main__":
