@@ -104,6 +104,11 @@ def fields(repo):
                 need([r["record_id"] for r in hits] == [ripe], "a project cannot be asked for")
             # A withdrawn text stays withdrawn whatever it is now said to belong to.
             ct.invoke(cfg, "batch", batch([], [(ripe, 1)]))
+            # And it can be asked about, to know it also under the labels it once had.
+            asked = {"queries": [], "limit": 1}
+            asked["withdrawn"] = ["The fig is ripe.", "The fig is sour."]
+            held = ct.invoke(cfg, "recall", asked)[0]["withdrawn"]
+            need(held == [True, False], "what was withdrawn cannot be asked for")
             back = batch(["The fig is ripe."])
             back["observe"][0].update(kind="lesson", project="two", idempotency_key="again")
             need(

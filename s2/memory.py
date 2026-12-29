@@ -37,6 +37,7 @@ from .copies import raw_copy as raw_copy
 from .copies import restore as restore
 from .copies import safety_copies as safety_copies
 from .recall import LABEL as LABEL
+from .recall import WINDOW, bare, owner
 from .recall import experience as experience
 from .recall import foreign as foreign
 from .recall import get as get
@@ -288,6 +289,8 @@ def send(cfg, path, prev, body, withdrawn):
     until what waits to say it again is set aside, `stopping` says when: cut, asking again ends it.
     """
     try:
+        if takes_fields(cfg) and any(held(cfg, item) for item in body["observe"]):
+            ct.fail("WITHDRAWN_BEFORE")
         result, w = ct.invoke(cfg, "batch", body)
     except Refused:
         if withdrawn and prev.get("tool"):
@@ -372,6 +375,34 @@ def history(limit=10):
 
 
 KINDS = ("decision", "lesson", "preference", "fact", "hypothesis")
+
+
+STACKED = re.compile(rf"\s*\[(?:shared|project:(?P<project>[^\]]*)|{'|'.join(KINDS)})\]\s*")
+
+
+def held(cfg, item):
+    """Whether this phrase was withdrawn under a label. The memory knows a withdrawn text word for
+    word, so it is asked for every form that the phrase can have had.
+    """
+    where, body = {item.get("project"), *projects.table()}, item["text"]
+    while found := STACKED.match(body):
+        where.add(found["project"])
+        body = body[found.end() :]
+    if not body:
+        return False
+    marks = ["[shared] ", *sorted(f"[project:{p}] " for p in where if p), ""]
+    kinds = ["", *(f"[{k}] " for k in KINDS)]
+    asked = {"queries": [], "limit": 1}
+    asked["withdrawn"] = [mark + kind + body for mark in marks for kind in kinds]
+    if not any(ct.invoke(cfg, "recall", asked)[0]["withdrawn"]):
+        return False
+    # A label that moved to the fields leaves its old form withdrawn, while the note is there.
+    project = item.get("project") or owner(item["text"])
+    rows = ct.recall(cfg, [("search", body.splitlines()[0][:200])], WINDOW)["records"]
+    return not any(
+        r["text"] and bare(r["text"]) == body and owner(r["text"], r.get("project")) == project
+        for r in rows
+    )
 
 
 OUTBOX = "outbox"

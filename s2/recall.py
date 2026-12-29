@@ -136,6 +136,11 @@ OLDER = (
 OLDEST = "The oldest may be missing. "
 
 
+UNASKED = (
+    "This Cortex was rehearsed before fields. To use them if it has them: "
+    "./savia component use cortex --repo {}"
+)
+
 # What a lesson says rests on what was withdrawn, so it is not repeated.
 LOST = "A review lesson lost its source: its task used a withdrawn note."
 
@@ -211,6 +216,7 @@ def field_notes(cfg, project):
     rows, kept, old, elsewhere = {k: {} for k in CLASSES}, set(), 0, False
     # The same note with its label and without it is shown once, in its new form.
     newest = sorted(said["records"], key=age, reverse=True)
+    whole = long_texts(cfg, newest)
     for row in sorted(newest, key=lambda r: movable(r)):
         text = row["text"]
         if not text or TOOL_CARD.match(text):
@@ -221,7 +227,8 @@ def field_notes(cfg, project):
             continue
         old += movable(row)
         body = bare(text)
-        same = (where, length(row) - len(text) + len(body), body[: SHOWN - 100])
+        full = bare(whole.get(row["record_id"], text))
+        same = (where, length(row) - len(text) + len(body), full)
         if same not in kept:
             kept.add(same)
             rows[note_class(row)][row["record_id"]] = row
@@ -229,6 +236,29 @@ def field_notes(cfg, project):
     counted = {ident for found in rows.values() for ident in found}
     partial = set(CLASSES) if said.get("dropped") else set()
     return ordered, counted, partial, None, elsewhere, capacity_warnings(said, None), old
+
+
+def long_texts(cfg, rows):
+    """The whole text of the cut notes that start alike: only it tells whether they are one."""
+    alike = {}
+    for row in rows:
+        if row["text"]:
+            body = bare(row["text"])
+            key = (length(row) - len(row["text"]) + len(body), body[: SHOWN - 100])
+            alike.setdefault(key, []).append(row)
+    cut = [
+        r["record_id"]
+        for found in alike.values()
+        if len(found) > 1
+        for r in found
+        if length(r) > len(r["text"])
+    ]
+    # Fifty at a time: each may take up to 64 KB of the answer.
+    return {
+        r["record_id"]: r["text"]
+        for i in range(0, len(cut), 50)
+        for r in ct.records(cfg, cut[i : i + 50])[0]
+    }
 
 
 def capacity_warnings(said, failed):
@@ -249,6 +279,9 @@ def known_notes(cfg, project):
     """
     if takes_fields(cfg):
         return field_notes(cfg, project)
+    # Adopted before editions were asked whether they have fields.
+    entry = components.state()["in_use"].get("cortex") if cfg["kind"] != "dome" else None
+    unasked = bool(entry) and "fields" not in entry and cfg["repo"] == entry["path"]
     tags = [f"[project:{project}]"] * bool(project) + ["[shared]"]
     kinds = CLASSES[:-1]
     asked = [(t, k) for t in tags for k in (*kinds, None)]
@@ -287,6 +320,8 @@ def known_notes(cfg, project):
     ordered = {k: sorted(v.values(), key=age, reverse=True) for k, v in rows.items()}
     full = None if whole is None else {k: len(v) for k, v in further.items()}
     warnings = capacity_warnings({"capacity": capacity}, failed)
+    if unasked:
+        warnings.append(UNASKED.format(cfg["repo"]))
     return ordered, counted, partial, full, elsewhere, warnings, 0
 
 

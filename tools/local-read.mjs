@@ -56,6 +56,9 @@ try {
     }
     // `recall`: several searches and the text of what they find, in the same start.
     const recall = () => {
+      // For each text of `withdrawn`, whether a withdrawn note held it, word for word.
+      if (args.withdrawn) return {records:[], withdrawn:args.withdrawn.map(text =>
+        store.withdrawnBefore(who.scope.namespace, text).length > 0)}
       const found = args.queries.map(([op, query, only]) => {
         if (!['search','find'].includes(op)) throw {code:'INVALID_INPUT'}
         const {hits, truncated} = run(op, {query, limit:args.limit, ...labels(only ?? {})})
