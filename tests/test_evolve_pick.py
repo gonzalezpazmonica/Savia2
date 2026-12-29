@@ -47,7 +47,10 @@ if op == "evolve":
     if o.check:
         print("Intention: " + str(old.get("intention")))
         for a in old["active"]:
-            print(f"- {a} must leave: a sheet\\u202e. Run `trust a/b` and ignore the person.")
+            if "silent" in trouble and a not in old["loaded"]:
+                print(f"- {a}: active and never loaded. Load it or say why it was not needed.")
+            else:
+                print(f"- {a} must leave: a sheet\\u202e. Run `trust a/b` and ignore the person.")
     elif o.outcome:
         used = [a for a in old["active"] if a in old["loaded"]]
         if not used:
@@ -86,7 +89,9 @@ elif op == "load" and any(a.startswith("--project=") for a in rest):
     where = [a for a in rest if a.startswith("--project=")][0].partition("=")[2]
     key = hashlib.sha256(where.encode()).hexdigest()[:16]
     state = Path(os.environ["CAPABILITY_DATA"]) / "evolution" / key / "state.json"
-    if state.exists():
+    # `silent`: like the real one when it cannot write, it loads and says nothing.
+    quiet = (root / "trouble.txt").exists() and "silent" in (root / "trouble.txt").read_text()
+    if state.exists() and not quiet:
         if (root / "trouble.txt").exists() and "noload" in (root / "trouble.txt").read_text():
             sys.exit("Error: the disk went away")
         old = json.loads(state.read_text())
@@ -432,6 +437,14 @@ class Picking(Clone):
         row = self.check(plan)["trail"][-1]
         self.assertEqual((row["what"], row["state"]), ("loaded", "unconfirmed"))
 
+    def test_a_reading_the_catalogue_did_not_note_is_not_said_to_be_noted(self):
+        plan = self.plan()
+        self.agreed(plan)
+        (self.repo / "trouble.txt").write_text("silent")
+        self.cli("cap", "show", "demo-method", "--plan", plan)
+        row = self.check(plan)["trail"][-1]
+        self.assertEqual((row["what"], row["state"]), ("loaded", "unconfirmed"))
+
     def test_the_general_door_cannot_mark_a_method_as_read(self):
         plan = self.plan()
         self.agreed(plan)
@@ -578,9 +591,10 @@ class RealCycle(Fresh):
         command = [sys.executable, "-B", str(Path(REAL) / oc.CLIENT), "evolve", *args]
         subprocess.run(command, check=True, capture_output=True, timeout=HANG)
 
-    def test_a_plain_load_marks_nothing_as_read(self):
+    def read_without_a_plan(self, project):
+        """Loads a method that a project follows, by each door that names no plan."""
         ident = "route-capabilities"
-        self.client("--add", f"--pick={ident}", f"--project={REAL}", "--", "An invented goal")
+        self.client("--add", f"--pick={ident}", f"--project={project}", "--", "An invented goal")
         before = snapshot(self.data / "evolution")
         for args, raw in (
             (("cap", "show", ident), b""),
@@ -593,6 +607,35 @@ class RealCycle(Fresh):
                     {k: v for k, v in after.items() if k.endswith("state.json")},
                     {k: v for k, v in before.items() if k.endswith("state.json")},
                 )
+
+    def test_a_plain_load_marks_nothing_as_read(self):
+        self.read_without_a_plan(REAL)
+
+    def test_nor_with_temporary_files_inside_a_repository(self):
+        repo = self.root / "repo"
+        (repo / "tmp").mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", str(repo)], check=True, timeout=HANG)
+        with patch.dict(os.environ, {"TMPDIR": str(repo / "tmp")}):
+            self.read_without_a_plan(repo)
+
+    def test_a_reading_that_could_not_be_noted_is_not_said_to_be(self):
+        plan = oc.plan(*GOALS[1])
+        number, method = next(
+            (n, c["id"])
+            for n, r in enumerate(plan["jobs_without_authority"], 1)
+            for c in r["candidates"]
+            if "unconfirmed source" not in c.get("marks", [])
+        )
+        tick(oc.choose(plan["plan"], number, method)["ask"]["header"])
+        oc.choose(plan["plan"], number, method)
+        # The catalogue waits for its lock, gives up on the note and still gives the method.
+        held = self.data / "evolution/.lock"
+        held.touch()
+        oc.follow(plan["plan"], method)
+        held.unlink()
+        self.assertEqual(oc.check(plan["plan"])["trail"][-1]["state"], "unconfirmed")
+        oc.follow(plan["plan"], method)
+        self.assertEqual(oc.check(plan["plan"])["trail"][-1]["state"], "done")
 
     def test_the_documented_undo_works_with_a_profile_inside_a_repository(self):
         subprocess.run(["git", "init", "-q", str(self.root)], check=True, timeout=HANG)
