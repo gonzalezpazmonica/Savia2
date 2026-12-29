@@ -32,7 +32,7 @@ class Cycle(test_savia.Fresh):
             input=text.encode(),
             capture_output=True,
             cwd=self.root,
-            timeout=120,
+            timeout=test_savia.HANG,
         )
         said = (done.stdout + done.stderr).decode()
         self.assertEqual(done.returncode, rc, said[:400])

@@ -18,6 +18,10 @@ from s2.base import ROOT, Stop, encode, home, parse, save
 from tools.compare import compare
 from tools.pulse import pulse
 
+# Seconds. A guard against a command that hangs, not a measure of speed:
+# on a busy machine a test goes slowly and still passes.
+HANG = 600
+
 
 def yes(done):
     """The person approves what was just proposed. What the memory answered, all together."""
@@ -69,7 +73,7 @@ class Fresh(unittest.TestCase):
 
     def cli(self, *args, raw=b"", rc=0):
         proc = subprocess.run(
-            [str(ROOT / "savia"), *args], capture_output=True, timeout=30, input=raw
+            [str(ROOT / "savia"), *args], capture_output=True, timeout=HANG, input=raw
         )
         self.assertEqual(proc.returncode, rc, proc.stderr[:200])
         return parse(proc.stdout if proc.stdout else proc.stderr)
@@ -326,7 +330,7 @@ class Cortex(Fresh):
             input=self.exported(old["file"]),
             env=env,
             capture_output=True,
-            timeout=18,
+            timeout=HANG,
         )
         self.assertEqual(proc.returncode, 0)
         ct.attach("main", "cortex", True, database=target, scope_file=scope, keys=cfg["keys"])
