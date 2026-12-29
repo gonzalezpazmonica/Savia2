@@ -38,6 +38,18 @@ It is kept only if it gives on your computer, twice, the exact output its author
 
 New tools reach Savia2 with each edition of the catalogue, without changing Savia2. If one you use has a newer edition, `how` and `tool list` say so and you decide. If the catalogue withdraws it, it stops running here.
 
+## See what a goal could use
+
+When a goal takes several steps, the assistant splits it into one to four jobs and the catalogue in use looks for a method for each:
+
+```bash
+./savia cap plan "Open a small bakery" --job "finance: forecast the cash flow of the first year" --job "law: list the licences a food shop needs" --done-when "A plan with costs and dates"
+```
+
+It gives the candidates of each job, where each one comes from, with its marks (`unconfirmed source` stays visible), and which jobs nobody serves. Savia2 neither invents the jobs nor shares them out.
+
+It only looks. It does not activate or choose a method, it does not ask for your yes and it leaves the state of the catalogue as it was. `./savia call catalog evolve` is refused, because it could change that state. Still missing: choosing with your yes, checking at the end and noting how it went. Until then, load one method with `./savia cap show ID`. A candidate is not advice: [whether they help has not been measured](VERIFICATION.md#the-plan-of-the-catalogue).
+
 ## Keep what worked
 
 The first time, a problem may need a model that writes a script. The second time it should not.

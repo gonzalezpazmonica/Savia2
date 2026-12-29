@@ -91,6 +91,20 @@ CI does it every week with their latest editions, to notice a break in the contr
 
 Start times are the median of nine runs and the rehearsal is a single one, on a two-core machine. The size compares an empty folder with this project, both with clean profiles. It counts compact JSON in `system`, `messages` and `tools`, not tokens. Once configured, the notes recovered replace the setup question, up to about 1,600 characters. Repeat it with `python3 -B tests/measure_startup.py`; it needs `claude` in PATH and no account.
 
+## The plan of the catalogue
+
+Measured on 29 December 2026 with commit `fdc9cce96a4ee5a9f59578877064477c9a50bedb` of the catalogue: twelve invented goals, fixed in [the test](../tests/test_evolve_plan.py), with 29 jobs.
+
+| `./savia cap plan` | Result |
+|---|---:|
+| Jobs with at least one candidate | 25 of 29 |
+| Jobs with nobody | 4 of 29 |
+| Jobs whose candidates the catalogue itself calls a weak match | 7 of 29 |
+| Candidates shown, and how many have an unconfirmed source | 88, 5 |
+| Characters of the twelve answers | 20,327 in all, from 982 to 2,624 each |
+
+**Whether the candidates help has not been measured.** Having one says that the catalogue found something, not that it is right. The goals and the jobs were written by the same author as the code. Another edition gives other figures, so the test checks the shape of the answer and not these numbers. Repeat them with `python3 -B tests/test_evolve_plan.py measure`.
+
 ## Deliberate limits
 
 - An instruction file guides the client. Effective permissions belong to the system, the client and the service. An agent with Read is not confined to certain paths by the operating system.
