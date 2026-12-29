@@ -87,6 +87,19 @@ class Rehearsal(Fresh):
 
 
 @needs_node
+class AdoptedBefore(Projected):
+    def test_an_edition_rehearsed_before_fields_is_told(self):
+        setup.answer("memory", "own")
+        copy = self.root / "edition"
+        shutil.copytree(ct.ENGINE, copy)
+        components.use("cortex", repo=str(copy))
+        self.save("Said")
+        self.assertNotIn("warning", start.start()["memory"])
+        components.update_state(lambda d: d["in_use"]["cortex"].pop("fields"))
+        self.assertIn("component use cortex", start.start()["memory"]["warning"])
+
+
+@needs_node
 @needs_fields
 class Fields(Projected):
     def setUp(self):
@@ -218,15 +231,80 @@ class Fields(Projected):
                 ("The safe is behind the clock", "decision"),
                 ("[shared] The safe is behind the clock", None),
                 ("[project:kitchen] The safe is behind the clock", None),
+                ("[project:garden] The safe is behind the clock", None),
+                ("[decision] The safe is behind the clock", None),
+                ("[shared] [shared] The safe is behind the clock", None),
             ):
-                out = yes(mem.remember([{"text": text, "source": "t", "kind": kind}]))
-                if text.startswith("[project:kitchen]"):
-                    # Another label is content: it cannot choose the project.
-                    note = self.record(out)
-                    self.assertTrue(note["text"].startswith("[project:garden] "))
-                else:
-                    self.assertFalse(out["verified"], text)
-                    self.assertIn("WITHDRAWN_BEFORE", out["reason"])
+                self.stopped(text, kind)
+            # Another label is content: it cannot choose the project.
+            note = self.record(self.save("[project:kitchen] Never said before"))
+            self.assertTrue(note["text"].startswith("[project:garden] "))
+
+    def stopped(self, text, kind=None):
+        out = yes(mem.remember([{"text": text, "source": "t", "kind": kind}]))
+        self.assertFalse(out["verified"], text)
+        self.assertIn("WITHDRAWN_BEFORE", out["reason"])
+
+    def withdraw(self, ident):
+        yes(mem.change([], ident, 1, "wrong"))
+
+    def test_what_was_withdrawn_with_its_label_stays_withdrawn_with_fields(self):
+        components.update_state(lambda d: d["in_use"].pop("cortex"))
+        shutil.rmtree(home() / "cortex", ignore_errors=True)
+        setup.answer("memory", "own")
+        with self.project("kitchen"):
+            done = self.save("The safe is behind the clock", kind="fact")
+            self.withdraw(done["observe"][0]["record_id"])
+            components.use("cortex", repo=EDITION)
+            self.stopped("The safe is behind the clock", "fact")
+
+    def test_an_old_note_withdrawn_with_fields_stays_withdrawn(self):
+        with self.project("garden"):
+            pass
+        with self.project("kitchen"):
+            (ident,) = self.outside(
+                {"text": "[project:kitchen] [fact] The safe is behind the clock"}
+            )
+            self.withdraw(ident)
+            self.stopped("The safe is behind the clock", "fact")
+        with self.project("garden"):
+            self.stopped("The safe is behind the clock", "lesson")
+            self.assertEqual(self.texts(), [])
+
+    def test_a_label_that_moved_does_not_withdraw_its_phrase(self):
+        with self.project("kitchen"):
+            self.outside({"text": "[project:kitchen] Tea, not coffee"})
+            done = yes(mem.recall("[labels]"))
+            ident = done["observe"][0]["record_id"]
+            self.assertTrue(self.save("Tea, not coffee")["verified"])
+        self.assertIsNotNone(ident)
+
+    def test_an_edition_that_cannot_tell_what_was_withdrawn_gets_no_fields(self):
+        copy = self.root / "edition"
+        shutil.copytree(EDITION, copy, ignore=shutil.ignore_patterns(".git", "node_modules"))
+        store = copy / "src/store.ts"
+        code = store.read_text()
+        self.assertIn("  withdrawnBefore(namespace", code)
+        store.write_text(code.replace("  withdrawnBefore(namespace", "  heldBefore(namespace"))
+        self.assertIs(contracts.fields(str(copy)), False)
+
+    # H3
+
+    def test_long_notes_that_differ_only_at_the_end_are_two(self):
+        with self.project("kitchen"):
+            same, long = "x" * 216, "y" * 350
+            self.outside(
+                {"text": same + "1", "kind": "decision"},
+                {"text": same + "2", "kind": "decision"},
+                {"text": long + "1", "kind": "lesson"},
+                {"text": long + "2", "kind": "lesson"},
+                {"text": "[shared] [fact] " + long},
+                {"text": long, "kind": "fact"},
+            )
+            counts = start.start()["memory"]["counts"]
+            self.assertEqual(counts["decision"]["total"], 2)
+            self.assertEqual(counts["lesson"]["total"], 2)
+            self.assertEqual(counts["fact"]["total"], 1)
 
     def test_a_caller_cannot_give_fields(self):
         with self.project("kitchen"):
