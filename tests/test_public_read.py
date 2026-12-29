@@ -244,6 +244,14 @@ class Public(Projected):
         self.assertNotIn("older_notes", memory)
         self.assertTrue(any(b'"start"' in (body or b"") for _, body in ran))
 
+    def test_backups_are_asked_about_only_when_they_can_be_near_their_limit(self):
+        self.fill()
+        ran = self.spied(mem.recall)
+        self.assertFalse([cmd for cmd, _ in ran if "status" in cmd])
+        with patch("s2.transport.SMALL", 0):
+            ran = self.spied(mem.recall)
+        self.assertTrue([cmd for cmd, _ in ran if "status" in cmd])
+
     def test_more_than_a_page_of_sources_is_completed(self):
         for first in (0, 260):
             numbers = range(first, first + 260)

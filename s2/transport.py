@@ -52,6 +52,9 @@ KNOWN = {
 }
 # The limits of one request of `cortex read`, and the largest `start` it gives.
 MOST_STEPS, MOST_ROWS, MOST_IDS, PAGE, START_BYTES = 32, 2000, 500, 500, 4 * 1024 * 1024
+# A database smaller than this cannot be near the limit of a backup: 80 % of 4096 records or of
+# 8 MiB. Each record takes more than 160 bytes of it.
+SMALL = 512 * 1024
 
 
 def node():
@@ -497,9 +500,12 @@ def start(cfg, args):
         "max_bytes": START_BYTES,
         "all": True,
     }
+    db = Path(paths(cfg)[1])
+    size = sum(f.stat().st_size for f in (db, Path(f"{db}-wal")) if f.exists())
     with ThreadPoolExecutor(1) as aside:
-        # The state of the backups is another command: asked meanwhile, so it costs no time.
-        backups = aside.submit(invoke, cfg, "status", {})
+        # The state of the backups is another command, and another start of Node: only for a
+        # database that can be near its limit, and asked meanwhile.
+        backups = aside.submit(invoke, cfg, "status", {}) if size >= SMALL else None
         (first, listed), warnings = read_steps(cfg, [step, {"op": "list", "limit": PAGE}])
         notes, rest = list(first["notes"]), first["rest"]
         while rest:
@@ -507,7 +513,7 @@ def start(cfg, args):
             need(page["notes"], "Incompatible Cortex answer.")
             notes += page["notes"]
             rest = page["rest"]
-        status, more = backups.result()
+        status, more = backups.result() if backups else ({}, [])
     sources = {r["record_id"]: r for r in listed["records"]}
     out = []
     for row in notes:
@@ -520,7 +526,7 @@ def start(cfg, args):
             entry.update(source_ref=known["source_ref"], version=known["version"])
         out.append(entry)
     out = {"records": out, "other_projects": first["other_projects"]}
-    return dict(out, capacity=status["backup"]), list(dict.fromkeys([*warnings, *more]))
+    return dict(out, capacity=status.get("backup")), list(dict.fromkeys([*warnings, *more]))
 
 
 def history(cfg, args):
