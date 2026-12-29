@@ -17,7 +17,7 @@ from unittest.mock import patch
 sys.path[:0] = [str(Path(__file__).resolve().parents[1])]
 
 from test_open_catalog import REAL, STUB, Clone, card
-from test_savia import Fresh
+from test_savia import HANG, ROOT, Fresh
 
 from s2 import catalog as cat
 from s2 import components
@@ -423,6 +423,21 @@ class RealPlan(Fresh):
             self.assertEqual(snapshot(self.data), before)
         self.assertFalse((self.root / "savia").exists())
 
+    def test_temporary_files_inside_a_repository_do_not_change_the_plan(self):
+        repo = self.root / "repo"
+        (repo / "tmp").mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", str(repo)], check=True, timeout=HANG)
+        # That repository follows a method of its own, which a plan of Savia2 knows nothing of.
+        move = ["--add", "--pick=run-a-business", f"--project={repo}", "--", "An invented goal"]
+        command = [sys.executable, "-B", str(Path(REAL) / oc.CLIENT), "evolve", *move]
+        subprocess.run(command, check=True, capture_output=True, timeout=HANG)
+        text, jobs, done = GOALS[0]
+        args = ["cap", "plan", *(f"--job={j}" for j in jobs), "--done-when", done, "--", text]
+        outside = self.cli(*args)
+        with patch.dict(os.environ, {"TMPDIR": str(repo / "tmp")}):
+            inside = self.cli(*args)
+        self.assertEqual({**inside, "plan": ""}, {**outside, "plan": ""})
+
     def test_twelve_goals_have_the_expected_shape(self):
         out = plans()
         for (_, jobs, done), o in zip(GOALS, out):
@@ -433,7 +448,21 @@ class RealPlan(Fresh):
             for c in (c for r in o["jobs_without_authority"] for c in r["candidates"]):
                 self.assertTrue(re.fullmatch(r"[\w.-]+", c["id"]))
                 self.assertTrue(c["origin"] and c["description"])
-        self.assertEqual(measure(out)["goals"], 12)
+        found = measure(out)
+        self.assertEqual(found["goals"], 12)
+        doc = (ROOT / "docs/VERIFICATION.md").read_text()
+        part = doc.split("\n## The plan of the catalogue\n")[1].split("\n## ")[0]
+        if components.git("-C", REAL, "rev-parse", "HEAD").strip() not in part:
+            return  # Another edition gives other figures: the shape is checked above.
+        size = found["characters"]
+        for said in (
+            f"| {found['jobs_with_a_candidate']} of {found['jobs']} |",
+            f"| {found['jobs_without_any']} of {found['jobs']} |",
+            f"| {found['jobs_the_catalogue_calls_a_weak_match']} of {found['jobs']} |",
+            f"| {found['candidates']}, {found['candidates_unconfirmed']} |",
+            f"| {size['total']:,} in all, from {size['smallest']:,} to {size['largest']:,} each |",
+        ):
+            self.assertIn(said, part)
 
 
 def report():

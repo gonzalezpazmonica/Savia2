@@ -100,13 +100,21 @@ elif op == "load" and any(a.startswith("--project=") for a in rest):
 """
 
 YES, CHANGE, NO = "✓ Choose it", "✎ Another one", "✗ Do not choose"
+# Every start of the client: what it was given as project, where it stands and how far Git may climb.
+STARTS = """
+with (root / "starts.jsonl").open("a") as log:
+    named = [a.partition("=")[2] for a in rest if a.startswith("--project=")]
+    top = os.environ.get("GIT_CEILING_DIRECTORIES", "")
+    log.write(json.dumps([op, named, os.getcwd(), top]) + "\\n")
+"""
+
 JOB, OTHER_JOB = "health: write a care plan", "law: write a letter"
 
 
 class Picking(Clone):
     def setUp(self):
         super().setUp()
-        client = STUB.replace('if op == "search":', EVOLVE + 'elif op == "search":')
+        client = STUB.replace('if op == "search":', STARTS + EVOLVE + 'elif op == "search":')
         (self.repo / "tools/capabilities.py").write_text(client)
         self.data = self.root / "client"
         env = patch.dict(os.environ, {"CAPABILITY_DATA": str(self.data), "CLAUDECODE": "1"})
@@ -216,6 +224,27 @@ class Picking(Clone):
         self.tools.append({"name": "evolve", "annotations": {"readOnlyHint": False}})
         self.index()
         self.cli("call", "catalog", "evolve", "--write", raw=b'{"action":"undo"}', rc=2)
+
+    def test_git_may_not_climb_out_of_any_folder_of_savia2(self):
+        """Temporary files may be inside a repository, whose state is not the one asked about."""
+        self.tools.append({"name": "load_capability", "annotations": {"readOnlyHint": True}})
+        self.index()
+        plan = self.plan()
+        self.agreed(plan)
+        self.cli("cap", "show", "demo-method", "--plan", plan)
+        self.cli("cap", "show", "demo-method")
+        self.cli("call", "catalog", "load_capability", raw=encode({"id": "demo-method"}))
+        self.check(plan)
+        seen = set()
+        for row in (self.repo / "starts.jsonl").read_text().splitlines():
+            op, named, cwd, top = json.loads(row)
+            tops = {Path(t).resolve() for t in top.split(os.pathsep) if t}
+            for folder in (Path(f).resolve() for f in (*named, cwd)):
+                if folder != self.repo.resolve() and folder != ROOT:
+                    seen.add(op)
+                    with self.subTest(op=op, folder=folder.name):
+                        self.assertIn(folder.parent, tops)
+        self.assertEqual(seen, {"evolve", "load", "mcp"})
 
     # C2
     def test_without_the_yes_it_shows_what_it_would_do_and_changes_nothing(self):
@@ -499,6 +528,15 @@ class Picking(Clone):
         stores = text.split("## What it stores")[1].split("\n## ")[0]
         self.assertIn("evolve/", stores)
 
+    def test_the_documented_commands_take_a_folder_with_spaces(self):
+        rows = (ROOT / "docs/TOOLS.md").read_text().splitlines()
+        rows = [r for r in rows if "tools/capabilities.py" in r and "evolve --" in r]
+        self.assertEqual(len(rows), 2)
+        for row in rows:
+            with self.subTest(row=row):
+                words = shlex.split(row.replace("CATALOGUE", "/a folder/copy"), comments=True)
+                self.assertIn("/a folder/copy/tools/capabilities.py", words)
+
     # C7
     def test_an_unconfirmed_source_is_marked_where_the_yes_is_given(self):
         plan = self.plan()
@@ -609,6 +647,35 @@ class RealCycle(Fresh):
                     {k: v for k, v in before.items() if k.endswith("state.json")},
                 )
 
+    def test_the_published_figures_of_the_six_cycles(self):
+        part = published("Choosing, checking and noting")
+        with patch.dict(os.environ, {"SAVIA2_HOME": "", "CAPABILITY_DATA": ""}):
+            rows = table(six_cycles(self.root))
+        for row in rows:
+            self.assertIn(row, part)
+
+    def test_the_published_figures_of_the_last_candidates(self):
+        part = published("Choosing, checking and noting")
+        swept = sweep()
+        jobs, pending = swept["accepted"], len(swept["pending"])
+        said = f"all {jobs} jobs that had one among the twelve goals, several in the same plan: "
+        self.assertIn(said + f"the {jobs} were accepted, and {pending} stayed pending", part)
+
+    def test_the_published_figures_after_three_failures(self):
+        part = published("Choosing, checking and noting")
+        before = oc.plan(*GOALS[0])["jobs_without_authority"]
+        for _ in range(3):
+            cycle(GOALS[0], "failed")
+        after = oc.plan(*GOALS[0])["jobs_without_authority"]
+        first, now = before[0]["candidates"][0], after[0]["candidates"][0]
+        self.assertEqual(now["id"], first["id"])
+        self.assertIn("sure match", first.get("marks", []))
+        self.assertNotIn("sure match", now["marks"])
+        self.assertIn("has failed here before", now["marks"])
+        self.assertEqual(len(after[0]["candidates"]) - len(before[0]["candidates"]), 3)
+        self.assertIn("showed three more candidates", part)
+        self.assertEqual(after[1:], before[1:])
+
     def test_a_plain_load_marks_nothing_as_read(self):
         self.read_without_a_plan(REAL)
 
@@ -715,15 +782,63 @@ def cycle(goal, result, test=None):
 MEASURED = 6
 
 
+def published(title):
+    """A section of docs/VERIFICATION.md, or a skip if the edition in use is not the one it names."""
+    text = (ROOT / "docs/VERIFICATION.md").read_text()
+    part = text.split(f"\n## {title}\n")[1].split("\n## ")[0]
+    if components.git("-C", REAL, "rev-parse", "HEAD").strip() not in part:
+        raise unittest.SkipTest("The figures are those of another edition of the catalogue.")
+    return part
+
+
+def six_cycles(folder):
+    """The first six goals, each with a state of its own."""
+    rows = []
+    for n, goal in enumerate(GOALS[:MEASURED]):
+        os.environ.update(SAVIA2_HOME=f"{folder}/state{n}", CAPABILITY_DATA=f"{folder}/client{n}")
+        components.use("catalog", repo=REAL)
+        rows.append(cycle(goal, "worked" if n % 2 == 0 else "failed"))
+    return rows
+
+
+def table(rows):
+    """The rows of the table of docs/VERIFICATION.md."""
+
+    def span(key):
+        sizes = sorted(r[key] for r in rows)
+        return f"{sizes[0]:,} to {sizes[-1]:,}"
+
+    alone = sum(r["active"] == [r["method"]] and r["method"] in r["experience"] for r in rows)
+    return [
+        f"| Only the chosen method followed, and its result noted | {alone} of {len(rows)} |",
+        f"| Characters of the text to say yes to | {span('screen')} |",
+        f"| Characters of the answer to `choose` | {span('chosen')} |",
+        f"| Characters of the answer to `check`, trail included | {span('checked')} |",
+    ]
+
+
+def sweep():
+    """The last candidate of each job that has one, for the twelve goals, several in one plan."""
+    chosen_here = 0
+    for goal in GOALS:
+        plan = oc.plan(*goal)
+        for number, row in enumerate(plan["jobs_without_authority"], 1):
+            if not row["candidates"]:
+                continue
+            method = row["candidates"][-1]["id"]
+            tick(oc.choose(plan["plan"], number, method)["ask"]["header"])
+            chosen_here += oc.choose(plan["plan"], number, method)["changed"]
+    # Counted in the state of the catalogue: its answers repeat what was left pending before.
+    states = Path(os.environ["CAPABILITY_DATA"]).glob("evolution/*/state.json")
+    pending = [x["id"] for f in states for x in json.loads(f.read_text())["later"]]
+    return {"accepted": chosen_here, "pending": sorted(pending)}
+
+
 def report():
     """Six goals, each with a state of its own; then the plan of the first one after three failures."""
-    rows = []
     with tempfile.TemporaryDirectory(prefix="savia2 measure ") as d:
         os.environ.update(HOME=d, SAVIA2_PROJECT="", CLAUDECODE="")
-        for n, goal in enumerate(GOALS[:MEASURED]):
-            os.environ.update(SAVIA2_HOME=f"{d}/state{n}", CAPABILITY_DATA=f"{d}/client{n}")
-            components.use("catalog", repo=REAL)
-            rows.append(cycle(goal, "worked" if n % 2 == 0 else "failed"))
+        rows = six_cycles(d)
         # What a plan says after the failures, from the same state.
         os.environ.update(SAVIA2_HOME=f"{d}/again", CAPABILITY_DATA=f"{d}/again-client")
         components.use("catalog", repo=REAL)
@@ -731,14 +846,19 @@ def report():
         for _ in range(3):
             cycle(GOALS[0], "failed")
         after = oc.plan(*GOALS[0])
+        os.environ.update(SAVIA2_HOME=f"{d}/sweep", CAPABILITY_DATA=f"{d}/sweep-client")
+        components.use("catalog", repo=REAL)
+        swept = sweep()
         commit = components.git("-C", REAL, "rev-parse", "HEAD")
     print(
         json.dumps(
             {
                 "catalogue": commit,
                 "cycles": rows,
+                "table": table(rows),
                 "before": first["jobs_without_authority"],
                 "after_three_failures": after["jobs_without_authority"],
+                "last_candidate_of_every_job": swept,
             },
             indent=1,
             ensure_ascii=False,
