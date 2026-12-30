@@ -1,15 +1,17 @@
 """A variant is an approved note that chooses a kept tool for a declared scope, and can be undone."""
 
 import json
+import os
 from unittest.mock import patch
 
 from test_fields import EDITION, needs_fields
 from test_memory import needs_node
 from test_savia import Fresh, must, yes
 
-from s2 import components, kept, setup, variants, ways
+from s2 import components, kept, projects, setup, variants, ways
 from s2 import jobs as j
 from s2 import memory as mem
+from s2 import transport as ct
 from s2.base import Stop, home
 
 # Prints its settings and arguments. It can fail, or say it cannot decide.
@@ -20,6 +22,13 @@ if "boom" in sys.argv[2:] and settings.get("fragile"):
     sys.exit(1)
 if "unclear" in sys.argv[2:]:
     sys.exit(3)
+if "no-program" in sys.argv[2:]:
+    sys.exit(127)
+if "not-runnable" in sys.argv[2:]:
+    sys.exit(126)
+if "killed" in sys.argv[2:]:
+    import os
+    os.kill(os.getpid(), 9)
 print(settings.get("tag", ""), *sys.argv[2:])
 """
 SCOPE = {"origin": "north", "format": "v1"}
@@ -118,6 +127,92 @@ class Chosen(Base):
         self.assertEqual(out["way"], "review")
         self.assertIn(f"{ident} has a withdrawal approved", out["why"])
 
+    def waiting(self, ident, *also):
+        """The person approves to replace these notes by one, and the memory does not answer."""
+        with patch("s2.memory.deliver", side_effect=Stop("away")):
+            note = [{"text": "Nothing to choose now.", "source": "t"}] if also else []
+            done = mem.change(note, ident, 1, "wrong", also=[(i, 1) for i in also])
+            self.assertFalse(yes(done)["verified"])
+
+    def lesson_note(self, text):
+        return must(mem.remember([{"text": text, "source": "t"}]))["observe"][0]["record_id"]
+
+    def test_c4_a_tool_whose_note_waits_to_be_withdrawn_is_not_used(self):
+        ident = self.approved()
+        self.assertEqual(self.run_it()["variant"], ident)
+        self.waiting(kept.show("echo-tool")["note"]["id"])
+        out = self.run_it()
+        self.assertEqual(out["way"], "review")
+        self.assertIn(f"{ident} has a withdrawal approved", out["why"])
+
+    def test_c3_a_mandate_declares_the_scope_of_its_variant(self):
+        ident = self.approved()
+        other = {"origin": "south", "format": "v2"}
+        for scope, said in (
+            (None, "--scope"),
+            (other, "other scope"),
+            ({"origin": "north"}, "other"),
+        ):
+            self.assertRaisesRegex(Stop, said, self.task, because="x", variant=ident, scope=scope)
+        self.assertRaisesRegex(Stop, "--variant", self.task, because="x", scope=SCOPE)
+
+    def test_c7_the_package_carries_the_variant_it_names(self):
+        ident = self.approved()
+        task = self.task(because="needs judgement", variant=ident, scope=SCOPE)
+        held = j.delegate(task)["package"]["variant"]
+        self.assertEqual((held["id"], held["scope"]), (ident, SCOPE))
+        self.assertEqual(held["settings"], {"tag": "one"})
+        self.assertEqual(held["digest"], kept.show("echo-tool")["digest"])
+
+    def test_c6_a_failure_of_the_environment_rejects_nothing(self):
+        ident = self.approved()
+        for arg in ("no-program", "not-runnable", "killed"):
+            out = self.run_it(arg)
+            self.assertEqual(out["way"], "review", arg)
+            self.assertIn(f"{ident} could not run just now", out["why"])
+            self.assertEqual(self.run_it()["variant"], ident, arg)
+
+    def test_c6_a_check_that_could_not_run_rejects_nothing(self):
+        ident = self.approved()
+        file = self.root / "check"
+        file.write_text('#!/bin/sh\n[ "$1" = ok ] || exit 127\n')
+        kept.keep("absent", file, "Passes only its sample", sample=["ok"])
+        task = self.task(
+            because="needs judgement", variant=ident, scope=SCOPE, budget=2, checks=["c1=absent"]
+        )
+        j.delegate(task)
+        j.deliver(task, self.dest)
+        self.assertEqual(self.run_it()["variant"], ident)
+        j.delegate(task, change="retry")
+
+    def test_c6_the_same_note_approved_again_is_not_tried_again(self):
+        self.approved(settings={"fragile": "y"})
+        self.assertEqual(self.run_it("boom")["way"], "review")
+        again = must(
+            variants.propose(
+                "sort-parts",
+                SCOPE,
+                "echo-tool",
+                {"tag": "one", "fragile": "y"},
+                ["ev:1"],
+                "It changes.",
+                "another source",
+            )
+        )["observe"][0]["record_id"]
+        out = self.run_it()
+        self.assertEqual(out["way"], "review")
+        self.assertIn(f"{again} rejected before (exit 1)", out["why"])
+
+    def test_c1_a_pending_one_of_another_project_is_not_told(self):
+        for label in ("alpha", "beta"):
+            (self.root / label).mkdir()
+            projects.add(label, [self.root / label])
+        with patch.dict(os.environ, {"SAVIA2_PROJECT": "beta"}):
+            (row,) = self.propose()["proposals"]
+            self.assertIn(f"{row['id']} pending", self.choice()["why"])
+        with patch.dict(os.environ, {"SAVIA2_PROJECT": "alpha"}):
+            self.assertNotIn(row["id"], self.choice()["why"])
+
     def test_c5_no_rule_of_a_similar_scope(self):
         self.approved()
         for scope in (
@@ -152,7 +247,9 @@ class Chosen(Base):
         file = self.root / "check"
         file.write_text('#!/bin/sh\n[ "$1" = ok ]\n')
         kept.keep("never", file, "Passes only its sample", sample=["ok"])
-        task = self.task(because="needs judgement", variant=ident, budget=2, checks=["c1=never"])
+        task = self.task(
+            because="needs judgement", variant=ident, scope=SCOPE, budget=2, checks=["c1=never"]
+        )
         j.delegate(task)
         self.assertIn("learned", j.deliver(task, self.dest)["review"])
         out = self.run_it()
@@ -162,7 +259,7 @@ class Chosen(Base):
 
     def test_c7_the_lesson_of_a_review_names_variant_tool_and_evidence(self):
         ident = self.approved()
-        task = self.task(because="needs judgement", variant=ident)
+        task = self.task(because="needs judgement", variant=ident, scope=SCOPE)
         j.delegate(task)
         j.deliver(task, self.dest)
         digest = j.load(task)["delivery"]["sha256"]
@@ -174,10 +271,12 @@ class Chosen(Base):
 
     def test_c7_a_mandate_cannot_use_one_that_is_not_in_force(self):
         ident = self.approved()
-        task = self.task(because="needs judgement", variant=ident)
+        task = self.task(because="needs judgement", variant=ident, scope=SCOPE)
         self.withdraw(ident)
         self.assertRaisesRegex(Stop, "withdrawn", j.delegate, task)
-        self.assertRaisesRegex(Stop, "withdrawn", self.task, because="x", variant=ident)
+        self.assertRaisesRegex(
+            Stop, "withdrawn", self.task, because="x", variant=ident, scope=SCOPE
+        )
 
     def test_public_commands(self):
         ident = self.approved()
@@ -188,6 +287,35 @@ class Chosen(Base):
         self.assertEqual(said["variant"], ident)
         self.assertIn("variant run sort-parts", said["run"])
         self.assertNotIn("[variant:", json.dumps(ways.how("sort parts")))
+
+
+class CameBack(Base):
+    """A folder of notes can get back a file that was withdrawn: a copy, or a synchronisation."""
+
+    def withdraw_and_restore(self, ident):
+        files = [p for p in (self.root / "dome").rglob("*") if p.is_file()]
+        before = {p: p.read_bytes() for p in files}
+        self.withdraw(ident)
+        for path, data in before.items():
+            path.write_bytes(data)
+        self.assertTrue(variants.live(ct.configuration(), [ident])[ident])
+
+    def test_c4_a_withdrawn_variant_stays_withdrawn(self):
+        ident = self.approved()
+        self.withdraw_and_restore(ident)
+        out = self.choice()
+        self.assertEqual(out["way"], "review")
+        self.assertIn(f"{ident} withdrawn", out["why"])
+
+    def test_c4_a_withdrawn_source_stays_withdrawn(self):
+        lesson = must(mem.remember([{"text": "North pads parts.", "source": "t"}]))
+        source = lesson["observe"][0]["record_id"]
+        ident = self.approved(from_note=source)
+        self.withdraw_and_restore(source)
+        out = self.choice()
+        self.assertEqual(out["way"], "review")
+        self.assertIn(f"{ident} its source note was withdrawn", out["why"])
+        self.assertRaisesRegex(Stop, "not in force", self.propose, from_note=source)
 
 
 @needs_node
@@ -207,3 +335,22 @@ class NewCortex(Chosen):
         self.assertEqual(self.choice()["variant"], ident)
         yes(mem.change([{"text": "Nothing to choose now.", "source": "t"}], ident, 1, "wrong"))
         self.assertIn(f"{ident} withdrawn", self.choice()["why"])
+
+    def test_c4_every_variant_that_waits_to_be_replaced_is_out(self):
+        first = self.approved()
+        south = {"origin": "south", "format": "v1"}
+        second = self.approved(scope=south)
+        self.waiting(first, second)
+        for ident, scope in ((first, SCOPE), (second, south)):
+            out = self.run_it(scope=scope)
+            self.assertEqual(out["way"], "review", scope)
+            self.assertIn(f"{ident} has a withdrawal approved", out["why"])
+
+    def test_c4_every_source_that_waits_to_be_replaced_is_out(self):
+        other = self.lesson_note("South pads parts.")
+        source = self.lesson_note("North pads parts.")
+        ident = self.approved(from_note=source)
+        self.waiting(other, source)
+        out = self.run_it()
+        self.assertEqual(out["way"], "review")
+        self.assertIn(f"{ident} has a withdrawal approved", out["why"])
