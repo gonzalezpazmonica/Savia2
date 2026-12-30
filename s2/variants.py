@@ -199,9 +199,17 @@ def found(cfg, task, scope, project):
     return list(dict.fromkeys(idents + before))
 
 
+def leaving():
+    """Notes whose withdrawal or correction the person approved, and the memory does not have yet."""
+    return {r["id"] for e in proposals.queued() if e.get("retire") for r in (e["retire"],)}
+
+
 def unfit(cfg, row, card, project, failed=True):
     """Why this variant, read just now, cannot be used. None if it can, with its tool."""
     source = card["source_note"]
+    gone = leaving()
+    if row["record_id"] in gone or source in gone:
+        return "has a withdrawal approved that still waits for the memory, or its source does", None
     if source and not live(cfg, [source])[source]:
         return "its source note was withdrawn", None
     try:
