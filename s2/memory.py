@@ -9,10 +9,11 @@ import contextlib
 import hmac
 import re
 import secrets
+import unicodedata
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from . import brains, projects
+from . import brains, components, projects
 from . import transport as ct
 from .base import (
     Damaged,
@@ -36,6 +37,8 @@ from .copies import daily_copies as daily_copies
 from .copies import raw_copy as raw_copy
 from .copies import restore as restore
 from .copies import safety_copies as safety_copies
+from .recall import LABEL as LABEL
+from .recall import WINDOW, bare, owner
 from .recall import experience as experience
 from .recall import foreign as foreign
 from .recall import get as get
@@ -43,6 +46,7 @@ from .recall import owned as owned
 from .recall import recall as recall
 from .recall import rid as rid
 from .recall import search as search
+from .recall import takes_fields as takes_fields
 from .recall import view as view
 
 
@@ -93,14 +97,17 @@ def normalize(notes):
     need(type(notes) is list and len(notes) <= 10, "A batch takes up to ten notes.")
     result = []
     for item in notes:
+        keys = {"text", "source", "date", "fields"}
         need(
-            type(item) is dict and {"text", "source"} <= set(item) <= {"text", "source", "date"},
+            type(item) is dict and {"text", "source"} <= set(item) <= keys,
             "Each item needs text and source. The date is optional.",
         )
         item = {
             "text": text_field(item["text"], 65536),
             "source_ref": text_field(item["source"], 1024),
             "observed_at": instant(item["date"]) if item.get("date") is not None else None,
+            # Only what a note has: without them it is the same request as before.
+            **{k: text_field(v, 128) for k, v in (item.get("fields") or {}).items()},
         }
         need(item not in result, "Repeated note in the batch.")
         result.append(item)
@@ -123,8 +130,68 @@ def key_for(cfg):
     return lambda v: hmac.digest(key, encode(v), "sha256").hex()
 
 
-def check(cfg, result, body):
+def keeps_history(cfg):
+    """Whether correcting a note keeps what it said before. The rehearsal of the engine decides it."""
+    return bool(cfg.get("history") and cfg.get("read")) and takes_fields(cfg)
+
+
+def targets(target):
+    """The identifier and the version of every note that an operation replaces or withdraws."""
+    return [(rid(r["id"]), r["version"]) for r in (target, *target.get("also", ()))]
+
+
+# Between two old texts, when one note replaces several: on its own line, as the arrow of a question.
+PLUS = "\n+\n"
+
+
+def replaced(body):
+    return [t for note in body["observe"] for t in note.get("replaces", ())]
+
+
+def linked(result, body):
+    """The answer of a correction that keeps history, with the notes it replaced in its receipt."""
+    olds = replaced(body)
+    if not olds:
+        return result, []
+    (new,) = result["observe"]
+    # What was replaced leaves the current notes: its version moves on as if withdrawn.
+    rows = [
+        {
+            "record_id": t["record_id"],
+            "version": t["expected_version"] + 1,
+            "receipt": new["receipt"],
+            "state": "replaced",
+        }
+        for t in olds
+    ]
+    result = {**result, "retire": rows}
+    problem = result.pop("watermark_problem", None)
+    return result, [ct.safe_code(str(problem).partition(":")[0])] if problem else []
+
+
+NOT_KEPT = "{} of the replaced notes came from another one: Cortex erased it instead of keeping it."
+
+
+def follows(cfg, prev, body):
+    """Each replaced note leads to the new one. Returns what to say of those that were not kept."""
+    olds = [t["record_id"] for t in replaced(body)]
+    if not olds:
+        return []
+    new, erased = prev["receipt"]["observe"][0]["record_id"], []
+    for row in ct.standing(cfg, olds):
+        need(row.get("replaced_by") == new, "The old note does not lead to the new one.")
+        if row["status"] == "withdrawn":
+            erased.append(row["record_id"])
+    note_phrases(cfg, prev, erased)
+    return [NOT_KEPT.format(len(erased))] if erased else []
+
+
+def check(cfg, prev, body):
+    # First: whatever else is found, what was erased is known from here on.
+    unkept, result = follows(cfg, prev, body), prev["receipt"]
     sides = ("observe", "retire")
+    olds = body["retire"] or replaced(body)
+    body = {**body, "retire": olds}
     for side in sides:
         need(len(result[side]) == len(body[side]), "The batch lacks some receipts.")
     docs, warnings = ct.records(cfg, [row["record_id"] for side in sides for row in result[side]])
@@ -142,18 +209,19 @@ def check(cfg, result, body):
                     "This note was already withdrawn. It is not put back.",
                 )
                 need(
-                    all(item[k] == doc[k] for k in ("source_ref", "observed_at", "text")),
+                    all(item[k] == doc[k] for k in ("source_ref", "observed_at", "text"))
+                    and all(item.get(k) == doc.get(k) for k in ("kind", "project")),
                     "Reading it back gave something else. Check Cortex.",
                 )
             else:
                 need(
                     row["record_id"] == item["record_id"]
-                    and row["state"] == "withdrawn"
+                    and row["state"] in ("withdrawn", "replaced")
                     and doc["text"] is None
                     and doc["withdrawn_at"],
                     "Withdrawal not verified.",
                 )
-    return warnings
+    return [*warnings, *unkept]
 
 
 def confirm(condition, why):
@@ -169,6 +237,8 @@ def fingerprint(entry):
     """What a yes covers: everything that is saved and what it replaces, word for word."""
     rows = [
         [n["text"], n["source"], instant(n["date"] if n.get("date") else entry["date"])]
+        # Its fields are saved too. A note without them has the digest it always had.
+        + ([n["fields"]] if "fields" in n else [])
         for n in entry["notes"]
     ]
     keys = ("operation", "project", "kind", "memory", "retire")
@@ -189,22 +259,30 @@ def apply(entry):
     # Checked on what is about to be written, not on what was seen earlier.
     card = not approved(entry)
     need(not card or kept.vouched(entry), "Nobody approved this. See ./savia memory pending.")
-    observations = normalize(entry["notes"])
     target = entry.get("retire")
     retire = []
     if target:
-        ident, version = rid(target["id"]), target["version"]
-        need(len(observations) <= 1, "Use at most one replacement.")
+        need(len(entry["notes"]) <= 1, "Use at most one replacement.")
         reason = text_field(target["reason"], 1024)
-        retire = [{"record_id": ident, "expected_version": version, "reason": reason}]
-    need(observations or retire, "Empty operation.")
+        retire = [
+            {"record_id": ident, "expected_version": version, "reason": reason}
+            for ident, version in targets(target)
+        ]
+    # What the person was told: the old text stays as history, or it is erased.
+    history = bool(target and target.get("history"))
+    need(entry["notes"] or retire, "Empty operation.")
     with lock():
         cfg = ct.configuration()
         need(not cfg["read_only"], "Read-only profile.")
+        notes = entry["notes"]
+        if not takes_fields(cfg):
+            # The memory changed since it was approved: the same project and class, as labels.
+            notes = [labelled(n) for n in notes]
+        observations = normalize(notes)
         if ct.is_new(cfg):
             ct.init(cfg)
         digest = key_for(cfg)
-        op = digest([observations, retire])
+        op = digest([observations, retire, *(["history"] if history else [])])
         path = home() / "receipts" / space(cfg) / ("op-" + op + ".json")
         try:
             prev = read(path, keys=("operation", "date", "state"))
@@ -221,18 +299,30 @@ def apply(entry):
                 if kind == "observe" and data["observed_at"] is None:
                     data["observed_at"] = prev["date"]
                 body[kind].append(data)
+        if history:
+            # In one step: the new note, and the old ones as what it said before.
+            olds = [{k: r[k] for k in ("record_id", "expected_version")} for r in body["retire"]]
+            body["observe"][0]["replaces"], body["retire"] = olds, []
         cached = "receipt" in prev
         if not cached:
             if target:
                 old = current(cfg, target, observations, again)
                 need(
-                    not card or old["text"] is None or kept.card_of(old["text"]),
+                    not card
+                    or old["text"] is None
+                    or kept.card_of(old["text"], old.get("project")),
                     "Only the card of a tool changes without a proposal.",
                 )
+                if old["text"] is not None and not card:
+                    foreseen(cfg, target)
                 # Once withdrawn the text is gone, and a second try still has to know the tool.
                 # A newer edition from `tool keep` settles what waits by itself.
                 edition = card and observations
-                tool = kept.card_of(old["text"]) if old["text"] and not edition else None
+                tool = None
+                if old["text"] and not edition:
+                    tool = kept.card_of(old["text"], old.get("project"))
+                if old["text"] and cfg["kind"] != "dome":
+                    prev["phrases"] = phrases(cfg, target, old["text"], observations)
                 if tool:
                     prev["tool"] = {**tool, "since": old["observed_at"]}
             elif entry.get("attempted") and not again:
@@ -243,7 +333,7 @@ def apply(entry):
         try:
             if not cached:
                 send(cfg, path, prev, body, again and target and old["text"] is None)
-            warnings = check(cfg, prev["receipt"], body)
+            warnings = check(cfg, prev, body)
         except Refused as e:
             # What it withdrew is still withdrawn, whatever happened to its new note since.
             if not prev.get("stopping"):
@@ -271,8 +361,17 @@ def send(cfg, path, prev, body, withdrawn):
     """Ask the memory and write down its receipt. From the moment the note of a tool is withdrawn
     until what waits to say it again is set aside, `stopping` says when: cut, asking again ends it.
     """
+    # What a correction keeps as history is not withdrawn: it can be said again. See follows().
+    gone = () if replaced(body) else prev.get("phrases", ())
+    if withdrawn:
+        # An earlier try withdrew it, whatever becomes of this one.
+        note_phrases(cfg, prev, gone)
     try:
+        if any(held(cfg, item) for item in body["observe"]):
+            ct.fail("WITHDRAWN_BEFORE")
         result, w = ct.invoke(cfg, "batch", body)
+        result, more = linked(result, body)
+        w = [*w, *more]
     except Refused:
         if withdrawn and prev.get("tool"):
             # An earlier try withdrew it and its answer was lost. Its receipt goes after stopping.
@@ -286,6 +385,8 @@ def send(cfg, path, prev, body, withdrawn):
             prev.update(state="unconfirmed", warning=str(exc))
             save(path, prev)
         raise
+    # Before the receipt: cut between the two, asking again comes back here.
+    note_phrases(cfg, prev, gone)
     prev.update(receipt=result, warnings=w, state="applied_unverified")
     prev.pop("warning", None)
     if prev.get("tool"):
@@ -304,7 +405,7 @@ def stop(path, prev, target, observations):
     if observations:
         # Without a receipt its new note is not known. The old one leads to it if it is there.
         rows = prev["receipt"]["observe"] if "receipt" in prev else [{"record_id": target["id"]}]
-        new = {"text": observations[0]["text"], "record_id": rows[0]["record_id"]}
+        new = {**observations[0], "record_id": rows[0]["record_id"]}
     aside = kept.cancel(prev["tool"], where, prev["stopping"], new)
     with lock():
         if "receipt" in prev:
@@ -314,26 +415,58 @@ def stop(path, prev, target, observations):
     return aside
 
 
+def foresee(cfg, target, correcting):
+    """What the person has to know of the old texts: whether they are kept, and how many earlier
+    versions go with a withdrawal. Nothing is added for a memory without history.
+    """
+    if not keeps_history(cfg):
+        return {}
+    if correcting:
+        return {"history": True}
+    count = ct.standing(cfg, [target["id"]])[0].get("earlier_versions", 0)
+    return {"earlier": count} if count else {}
+
+
+def foreseen(cfg, target):
+    """What the person was told of the old texts is still what would happen."""
+    if target.get("history"):
+        confirm(
+            keeps_history(cfg),
+            "This memory no longer keeps history: the old text would be erased. Propose it again.",
+        )
+    elif keeps_history(cfg):
+        count = foresee(cfg, target, False).get("earlier", 0)
+        confirm(
+            count == target.get("earlier", 0),
+            f"It would erase {count} earlier version(s), not what was said. Propose it again.",
+        )
+
+
 def current(cfg, target, observations=(), again=False):
-    """The note to correct or withdraw, if it is still the one that was shown."""
+    """The note to correct or withdraw, if it is still the one that was shown. Of several, the first
+    one with the text of all of them.
+    """
+    asked = targets(target)
     try:
-        old, w = get(cfg, target["id"])
+        rows, w = ct.records(cfg, [ident for ident, _ in asked])
     except Stop as e:
         # Gone from a dome. Waiting for it would hold back everything else.
         confirm("no such note" not in str(e), "The note is no longer there. Propose it again.")
         raise
-    if old["text"] is None:
+    gone = any(r["text"] is None for r in rows)
+    old = {**rows[0], "text": None if gone else PLUS.join(r["text"] for r in rows)}
+    if gone:
         # On a second try, the first one may have withdrawn it.
         confirm(again, "The note was already withdrawn. Read it again.")
         return old
     confirm(
-        old["version"] == target["version"]
+        [r["version"] for r in rows] == [version for _, version in asked]
         and sha(old["text"].encode()) == target["text"]
         and (again or not w),
         "The note has changed since it was shown. Read it and propose it again.",
     )
     confirm(
-        not observations or old["text"] != observations[0]["text"],
+        len(rows) > 1 or not observations or old["text"] != observations[0]["text"],
         "A correction must bring new content.",
     )
     return old
@@ -358,13 +491,142 @@ def history(limit=10):
 KINDS = ("decision", "lesson", "preference", "fact", "hypothesis")
 
 
+STACKED = re.compile(
+    rf"\s*\[(?:shared|project:(?P<project>[^\]]*)|{'|'.join(KINDS)})\]\s*", re.IGNORECASE
+)
+
+
+def phrase(text):
+    """What a note says, without any of the labels in front of it and as Cortex compares texts."""
+    while found := STACKED.match(text):
+        text = text[found.end() :]
+    return " ".join(unicodedata.normalize("NFC", text).split()).lower()
+
+
+def seal(cfg, said):
+    return key_for(cfg)(["phrase", said])
+
+
+def phrase_file(cfg, digest):
+    return home() / "receipts" / space(cfg) / f"phrase-{digest}.json"
+
+
+def phrases(cfg, target, text, observations):
+    """The phrases of all that each of these notes has said, as digests, by note: a note that is
+    erased takes its earlier versions with it. A correction of its labels alone leaves the phrase in
+    force.
+    """
+    idents = [ident for ident, _ in targets(target)]
+    # Only `cortex read` is offered with history, and a memory without it has nothing else to erase.
+    texts = ct.texts(cfg, idents) if cfg.get("read") else {idents[0]: [text]}
+    left = {"", *(phrase(item["text"]) for item in observations)}
+    return {i: sorted(seal(cfg, s) for s in {*map(phrase, texts[i])} - left) for i in idents}
+
+
+def note_phrases(cfg, prev, idents):
+    """Cortex marks a withdrawn text word for word, with its labels. The phrase alone is noted here,
+    as a digest, so that it is known whatever labels it had and however many.
+    """
+    for digest in {d for i in idents for d in prev.get("phrases", {}).get(i, ())}:
+        save(phrase_file(cfg, digest), {"date": prev["date"]})
+
+
+# The most that one question to the memory holds: beginnings, and bytes to compare.
+BEGINNINGS, COMPARED = 50_000, 100_000_000
+
+
+def beginnings(names, typed=()):
+    """All that Savia2 can have written before a phrase, given the names of the projects.
+
+    A saved text is the label of Savia2, if it put one (see `label` and `tag`), and then what the
+    person typed, which may begin with labels too: up to two, with or without spaces. Two that say
+    for whom it is are asked for only without the one of Savia2. `typed` are other beginnings to
+    ask for, whatever their length.
+    """
+    marks = ["[shared]", *(f"[project:{n}]" for n in sorted(names))]
+    kinds = [f"[{k}]" for k in KINDS]
+    own = ["", *(f"{m} {k}".strip() + " " for m in marks for k in ("", *kinds))]
+    whom, one = ([x + gap for x in found for gap in ("", " ")] for found in (marks, marks + kinds))
+    two = [a + b for a in one for b in one if a not in whom or b not in whom]
+    found = [o + t for o in own for t in ("", *typed, *one, *two)]
+    return list(dict.fromkeys([*found, *(a + b for a in whom for b in whom)]))
+
+
+def held(cfg, item):
+    """Whether this phrase was withdrawn under any label. What Savia2 withdrew is noted by its phrase.
+    What others did, or a Savia2 before those notes, only the memory knows, word for word: it is asked
+    for the forms that the phrase can have had. One that cannot tell, through its MCP server or
+    without a way to ask, still refuses the very same text.
+    """
+    if cfg["kind"] == "dome":
+        return False
+    text = body = item["text"]
+    names, typed = {item.get("project"), *projects.table()}, []
+    while found := STACKED.match(body):
+        names.add(found["project"])
+        typed.append(body)
+        body = body[found.end() :]
+    if not body:
+        return False
+    if not phrase_file(cfg, seal(cfg, phrase(body))).exists() and not asked_for(
+        cfg, body, names - {None}, typed
+    ):
+        return False
+    # A label that moved to the fields leaves its old form withdrawn, while the note is there.
+    project = item.get("project") or owner(text)
+    rows = ct.recall(cfg, [("search", body.splitlines()[0][:200])], WINDOW)["records"]
+    return not any(
+        r["text"] and bare(r["text"]) == body and owner(r["text"], r.get("project")) == project
+        for r in rows
+    )
+
+
+def asked_for(cfg, body, names, typed):
+    """Whether the memory holds as withdrawn one of the forms of this phrase."""
+    if cfg["mcp"]:
+        return False
+    # The same words as now, with all or some of the labels that they begin with.
+    typed = [t[: len(t) - len(body)] for t in typed]
+    asked = beginnings(names, typed)
+    size = max(1, min(BEGINNINGS, COMPARED // (len(body.encode()) + 100)))
+    parts = (asked[i : i + size] for i in range(0, len(asked), size))
+    question = {"queries": [], "limit": 1, "rest": body}
+    return any(
+        any(ct.invoke(cfg, "recall", {**question, "withdrawn": part})[0]["withdrawn"] or ())
+        for part in parts
+    )
+
+
 OUTBOX = "outbox"
 
 
 def label(text, kind=None, project=None, extra=""):
-    """Tags in the text let any client, now or later, find what belongs to a project."""
+    """Tags in the text, for a memory without fields: what belongs to a project is found by them."""
     mark = f"[project:{project}]" if project else "[shared]"
     return f"{mark}{extra}{f' [{kind}]' if kind else ''} {text}"
+
+
+def fields_in(brain, project=None):
+    """The same for a memory by its name, or the one of that project, also while its database
+    cannot be opened.
+    """
+    try:
+        brain = brain or projects.memory_of(project) or brains.table()["default"]
+        if not brain or brains.entry(brain)["kind"] == "dome":
+            return False
+        entry = components.ready("cortex")
+    except Stop:
+        return False
+    return bool(entry and entry.get("fields") and not entry["mcp"])
+
+
+def labelled(item):
+    """A note as a memory without fields takes it."""
+    if "fields" not in item:
+        return item
+    fields = item["fields"]
+    text = label(item["text"], fields.get("kind"), fields.get("project"))
+    return {**{k: v for k, v in item.items() if k != "fields"}, "text": text}
 
 
 def remember(notes, project=None):
@@ -374,11 +636,13 @@ def remember(notes, project=None):
     return proposals.propose(notes, project)
 
 
-def change(notes, ident, version, reason):
-    """Propose to correct a note, or to withdraw it if there is no new text."""
+def change(notes, ident, version, reason, also=()):
+    """Propose to correct a note, or to withdraw it if there is no new text. `also` gives the
+    identifier and the version of others that the new note replaces too.
+    """
     from . import proposals  # which builds on this module
 
-    return proposals.amend(notes, ident, version, reason)
+    return proposals.amend(notes, ident, version, reason, also)
 
 
 def outbox(entry):
@@ -391,6 +655,7 @@ def keep_card(note, project=None):
     """Save the card of a tool. If the memory cannot take it now, it waits and is delivered later."""
     entry = {"date": instant(), "notes": [note], "project": project or projects.active()}
     entry["memory"] = brains.current() if brains.table()["default"] else None
+    entry["notes"] = [card(note, entry["memory"])]
     path = outbox(entry)
     with lock():
         save(path, entry)
@@ -405,19 +670,60 @@ def keep_card(note, project=None):
     return out
 
 
+def card(note, brain):
+    """The card of a tool as that memory takes it."""
+    return clean(note) if fields_in(brain) else note
+
+
+def clean(note):
+    """A note whose label says for whom it is, with that in its fields instead."""
+    found = LABEL.match(note["text"])
+    if not found:
+        return note
+    fields = {"project": found["project"]} if found["project"] else {}
+    return {**note, "text": note["text"][found.end() :], "fields": fields}
+
+
 def reason_of(e):
     return str(e) if isinstance(e, Stop) else "The memory did not answer."
 
 
-def tag(notes, project):
+def tag(notes, project, brain=None):
+    """Each note as the memory it goes to takes it: project and class as fields, or as labels."""
+    fields = fields_in(brain, project)
     rows = []
     for item in notes:
-        text = item["text"].strip()
+        if "fields" in item:
+            rows.append(item)
+            continue
+        row = {k: v for k, v in item.items() if k != "kind"}
+        row["text"] = text = item["text"].strip()
         # A text cannot choose another project: the label belongs to the harness.
         tagged = text.startswith("[shared]") or (project and owned(text, project))
-        text = text if tagged else label(text, item.get("kind"), project)
-        rows.append({**{k: v for k, v in item.items() if k != "kind"}, "text": text})
+        if fields:
+            clean = unlabel(text if tagged else "", item.get("kind"))
+            where, kind, body = clean or (project, item.get("kind"), text)
+            # What would still begin with a label is content, and needs ours in front.
+            if body and not body.startswith(("[shared]", "[project:")):
+                found = {"project": where, "kind": kind}
+                row.update(text=body, fields={k: v for k, v in found.items() if v})
+                rows.append(row)
+                continue
+        row["text"] = text if tagged else label(text, item.get("kind"), project)
+        rows.append(row)
     return rows
+
+
+def unlabel(text, kind=None):
+    """(project or None, class or None, the rest) of a text that begins with our labels."""
+    found = LABEL.match(text)
+    if not found:
+        return None
+    body = text[found.end() :]
+    if kind and found["kind"] not in (None, kind):
+        # Two classes: the one in the text stays there.
+        body = f"[{found['kind']}] {body}"
+    return found["project"], kind or found["kind"], body
 
 
 def destination(entry):
@@ -485,7 +791,10 @@ def learn(text, extra, source, project=None):
     from . import proposals  # which builds on this module
 
     note = label(text, None, project or projects.active(), extra)
-    return proposals.propose([{"text": note, "source": source}], project, kind="lesson")
+    item = {"text": note, "source": source}
+    if fields_in(None, project):
+        item["kind"] = "lesson"
+    return proposals.propose([item], project, kind="lesson")
 
 
 space = ct.space

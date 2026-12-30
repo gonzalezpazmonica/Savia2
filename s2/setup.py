@@ -15,16 +15,17 @@ from . import transport as ct
 from .base import ROOT, Stop, home, lock, need, read, save
 
 
-def found():
+def found(theirs=None):
     """Memories already on this computer, looking only in the usual places."""
     me, state = Path.home(), Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
     places = [me / n for n in ("savia-cortex", "cortex", "my-cortex", ".savia-cortex")]
     places += sorted((state / "savia2").glob("*/cortex"))
-    mine = home() / "cortex"
+    # The default memory has its own option.
+    known = (home() / "cortex", Path(theirs["home"]) if theirs else None)
     out = [
         {"value": f"cortex:{p}", "label": f"Your existing Cortex in {p}"}
         for p in places
-        if p != mine and (p / "scope.json").is_file() and (p / "cortex.sqlite").is_file()
+        if p not in known and (p / "scope.json").is_file() and (p / "cortex.sqlite").is_file()
     ]
     lists = [os.environ.get("SAVIA_VAULTS_DOMES"), me / "savia/savia-vaults.domes.json"]
     lists += [me / "savia-vaults.domes.json", ROOT.parent / "savia/savia-vaults.domes.json"]
@@ -56,10 +57,71 @@ def memory_step():
     return memory_question(problem)
 
 
+def default_memory():
+    """The default memory of the person, or None if this Cortex does not say where it is."""
+    try:
+        return ct.where()
+    except (Stop, OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired):
+        return None
+
+
+def default_option(theirs):
+    """One store for every program of the person is offered first, whether it is there or not."""
+    if not theirs or theirs["lost"]:
+        return []
+    value, what = "new-default", "Create the default Cortex of this computer"
+    if theirs["exists"]:
+        value, what = "default", "Your default Cortex"
+    label = f"{what}, in {theirs['home']} (recommended). One for all your programs: {ct.SHARED}"
+    return [{"value": value, "label": label}]
+
+
+def beside(aside):
+    """Whether who uses another Cortex by default has the default one as well. Nothing is touched.
+
+    What takes time is asked in the executor given. Returns a function that waits for the answer.
+    """
+    name = brains.table()["default"]
+    # The memory of one project is apart on purpose.
+    if not name or brains.current() != name:
+        return dict
+    entry, engine = brains.entry(name), ct.engine()
+    if entry["kind"] == "dome" or entry.get("shared"):
+        return dict
+    cfg = ct.configuration(name)
+    if cfg.get("shared"):
+        return dict
+    asked = aside.submit(ct.where, engine, 8)
+
+    def answer():
+        found = asked.result()
+        if not found or not found["exists"]:
+            return {}
+        if Path(found["database"]).resolve() == Path(ct.paths(cfg)[1]):
+            return {}
+        return {
+            "default_memory": {
+                "home": found["home"],
+                "state": "There is also a default Cortex for all the programs of the person: "
+                f"{ct.SHARED}. Savia2 goes on with the memory it had. Nothing was joined, moved "
+                "or deleted.",
+                "join": ct.joining(cfg, found, engine["repo"]),
+                "then": f"{ct.JOIN} Once joined, to use it here: ./savia memory add {name} --shared",
+            }
+        }
+
+    return answer
+
+
 def memory_question(problem=None):
     question = "Where should Savia2 keep what it learns, and recover it from?"
+    theirs = default_memory()
+    if theirs and theirs["lost"]:
+        lost = ct.LOST_DEFAULT.format(theirs["home"])
+        problem = f"{problem} {lost}" if problem else lost
     options = [
-        *found(),
+        *default_option(theirs),
+        *found(theirs),
         {"value": "own", "label": "A new private space on this computer, with Cortex"},
         {
             "value": "cortex:PATH",
@@ -180,8 +242,13 @@ def answer(step, value):
 
 def set_memory(value):
     kind, _, where = value.partition(":")
-    need(kind == "own" or where not in ("", "PATH"), "Give the folder after the colon.")
-    if kind == "own":
+    alone = kind in ("own", "default", "new-default")
+    need(alone or where not in ("", "PATH"), "Give the folder after the colon.")
+    if kind in ("default", "new-default"):
+        if kind == "new-default":
+            ct.create_default()
+        out = ct.attach("main", "shared", True)
+    elif kind == "own":
         ct.node()
         brains.put("main", {"kind": "own"}, True)
         out = ct.prepare("main")
@@ -190,7 +257,7 @@ def set_memory(value):
     elif kind == "dome":
         out = ct.attach("main", "dome", True, path=where)
     else:
-        raise Stop("Choose own, cortex:PATH or dome:PATH.")
+        raise Stop("Choose default, own, cortex:PATH or dome:PATH.")
     waiting = memory.flush()
     return {**out, **({"outbox": waiting} if waiting["delivered"] or waiting["waiting"] else {})}
 
