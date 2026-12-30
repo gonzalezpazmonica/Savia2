@@ -14,12 +14,12 @@ from unittest.mock import patch
 
 from test_fields import EDITION, Projected
 from test_memory import needs_node
-from test_savia import Fresh
+from test_savia import Fresh, saved
 
-from s2 import components, contracts, recall, setup, start
+from s2 import components, contracts, kept, recall, setup, start
 from s2 import memory as mem
 from s2 import transport as ct
-from s2.base import Refused, Stop
+from s2.base import ROOT, Refused, Stop
 
 PUBLIC = bool(EDITION) and (Path(EDITION) / "src/start.ts").is_file()
 needs_public = unittest.skipUnless(PUBLIC, "SAVIA2_TEST_CORTEX is not a Cortex with `cortex read`")
@@ -231,6 +231,52 @@ class History(unittest.TestCase):
             self.view(Server({"cortex_get": row("b")}), history=True)
 
 
+class KeptThroughTheServer(Fresh):
+    """The card of a tool whose project is in its field, in a memory read through its server."""
+
+    REC = {
+        "name": "hose",
+        "does": "Waters.",
+        "script": "print()",
+        "digest": "d",
+        "changes": False,
+        "sample": [],
+        "project": "garden",
+    }
+
+    def setUp(self):
+        super().setUp()
+        text = recall.bare(kept.draft(self.REC)["text"])
+        self.card = row("h", text=text, project="garden")
+        for target, value in (
+            ("s2.transport.configuration", {**CFG, "read": True}),
+            ("s2.transport.is_new", False),
+            ("s2.brains.table", {"default": "main"}),
+            ("s2.transport.records", ([self.card], [])),
+        ):
+            patched = patch(target, return_value=value)
+            patched.start()
+            self.addCleanup(patched.stop)
+        found = patch("s2.transport.recall", self.literal)
+        found.start()
+        self.addCleanup(found.stop)
+
+    def literal(self, _cfg, queries, _limit):
+        """A literal search, within a project when it is asked for."""
+        hit = any(
+            q[1] in self.card["text"] and (len(q) < 3 or q[2]["project"] == self.card["project"])
+            for q in queries
+        )
+        return {"records": [self.card] if hit else [], "warnings": []}
+
+    def test_its_notes_are_found(self):
+        found = kept.notes("garden", "hose")
+        self.assertEqual([n["record_id"] for n in found], ["h"])
+
+    def test_a_tool_kept_before_notes_were_linked_is_found(self):
+        self.assertEqual(kept.consult("main", [dict(self.REC)]), {})
+
+
 @needs_node
 class BuiltIn(Fresh):
     def setUp(self):
@@ -246,6 +292,24 @@ class BuiltIn(Fresh):
         ident = saved([{"text": "The fig is ripe.", "source": "t"}])["observe"][0]["record_id"]
         with self.assertRaisesRegex(Stop, "history"):
             mem.view(ident, history=True)
+
+    def test_the_command_line_says_it_has_no_history(self):
+        ident = saved([{"text": "The fig is ripe.", "source": "t"}])["observe"][0]["record_id"]
+        out = self.cli("memory", "read", ident, "--history", rc=2)
+        self.assertEqual(out, {"error": "This memory does not offer the history of a note."})
+
+    def test_the_command_line_refuses_a_missing_note(self):
+        saved([{"text": "The fig is ripe.", "source": "t"}])
+        out = self.cli("memory", "read", "none", rc=2)
+        self.assertEqual(list(out), ["error"])
+        self.assertNotIn("fig", out["error"])
+
+    def test_the_help_names_the_option(self):
+        done = subprocess.run(
+            [str(ROOT / "savia"), "memory", "read", "--help"], capture_output=True, timeout=30
+        )
+        self.assertEqual(done.returncode, 0)
+        self.assertIn(b"--history", done.stdout)
 
 
 @needs_node
@@ -497,3 +561,35 @@ class Public(Projected):
         shutil.copytree(EDITION, copy, ignore=shutil.ignore_patterns(".git", "node_modules"))
         with patch("s2.transport.invoke", other):
             self.assertIs(contracts.cortex(copy)["read"], False)
+
+    def test_the_command_line_gives_the_history_when_asked(self):
+        ident = self.correct(self.fill()[0], "The parsley is dry.")
+        out = self.cli("memory", "read", ident, "--history")
+        self.assertEqual([v["state"] for v in out["versions"]], ["replaced", "current"])
+        self.assertEqual(out["versions"][0]["untrusted_text"], "The parsley is green.")
+
+    def test_the_command_line_gives_no_history_unasked(self):
+        ident = self.correct(self.fill()[0], "The parsley is dry.")
+        out = self.cli("memory", "read", ident)
+        self.assertEqual(out["untrusted_text"], "The parsley is dry.")
+        self.assertNotIn("versions", out)
+        self.assertNotIn("green", json.dumps(out))
+
+    def test_the_command_line_shows_the_state_of_a_withdrawn_note(self):
+        ids = self.fill()
+        ct.invoke(ct.configuration(), "batch", contracts.batch([], [(ids[1], 1)]))
+        out = self.cli("memory", "read", ids[1], "--history")
+        self.assertEqual((out["state"], out["versions"]), ("withdrawn", []))
+        self.assertNotIn("kettle", json.dumps(out))
+
+    def test_the_command_line_refuses_the_history_of_a_missing_note(self):
+        self.fill()
+        out = self.cli("memory", "read", "none", "--history", rc=2)
+        self.assertEqual(out, {"error": "Cortex · NOT_FOUND"})
+
+    def test_a_tool_of_the_project_is_found_through_the_server(self):
+        self.outside({"text": "[tool:hose] Waters.", "project": "garden"})
+        one, two = self.through(mcp=True, fields=False)
+        with one, two:
+            found = kept.notes("garden", "hose")
+        self.assertEqual([n["text"] for n in found], ["[tool:hose] Waters."])
