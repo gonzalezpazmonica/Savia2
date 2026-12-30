@@ -33,7 +33,7 @@ Git only follows `https`, `ssh` and local addresses. The digest covers every fil
 
 The rules read the text of the command. They stop a slip, and not someone who wants to get around them: a script can do inside whatever its name does not say. To change a rule, or to bring a tool back, edit that file. A rule in `deny` cannot be undone from another settings file.
 
-The same file runs two hooks around each question the client asks you, `./savia memory gate` before and after it. Before, a question about a proposal is stopped if it does not show its exact text. Afterwards, your choice is written down, and `memory approve` refuses without your ✓. They run on your computer and only look at questions about proposals. They stop mistakes, not malice: an assistant that can run commands as you can get around them. [How far the check goes](docs/MEMORY.md#from-saying-it-to-saving-it).
+The same file runs two hooks around each question the client asks you, `./savia memory gate` before and after it. Before, a question about a proposal is stopped if it does not show its exact text. Afterwards, your choice is written down, and `memory approve` refuses without your ✓. They run on your computer and only look at questions about proposals and about choices of the catalogue (`./savia cap choose` and `cap outcome`), which change nothing without your ✓. They stop mistakes, not malice: an assistant that can run commands as you can get around them. [How far the check goes](docs/MEMORY.md#from-saying-it-to-saving-it).
 
 ## When it uses the network
 
@@ -47,10 +47,13 @@ There is no telemetry. **Your AI client does send data to its provider**, includ
 
 The profile in `~/.local/state/savia2/main` has 700 permissions and is **not encrypted**. It can hold the last forty outputs of commands, for up to a day, your tools, proposals waiting for your decision with their whole text, what you answered to them, approved notes waiting to be saved, task goals, evidence and the last seven daily copies of your Cortex. A folder of Markdown has the permissions you gave it.
 
+Each plan shown with `./savia cap plan` also stays in the profile, under `evolve/`: your goal, the jobs, the finish line, the candidates, every text you were asked to approve and the trail of what was done. It does not expire and no command deletes it: remove the folder by hand. The catalogue keeps its own copy of what was chosen, in `~/.capability-catalog/evolution`.
+
 ## What it does not stop
 
 - **Instructions hidden in a note, a source or a method.** Invisible text is refused when saving, and notes are labelled as data without authority, but a model can still obey them. The permissions of your client are the real barrier: keep it asking before it publishes, deletes, spends or uses secrets.
 - **A tool that lies about its effects.** Savia2 checks its digest, hides your secrets from it and compares the Git state of the repository. It does not confine it. Outside Claude Code, nobody asks before keeping one.
 - **Another process of your user.** It can read or change the profile, the receipts and the digests.
+- **A yes written by hand.** Your ✓, both to save a memory note and to choose or note something of the catalogue, is a file in your profile. The question protects you from mistakes and from programs that cannot reach that folder. It does not protect you from whoever can already write there: they can give themselves the yes.
 - **Mixing projects in a shared memory.** `memory search` looks everywhere, and so does `memory recall TEXT` outside any project. Give confidential work its own memory.
 - **Copies already made.** Withdrawing a note does not reach transcripts, old backups or the Git history of a dome.

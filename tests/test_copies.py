@@ -625,7 +625,7 @@ class Copies(test_savia.Fresh):
                 [str(ROOT / "savia"), "memory", "restore", "--help"],
                 capture_output=True,
                 text=True,
-                timeout=30,
+                timeout=test_savia.HANG,
             ).stdout
         self.assertIn("COPY:returning=ID,ID", said)
 

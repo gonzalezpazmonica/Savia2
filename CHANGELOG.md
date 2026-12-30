@@ -18,6 +18,8 @@
 - The start and `./savia memory recall` say how many notes of each class there are and how many they leave out. The oldest and the newest of every class enter, also with more than fifty notes in Cortex.
 - The start says how many proposals, refused notes and damaged notes wait for a decision, and does not repeat a lesson that lost its source.
 - When Cortex cannot be read in full for a reason other than its size, the start says so with the code of the error.
+- `./savia cap plan GOAL --job "field: job" --done-when "…"` shows, for one to four jobs, the candidates of the open catalogue, where each one comes from and which jobs are left without one. It activates and chooses nothing. [What a goal could use](docs/TOOLS.md#see-what-a-goal-could-use)
+- `./savia cap choose`, `cap check` and `cap outcome` close the cycle: one candidate, or none, for one job of a plan; the finish line; and how it went, in your word. Nothing changes without your ✓ under the exact text, which only Claude Code can record for now; it does not stop [whoever can already write in your profile](SECURITY.md#what-it-does-not-stop). `cap show ID --plan PLAN` tells the catalogue that a chosen method was read, and the trail says so, or says `unconfirmed` when the catalogue does not show it as read. [Choose, check and note how it went](docs/TOOLS.md#choose-check-and-note-how-it-went)
 
 ### Changed
 
@@ -25,6 +27,8 @@
 - **You approve the exact text.** Savia2 asks with your client's question, up to four notes at a time: ✓ save, ✎ change or ✗ do not save. In Claude Code, two hooks check that the question showed the whole text and that you chose ✓; `memory approve` refuses without that yes, and each yes serves once. In other clients it works, and the note says `yes declared by the assistant`.
 - Withdrawing the note of a tool turns the tool off: it is not run, not offered and cannot check a delivery. The script stays in the profile until you drop it. A silent memory, a note still waiting or a tool kept before this change leave it working, and `tool use` says so. A tool can be kept again after its note was withdrawn.
 - A copy is now one `.zip` with the export of Cortex (over its limit, the database), the withdrawal ledger and its mark, and it counts only if the three match. Earlier copies are still recovered. `memory backup` says where the withdrawal key is, which no copy holds.
+- `./savia call catalog evolve` is refused, with or without `--write`: that tool can change the state of the catalogue.
+- Loading a method, with `cap show` or `call catalog load_capability`, no longer marks it as read in any project of the catalogue, and `call catalog` refuses a `project`. With temporary files inside a repository, `cap plan` no longer takes the state of that repository for its own.
 - Internal: memory is split by responsibility (`s2/recall.py`, `s2/copies.py`, `s2/demo.py`).
 
 ### Removed
