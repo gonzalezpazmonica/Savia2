@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.1 · 2026-12-30
+
+**Update if you follow the newest Cortex.** 0.7.0 refuses its edition of 29 December and goes on with the one in use, because it compared two version numbers that changed.
+
+- Savia2 no longer looks at the version of the export of Cortex, nor at that of its MCP answers. What they do is rehearsed before adopting an edition.
+- Copies keep what a note said before Cortex corrected it, and recovering one brings it back as history. The rehearsal checks it.
+- When recovering, a note that was corrected after the copy is hidden, not erased as if it had been withdrawn. If it was withdrawn later, the withdrawal prevails.
+- Savia is no longer public. Nothing here links to it: the built-in methods link to the same texts in the Open Capability Catalog, and the automatic tests stopped downloading Savia Vaults. Whoever has it checks it with `tests/probe_real.py --vaults`.
+
 ## 0.7.0 · 2026-12-29
 
 **Savia2 no longer saves on its own.** It proposes, you see the exact text and you approve it, one fact per note. [How it works](docs/MEMORY.md#from-saying-it-to-saving-it) · [Coming from 0.6](docs/MEMORY.md#coming-from-06)

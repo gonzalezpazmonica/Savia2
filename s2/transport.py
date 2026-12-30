@@ -429,7 +429,7 @@ def through_mcp(cfg, op, args):
             if not ok:
                 fail(*reported(value), cfg)
             need(
-                value.get("schema_version") == "1" and value.get("status") == "ok",
+                value.get("status") == "ok" and type(value.get("data")) is dict,
                 "Incompatible Cortex answer.",
             )
             return value["data"]

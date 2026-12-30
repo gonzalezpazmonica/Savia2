@@ -1,15 +1,16 @@
-# Verification of Savia2 0.7.0
+# Verification of Savia2 0.7.1
 
 ## What was checked
 
 | Check | Method and scope |
 |---|---|
-| CLI and modules | 482 tests on Linux with synthetic data, locally on Python 3.10 and 3.14 and Node.js 22.23. [CI](../.github/workflows/test.yml) repeats them on Python 3.10 and 3.13, with Node.js 22 and 24 |
+| CLI and modules | 494 tests on Linux with synthetic data, locally on Python 3.13 and Node.js 22.24. [CI](../.github/workflows/test.yml) repeats them on Python 3.10 and 3.13, with Node.js 22 and 24 |
 | Do the tests notice? | Five faults were introduced on purpose. Four were caught; the fifth showed a missing test, now written |
 | The case that led to 0.3 | The edition of the catalogue that blocked 0.2 (35c61b4b, semantic search) was adopted by 0.3 |
 | Cortex that evolves | On a copy of 745db9e: an internal rename moved reading to its MCP server; a broken edition was refused and saving went on; a later fix was adopted |
 | A tool from the future | Added to a copy of the catalogue, it could be listed and called without changing Savia2 |
-| A real dome | Savia Vaults 0.3.0 over MCP: save, search, recall, correct, withdraw, and a note written by hand used as a source |
+| Cortex with history | The edition of 29 December 2026 (7f65fcb), adopted by a profile that the built-in engine had started. A note was corrected in Cortex and another withdrawn, a copy was made, and a third was corrected later. Recovering, from an export and from a whole database, brought back what the first one said before and showed neither of the others |
+| A real dome | Savia Vaults 0.3.0 over MCP, on 29 December 2026: save, search, recall, correct, withdraw, and a note written by hand used as a source. It is not public, so the automatic tests no longer repeat it |
 | Memory that is away | Outage, unknown result and refusal, in Cortex and in a dome. Nothing lost and nothing repeated |
 | Setup | Interrupted, failed download, database or dome that disappears, and memories already on the computer |
 | From proposing to recovering | Only with public commands, over Cortex and a folder of Markdown: propose, approve, open another session, correct, keep a tool and withdraw its note. In Cortex, also copy, lose the base and recover. What was withdrawn appears in no later answer |

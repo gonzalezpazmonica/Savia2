@@ -69,6 +69,42 @@ def faults(expected, found):
     return out | ({"unexpected"} if set(found) - set(expected) else set())
 
 
+def line(ident, **more):
+    """A line of the withdrawal ledger. A correction adds `superseded_by`; a withdrawal, its mark."""
+    row = {"namespace": "personal", "id": ident, **more}
+    return json.dumps(row, separators=(",", ":")) + "\n"
+
+
+class Ledgers(unittest.TestCase):
+    def test_a_corrected_note_counts_for_the_mark_and_is_not_withdrawn(self):
+        text = line("a", superseded_by="b") + line("c", mark="1") + line("d")
+        ledger = copies.Ledger(text, "personal")
+        self.assertEqual(ledger.ids, ["a", "c", "d"])
+        self.assertEqual(ledger.mark, copies.marks(["a", "c", "d"])[-1])
+        self.assertEqual(ledger.withdrawn, {"c", "d"})
+        # It was corrected first and withdrawn later.
+        self.assertIn("a", copies.Ledger(text + line("a"), "personal").withdrawn)
+        # In doubt it counts as withdrawn, which hides more.
+        self.assertEqual(copies.Ledger(line("a", superseded_by=None), "personal").withdrawn, {"a"})
+
+    def test_of_all_that_is_said_of_a_note_what_says_most_stays(self):
+        corrected, gone = line("a", superseded_by="b"), line("a")
+        marked, joined = line("a", mark="1"), line("a", mark="2", mark_namespace="other")
+        for said, left in (
+            ([corrected, gone], gone),
+            ([gone, corrected], gone),
+            ([corrected, gone, marked], marked),
+            ([marked, corrected], marked),
+            # Another base was joined to this one: its mark also recognises the text.
+            ([marked, joined, marked], marked + joined),
+            ([marked, line("a", mark="3")], marked),
+            ([corrected + line("c"), line("d") + gone], gone + line("c") + line("d")),
+        ):
+            with self.subTest(said):
+                ledgers = [copies.Ledger(text, "personal") for text in said]
+                self.assertEqual(copies.merged(ledgers), left)
+
+
 @unittest.skipUnless(shutil.which("node"), "Cortex needs Node.js")
 class Copies(test_savia.Fresh):
     def setUp(self):
@@ -355,6 +391,16 @@ class Copies(test_savia.Fresh):
             row = con.execute("SELECT text, version FROM records WHERE id=?", (late,)).fetchone()
         self.assertEqual(row, (None, 2))
 
+    def test_what_was_corrected_after_the_copy_is_hidden_and_not_erased(self):
+        corrected, gone = self.save("Before"), self.save("Secret")
+        with full():
+            mem.backup()
+        with Path(ct.paths(ct.configuration())[1] + ".withdrawn").open("a") as ledger:
+            ledger.write(line(corrected, superseded_by="another") + line(gone))
+        mem.restore()
+        self.assertEqual(held(self.cortex), {corrected: None, gone: None})
+        self.assertEqual(texts(self.cortex), {corrected: sha(b"[shared] Before"), gone: None})
+
     # A cut at any step.
 
     def cuts(self, act, check):
@@ -545,6 +591,33 @@ class Copies(test_savia.Fresh):
                     contracts.cortex(repo)
         with patch("s2.copies.notes", return_value={}), self.assertRaisesRegex(Stop, "database"):
             contracts.cortex(ct.ENGINE)
+
+    def test_an_edition_whose_copies_lose_what_a_note_said_is_not_adopted(self):
+        """The built-in engine cannot correct a note, so here it says that it did."""
+        real = ct.invoke
+
+        def corrects(cfg, op, args):
+            if op == "batch" and args["observe"] and "replaces" in args["observe"][0]:
+                (new,) = args["observe"]
+                (old,) = new.pop("replaces")
+                args = contracts.batch([new["text"]], [(old["record_id"], 1)])
+            return real(cfg, op, args)
+
+        with patch("s2.transport.invoke", side_effect=corrects):
+            with self.assertRaisesRegex(Stop, "loses what a note said"):
+                contracts.cortex(ct.ENGINE)
+
+    def test_an_answer_counts_by_what_it_holds_and_not_by_its_version(self):
+        said = {"schema_version": "3", "status": "ok", "data": {"hits": []}, "warnings": []}
+        cfg = {"kind": "own", "mcp": True}
+        with patch("s2.transport.server") as server:
+            call = server.return_value.__enter__.return_value.call
+            call.return_value = (True, said)
+            self.assertEqual(ct.invoke(cfg, "search", {}), ({"hits": []}, []))
+            for wrong in ({**said, "status": "partial"}, {**said, "data": None}, {}):
+                call.return_value = (True, wrong)
+                with self.subTest(wrong), self.assertRaisesRegex(Stop, "Incompatible"):
+                    ct.invoke(cfg, "search", {})
 
     def test_the_help_says_how_to_go_on(self):
         with patch.dict(os.environ, COLUMNS="200"):
