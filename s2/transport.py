@@ -669,6 +669,12 @@ def standing(cfg, idents):
     return step["records"]
 
 
+def texts(cfg, idents):
+    """Every text that each of these notes has now or had before, by note."""
+    steps, _ = read_steps(cfg, [{"op": "history", "record_id": i} for i in idents])
+    return {i: [v["text"] for v in s["versions"] if v["text"]] for i, s in zip(idents, steps)}
+
+
 def told_by(me, row):
     """The source of a note and, if another program saved it in the shared memory, which one and by
     which door it came in. That is what the program declared. `me` is None in any other memory.

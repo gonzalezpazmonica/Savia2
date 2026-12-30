@@ -172,22 +172,26 @@ def linked(result, body):
 NOT_KEPT = "{} of the replaced notes came from another one: Cortex erased it instead of keeping it."
 
 
-def follows(cfg, result, body):
+def follows(cfg, prev, body):
     """Each replaced note leads to the new one. Returns what to say of those that were not kept."""
     olds = [t["record_id"] for t in replaced(body)]
     if not olds:
         return []
-    new, erased = result["observe"][0]["record_id"], 0
+    new, erased = prev["receipt"]["observe"][0]["record_id"], []
     for row in ct.standing(cfg, olds):
         need(row.get("replaced_by") == new, "The old note does not lead to the new one.")
-        erased += row["status"] == "withdrawn"
-    return [NOT_KEPT.format(erased)] if erased else []
+        if row["status"] == "withdrawn":
+            erased.append(row["record_id"])
+    note_phrases(cfg, prev, erased)
+    return [NOT_KEPT.format(len(erased))] if erased else []
 
 
-def check(cfg, result, body):
+def check(cfg, prev, body):
+    # First: whatever else is found, what was erased is known from here on.
+    unkept, result = follows(cfg, prev, body), prev["receipt"]
     sides = ("observe", "retire")
     olds = body["retire"] or replaced(body)
-    sent, body = body, {**body, "retire": olds}
+    body = {**body, "retire": olds}
     for side in sides:
         need(len(result[side]) == len(body[side]), "The batch lacks some receipts.")
     docs, warnings = ct.records(cfg, [row["record_id"] for side in sides for row in result[side]])
@@ -217,7 +221,7 @@ def check(cfg, result, body):
                     and doc["withdrawn_at"],
                     "Withdrawal not verified.",
                 )
-    return [*warnings, *follows(cfg, result, sent)]
+    return [*warnings, *unkept]
 
 
 def confirm(condition, why):
@@ -317,12 +321,8 @@ def apply(entry):
                 tool = None
                 if old["text"] and not edition:
                     tool = kept.card_of(old["text"], old.get("project"))
-                said = old["text"] and phrase(old["text"])
-                # What a correction keeps as history is not withdrawn: it can be said again.
-                if said and cfg["kind"] != "dome" and not history:
-                    # A correction of its labels alone leaves the phrase in force.
-                    if not observations or phrase(observations[0]["text"]) != said:
-                        prev["phrase"] = seal(cfg, said)
+                if old["text"] and cfg["kind"] != "dome":
+                    prev["phrases"] = phrases(cfg, target, old["text"], observations)
                 if tool:
                     prev["tool"] = {**tool, "since": old["observed_at"]}
             elif entry.get("attempted") and not again:
@@ -333,7 +333,7 @@ def apply(entry):
         try:
             if not cached:
                 send(cfg, path, prev, body, again and target and old["text"] is None)
-            warnings = check(cfg, prev["receipt"], body)
+            warnings = check(cfg, prev, body)
         except Refused as e:
             # What it withdrew is still withdrawn, whatever happened to its new note since.
             if not prev.get("stopping"):
@@ -361,9 +361,11 @@ def send(cfg, path, prev, body, withdrawn):
     """Ask the memory and write down its receipt. From the moment the note of a tool is withdrawn
     until what waits to say it again is set aside, `stopping` says when: cut, asking again ends it.
     """
+    # What a correction keeps as history is not withdrawn: it can be said again. See follows().
+    gone = () if replaced(body) else prev.get("phrases", ())
     if withdrawn:
         # An earlier try withdrew it, whatever becomes of this one.
-        note_phrase(cfg, prev)
+        note_phrases(cfg, prev, gone)
     try:
         if any(held(cfg, item) for item in body["observe"]):
             ct.fail("WITHDRAWN_BEFORE")
@@ -384,7 +386,7 @@ def send(cfg, path, prev, body, withdrawn):
             save(path, prev)
         raise
     # Before the receipt: cut between the two, asking again comes back here.
-    note_phrase(cfg, prev)
+    note_phrases(cfg, prev, gone)
     prev.update(receipt=result, warnings=w, state="applied_unverified")
     prev.pop("warning", None)
     if prev.get("tool"):
@@ -509,12 +511,24 @@ def phrase_file(cfg, digest):
     return home() / "receipts" / space(cfg) / f"phrase-{digest}.json"
 
 
-def note_phrase(cfg, prev):
+def phrases(cfg, target, text, observations):
+    """The phrases of all that each of these notes has said, as digests, by note: a note that is
+    erased takes its earlier versions with it. A correction of its labels alone leaves the phrase in
+    force.
+    """
+    idents = [ident for ident, _ in targets(target)]
+    # Only `cortex read` is offered with history, and a memory without it has nothing else to erase.
+    texts = ct.texts(cfg, idents) if cfg.get("read") else {idents[0]: [text]}
+    left = {"", *(phrase(item["text"]) for item in observations)}
+    return {i: sorted(seal(cfg, s) for s in {*map(phrase, texts[i])} - left) for i in idents}
+
+
+def note_phrases(cfg, prev, idents):
     """Cortex marks a withdrawn text word for word, with its labels. The phrase alone is noted here,
     as a digest, so that it is known whatever labels it had and however many.
     """
-    if "phrase" in prev:
-        save(phrase_file(cfg, prev["phrase"]), {"date": prev["date"]})
+    for digest in {d for i in idents for d in prev.get("phrases", {}).get(i, ())}:
+        save(phrase_file(cfg, digest), {"date": prev["date"]})
 
 
 # The most that one question to the memory holds: beginnings, and bytes to compare.
