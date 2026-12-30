@@ -33,7 +33,7 @@ from .base import (
     sha,
     utc,
 )
-from .recall import bare
+from .recall import bare, reads_fields
 
 LIMIT = 32768
 SECONDS = 300
@@ -488,7 +488,7 @@ def notes(project, ident=None):
     if brains.table()["default"] is None or ct.is_new(cfg):
         return []
     queries, most = [("search", asked)], 20
-    if memory.takes_fields(cfg):
+    if reads_fields(cfg):
         # Without a label in the text, and those saved before it had a field.
         word = f"[tool:{ident}]" if ident else "[tool:"
         queries += [("search", word, {"project": project})] if project else []
@@ -643,7 +643,7 @@ def consult(where, group):
     if lost:
         # Kept before notes were linked, or its receipt is gone: the same text is the same note.
         asked = [("search", mark(r["project"], r["name"] + "]")) for r in lost]
-        if memory.takes_fields(cfg):
+        if reads_fields(cfg):
             asked += [("search", f"[tool:{r['name']}]") for r in lost]
         rows = ct.recall(cfg, asked, 20)["records"]
         for rec in lost:
