@@ -38,7 +38,7 @@
 
 ## 0.6.0 · 2026-12-26
 
-What depended on the model remembering an instruction is now decided by programs, without tokens. It comes from studying what was worth bringing from [Savia](https://github.com/gonzalezpazmonica/savia); its methods were already in the catalogue.
+What depended on the model remembering an instruction is now decided by programs, without tokens. It comes from studying what was worth bringing from Savia; its methods were already in the catalogue.
 
 ### Added
 

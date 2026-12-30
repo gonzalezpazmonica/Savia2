@@ -54,7 +54,7 @@ The card of a tool is the one exception: `tool keep` already showed its script, 
 | Notes you wrote | — | Read, cited, never changed | Read, cited, never changed |
 | Needs | Node.js 22.16+ | The server | Nothing |
 
-With a [Savia Vaults](https://github.com/gonzalezpazmonica/savia/tree/main/projects/savia-vaults) server, its levels of confidentiality and permissions apply. A plain folder has none, so do not point it at a dome that needs them. Savia2 writes in `savia2/` inside the dome.
+With a Savia Vaults server, which is not public, its levels of confidentiality and permissions apply. A plain folder has none, so do not point it at a dome that needs them. Savia2 writes in `savia2/` inside the dome.
 
 ## One memory per project
 

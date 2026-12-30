@@ -1,6 +1,6 @@
 # The Open Capability Catalog in Savia2
 
-The [Open Capability Catalog](https://github.com/gonzalezpazmonica/open-capability-catalog) holds more than 4,000 methods, including the commands, skills and agents of Savia. Savia2 finds one, loads it and ties each mandate to the exact text it used. [How it stays up to date](EVOLUTION.md).
+The [Open Capability Catalog](https://github.com/gonzalezpazmonica/open-capability-catalog) holds more than 11,000 methods, including the commands, skills and agents of Savia. Savia2 finds one, loads it and ties each mandate to the exact text it used. [How it stays up to date](EVOLUTION.md).
 
 ## Add it
 

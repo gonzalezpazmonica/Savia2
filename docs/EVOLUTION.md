@@ -69,7 +69,7 @@ The last row is the limit. Savia2 has to change only when a component stops doin
 
 - No daemon and no dependency to install. A session start takes about 0.2 seconds, with one process for memory.
 - Ranking, methods, storage, consolidation and hybrid search belong to the components. Savia2 keeps judgement, mandates and the thread between sessions.
-- Tools are listed only when needed, so 4,000 methods and any future tool add nothing to each request.
+- Tools are listed only when needed, so 11,000 methods and any future tool add nothing to each request.
 
 A change that does not serve one of those three belongs in a component. That is the test before adding a line here.
 

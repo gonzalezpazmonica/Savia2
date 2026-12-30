@@ -8,13 +8,13 @@ Savia2 is under the [MIT](LICENSE) licence, © 2026 Mónica González Paz. It in
 | `vendor/cortex/` | Savia Cortex, unchanged sources | Savia Cortex contributors, in [its licence](vendor/cortex/LICENSE) |
 | Everything else | Written for Savia2 | Mónica González Paz |
 
-The licence covers the code and the texts. The name Savia follows its [trademark policy](https://github.com/gonzalezpazmonica/savia/blob/main/TRADEMARK.md): you can say that your work is based on it, and a fork published as another product needs another name.
+The licence covers the code and the texts. The name Savia follows its [trademark policy](https://github.com/gonzalezpazmonica/open-capability-catalog/blob/c32f408bec06f9faaca75901976651c1a03a90dc/shared/savia/TRADEMARK.md): you can say that your work is based on it, and a fork published as another product needs another name.
 
 ## Savia
 
-The built-in Capabilities adapt methods from [Savia at revision 8cf541c](https://github.com/gonzalezpazmonica/savia/tree/8cf541cf0a3ceb37fa66ee3d27f4ca03a8571ecd), under its MIT licence. The notice of PM Workspace Contributors is kept. Each `capability.json` links to its origin. The dated calculation is adapted from Savia's SE-366. The format of the built-in packages is experimental.
+The built-in Capabilities adapt methods from Savia at revision `8cf541c`, under its MIT licence. Savia is no longer public. The notice of PM Workspace Contributors is kept. Each `capability.json` links to the text it comes from, in the Open Capability Catalog, or names it when it is not there. The dated calculation is adapted from Savia's SE-366. The format of the built-in packages is experimental.
 
-Version 0.1.0 also carried an index of 2,751 Savia resources. It was removed in 0.2.0: 2,695 of them are in the Open Capability Catalog with identical content, taken from the same revision. The index remains in the Git history.
+Version 0.1.0 also carried an index of 2,751 Savia resources. It was removed in 0.2.0, when 2,695 of them were in the Open Capability Catalog with identical content, taken from the same revision. The catalogue now keeps and edits its own copy. The index remains in the Git history.
 
 ## Open Capability Catalog
 
