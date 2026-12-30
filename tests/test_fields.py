@@ -324,6 +324,17 @@ store.close();
 """
 
 
+def concluded(cfg, source, drawn):
+    src = str(Path(cfg["repo"]) / "src")
+    subprocess.run(
+        [*ct.node(), "--input-type=module", "-e", CONCLUDES, src, *ct.paths(cfg), source, drawn],
+        env=ct.environment(cfg),
+        capture_output=True,
+        check=True,
+        timeout=test_savia.HANG,
+    )
+
+
 @needs_node
 class Concluded(Projected):
     """What a program concluded from a note leaves with it, and does not come back either."""
@@ -337,24 +348,7 @@ class Concluded(Projected):
             source, drawn = self.outside(
                 {"text": "The jar is blue and holds a key"}, {"text": self.TYPED_AS}
             )
-        cfg = ct.configuration()
-        src = str(Path(cfg["repo"]) / "src")
-        subprocess.run(
-            [
-                *ct.node(),
-                "--input-type=module",
-                "-e",
-                CONCLUDES,
-                src,
-                *ct.paths(cfg),
-                source,
-                drawn,
-            ],
-            env=ct.environment(cfg),
-            capture_output=True,
-            check=True,
-            timeout=test_savia.HANG,
-        )
+        concluded(ct.configuration(), source, drawn)
         return source
 
     def gone(self):
