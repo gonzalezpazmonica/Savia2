@@ -147,6 +147,19 @@ class Chosen(Base):
         self.assertEqual(out["way"], "review")
         self.assertEqual(self.run_it()["variant"], ident)
 
+    def test_c6_a_mandate_whose_check_fails_rejects_its_variant(self):
+        ident = self.approved()
+        file = self.root / "check"
+        file.write_text('#!/bin/sh\n[ "$1" = ok ]\n')
+        kept.keep("never", file, "Passes only its sample", sample=["ok"])
+        task = self.task(because="needs judgement", variant=ident, budget=2, checks=["c1=never"])
+        j.delegate(task)
+        self.assertIn("learned", j.deliver(task, self.dest)["review"])
+        out = self.run_it()
+        self.assertEqual(out["way"], "review")
+        self.assertIn(f"{ident} rejected before (check c1 failed)", out["why"])
+        self.assertRaisesRegex(Stop, "failed a check", j.delegate, task, change="retry")
+
     def test_c7_the_lesson_of_a_review_names_variant_tool_and_evidence(self):
         ident = self.approved()
         task = self.task(because="needs judgement", variant=ident)
