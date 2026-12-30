@@ -590,6 +590,76 @@ class Corrections(New):
             yes(mem.remember([{"text": "The fig is dry.", "source": "u"}]))["verified"]
         )
 
+    def corrected(self, ident, *texts):
+        """The identifier of the last of several corrections, one after another."""
+        for text in texts:
+            done = must(mem.change([{"text": text, "source": "t"}], ident, 1, "New"))
+            ident = done["observe"][0]["record_id"]
+        return ident
+
+    def test_c4_what_an_earlier_version_said_does_not_come_back_under_other_labels(self):
+        """Cortex marks each text word for word, with its labels: the phrase has to be known."""
+        with self.project("garden"), self.project("kitchen"):
+            for n, typed in enumerate(self.TYPED):
+                with self.subTest(typed=typed):
+                    phrase = f"The key number {n} is blue"
+                    (old,) = self.outside({"text": typed + phrase})
+                    last = self.corrected(old, f"Key {n} is red.", f"Key {n} is lost.")
+                    self.withdraw(last)
+                    self.stopped(phrase)
+                    self.stopped(phrase.upper().replace(" ", "  "), "lesson")
+                    self.stopped(f"Key {n} is red.")
+                    self.stopped(f"Key {n} is lost.")
+
+    def test_c4_nor_what_was_saved_in_a_project_since_removed(self):
+        with self.project("cellar"):
+            (old,) = self.outside({"text": "[project:cellar] [fact] The safe is behind the clock"})
+            self.withdraw(self.corrected(old, "The safe is gone."))
+        projects.remove("cellar")
+        with self.project("kitchen"):
+            self.stopped("The safe is behind the clock")
+
+    def test_c4_nor_when_the_answer_of_the_withdrawal_was_lost(self):
+        with self.project("garden"), self.project("kitchen"):
+            (old,) = self.outside({"text": self.TYPED[2] + "The key is blue"})
+            last = self.corrected(old, "The key is red.")
+            real = ct.invoke
+
+            def lost(cfg, op, args):
+                out = real(cfg, op, args)
+                if op == "batch":
+                    raise Stop("Cortex · UNAVAILABLE")
+                return out
+
+            with patch("s2.transport.invoke", side_effect=lost):
+                self.assertTrue(yes(mem.change([], last, 1, "wrong"))["queued"])
+            mem.flush()
+            self.stopped("The key is blue")
+
+    def test_c4_nor_what_a_correction_erased_instead_of_keeping_it(self):
+        """Cortex does so with a note that came from another of those that are replaced."""
+        with self.project("garden"), self.project("kitchen"):
+            one, two = self.outside(
+                {"text": self.TYPED[2] + "The key is blue"}, {"text": self.TYPED[2] + "Jam is red"}
+            )
+            two = self.corrected(two, self.TYPED[1] + "Jam is dark")
+            new = [{"text": "[shared] Blue key, dark jam.", "source": "t"}]
+            done = mem.change(new, one, 1, "Together", [(two, 1)])
+            real = ct.standing
+
+            def erased(cfg, idents):
+                rows = real(cfg, idents)
+                return [
+                    {**r, "status": "withdrawn"} if r["record_id"] == two else r for r in rows
+                ]
+
+            with patch("s2.transport.standing", side_effect=erased):
+                self.assertIn("erased", " ".join(must(done)["warnings"]))
+            self.stopped("Jam is dark")
+            self.stopped("Jam is red")
+            # What was kept is history, and can be said again.
+            self.assertTrue(self.save("The key is blue")["verified"])
+
     def test_c4_a_withdrawal_that_would_erase_more_than_it_said_is_refused(self):
         (one,) = self.notes("The fig is ripe.")
         new = must(mem.change([{"text": "The fig is dry.", "source": "t"}], one, 1, "New"))
