@@ -541,6 +541,16 @@ class Corrections(New):
         self.assertNotIn("ripe", json.dumps(start.start()))
         self.assertEqual(ct.records(ct.configuration(), [new])[0][0]["kind"], "fact")
 
+    def test_c4_the_proposal_says_before_the_yes_what_cortex_does_not_keep(self):
+        one, two = self.notes("The fig is ripe.", "The kettle is red.")
+        new = [{"text": "Both.", "source": "t"}]
+        for also in ((), [(two, 1)]):
+            with self.subTest(also=also):
+                mem.change(new, one, 1, "Together", also)
+                asked = proposals.pending()["proposals"][-1]
+                self.assertIn("concluded from it is withdrawn", asked["old_text"])
+                self.assertEqual("came from another" in asked["old_text"], bool(also))
+
     def test_c4_an_old_version_is_not_called_withdrawn(self):
         (old,) = self.notes("The fig is ripe.")
         new = must(mem.change([{"text": "The fig is dry.", "source": "t"}], old, 1, "It dried"))
