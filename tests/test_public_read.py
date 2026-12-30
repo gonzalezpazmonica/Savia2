@@ -179,7 +179,7 @@ class Gains(unittest.TestCase):
                 self.assertEqual(contracts.tools(opening), [])
 
 
-class OtherProjects(unittest.TestCase):
+class OtherProjects(Fresh):
     def test_a_tool_card_of_another_project_is_told_of(self):
         cards = [
             row("a", text="[tool:hose] Waters.", project="garden"),

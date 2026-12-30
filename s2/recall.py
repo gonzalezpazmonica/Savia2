@@ -260,7 +260,6 @@ def field_notes(cfg, project):
         asked = {"queries": [], "limit": WINDOW, "cut": SHOWN, "all": True}
         said, warned = ct.invoke(cfg, "recall", asked)
     rows, kept, old = {k: {} for k in CLASSES}, set(), 0
-    writes = takes_fields(cfg)
     elsewhere = bool(said.get("other_projects"))
     # The same note with its label and without it is shown once, in its new form.
     newest = sorted(said["records"], key=age, reverse=True)
@@ -281,8 +280,7 @@ def field_notes(cfg, project):
             # Withdrawn since the first reading.
             continue
         full = bare(full)
-        # Only a memory that writes fields can move a label to them.
-        old += writes and movable(row)
+        old += movable(row)
         same = (where, length(row) - len(text) + len(body), full)
         if same not in kept:
             kept.add(same)
@@ -291,7 +289,9 @@ def field_notes(cfg, project):
     counted = {ident for found in rows.values() for ident in found}
     partial = set(CLASSES) if said.get("dropped") else set()
     warnings = capacity_warnings(said, None) + in_words(warned) + unasked(cfg)
-    return ordered, counted, partial, None, elsewhere, warnings, old
+    # Only a memory that writes fields can move a label to them.
+    movables = old if old and takes_fields(cfg) else 0
+    return ordered, counted, partial, None, elsewhere, warnings, movables
 
 
 def long_texts(cfg, rows):
@@ -339,8 +339,8 @@ def capacity_warnings(said, failed):
 
 def unasked(cfg):
     """What to say of an edition adopted before it was asked what it offers."""
-    entry = components.state()["in_use"].get("cortex") if cfg["kind"] != "dome" else None
-    if not entry or cfg["repo"] != entry["path"]:
+    entry = components.state()["in_use"].get("cortex") if cfg.get("kind") != "dome" else None
+    if not entry or cfg.get("repo") != entry["path"]:
         return []
     for key, said in (("fields", UNASKED), ("read", UNREAD)):
         if key not in entry:
