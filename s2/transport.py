@@ -146,6 +146,29 @@ def where(using=None, seconds=18):
     }
 
 
+def default_database():
+    """The database of the default memory, there or not, or None if this edition does not say it.
+
+    Every command needs it and asking is another start of Node, so the answer is kept with the
+    edition in use: a new edition, or another place to look in, is asked again.
+    """
+    asked = sha(encode(surroundings()))
+    kept = (components.state()["in_use"].get("cortex") or {}).get("default") or {}
+    if kept.get("asked") == asked:
+        return kept["database"]
+    found = where(None, 8)
+    if not found:
+        return None
+    answer = {"asked": asked, "database": str(Path(found["database"]).resolve())}
+
+    def keep(data):
+        if data["in_use"].get("cortex"):
+            data["in_use"]["cortex"]["default"] = answer
+
+    components.update_state(keep)
+    return answer["database"]
+
+
 def is_shared(entry):
     """Whether a connection is to the default memory, also if it was made before asking for it."""
     if entry["kind"] != "cortex":
@@ -153,10 +176,9 @@ def is_shared(entry):
     if entry.get("shared"):
         return True
     try:
-        found = where()
+        return default_database() == entry["database"]
     except (Stop, OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired):
         return False
-    return bool(found) and Path(found["database"]).resolve() == Path(entry["database"])
 
 
 def only_ours():
@@ -316,9 +338,10 @@ def settle(name, entry, using=None):
     if entry["kind"] == "own":
         return own(name, using)
     cfg = {**entry, "name": name, "local": False, **(on_trial(using) if using else engine())}
-    if using and is_shared(entry):
+    if is_shared(entry):
+        cfg["shared"] = True
         # An engine that is not in use yet neither writes nor copies what others use.
-        cfg["read_only"] = True
+        cfg["read_only"] = cfg["read_only"] or bool(using)
     s, db = map(Path, paths(cfg))
     need(
         all(p.resolve() == p and p.is_file() for p in (s, db))

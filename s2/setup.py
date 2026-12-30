@@ -89,6 +89,8 @@ def beside(aside):
     if entry["kind"] == "dome" or entry.get("shared"):
         return dict
     cfg = ct.configuration(name)
+    if cfg.get("shared"):
+        return dict
     asked = aside.submit(ct.where, engine, 8)
 
     def answer():
