@@ -3,6 +3,7 @@
 These checks are the whole coupling. A component may change anything else.
 """
 
+import os
 import subprocess
 from pathlib import Path
 
@@ -88,7 +89,85 @@ def cortex(repo):
         found = not cfg["mcp"] and fields(str(repo))
         same = public(str(repo), cfg["mcp"], found)
         out = {"mcp": cfg["mcp"], "tools": tools(lambda: ct.server(cfg)), "fields": found}
-        return {**out, "read": same}
+        # Both are used together with the fields and with `cortex read`.
+        kept, told = (same and found and gain(str(repo)) for gain in (history, where))
+        return {**out, "read": same, "history": kept, "where": told}
+
+
+def where(repo):
+    """Whether it says where the default memory of the person is, and only looks. A gain."""
+    with components.sandbox() as tmp:
+        main, before = tmp / "main", {k: os.environ.get(k) for k in ct.LOCATED}
+        edition = {"repo": repo, "where": True}
+        try:
+            os.environ.update(CORTEX_HOME=str(main), CORTEX_STATE_DIR=str(tmp / "state"))
+            found = ct.where(edition)
+            need(not found["exists"] and not found["lost"] and not main.exists(), "it creates")
+            cfg = {**ct.synthetic(main, repo), "keys": found["keys"]}
+            main.mkdir(mode=0o700)
+            scope = encode({"principal": "rehearsal", "namespace": "test"})
+            (main / "scope.json").write_bytes(scope)
+            ct.invoke(cfg, "init", {})
+            found = ct.where(edition)
+            need(found["exists"], "it does not see the memory")
+            need([found["scope_file"], found["database"]] == ct.paths(cfg), "another place")
+            need(found["keys"] == str(tmp / "state"), "another state folder")
+            need(all((Path(repo) / f).is_file() for f in INSTALLS), "it cannot create or join")
+        except NO_GAIN:
+            return False
+        finally:
+            for k, v in before.items():
+                os.environ.pop(k, None) if v is None else os.environ.update({k: v})
+    return True
+
+
+# The commands of Cortex that the person is offered: to create the default memory and to join another.
+INSTALLS = ("scripts/install_local.sh", "scripts/join_stores.ts")
+
+
+def history(repo):
+    """Whether a note can replace several, which stay as its history until it is withdrawn, also in
+    a copy. A gain, never a condition: without it, correcting erases the old text as before.
+    """
+    with components.sandbox() as tmp:
+        cfg = {**ct.synthetic(tmp, repo), "read": True, "history": True}
+        (tmp / "scope.json").write_bytes(encode({"principal": "rehearsal", "namespace": "test"}))
+
+        def versions(ident):
+            found = ct.invoke(cfg, "history", {"record_id": ident})[0]["versions"]
+            return sorted((v["state"], v["text"]) for v in found)
+
+        try:
+            ct.invoke(cfg, "init", {})
+            rows = ct.invoke(cfg, "batch", batch(["The fig is ripe.", "The kettle is red."]))[0]
+            olds = [r["record_id"] for r in rows["observe"]]
+            sent = batch(["The fig is dry."])
+            targets = [{"record_id": i, "expected_version": 1} for i in olds]
+            sent["observe"][0]["replaces"] = targets
+            done = ct.invoke(cfg, "batch", sent)[0]
+            new = done["observe"][0]["record_id"]
+            need(done["observe"][0]["state"] == "active", "the new note is not active")
+            again = ct.invoke(cfg, "batch", sent)[0]["observe"][0]["record_id"]
+            need(again == new, "asked again, it is not the same note")
+            for row in ct.standing(cfg, olds):
+                need((row["status"], row["replaced_by"]) == ("replaced", new), "it is not linked")
+            need(ct.standing(cfg, [new])[0]["earlier_versions"] == 2, "they are not counted")
+            rows = ct.records(cfg, olds)[0]
+            need(all(r["text"] is None and r["version"] == 2 for r in rows), "they are current")
+            texts = [("replaced", "The fig is ripe."), ("replaced", "The kettle is red.")]
+            need(versions(new) == [("current", "The fig is dry."), *texts], "a text is lost")
+            back = batch(["The fig is ripe."])
+            back["observe"][0]["idempotency_key"] = "again"
+            ct.invoke(cfg, "batch", back)
+            copying(cfg, ct.invoke(cfg, "export", {})[0])
+            ct.invoke(cfg, "batch", batch([], [(new, 1)]))
+            need(versions(new) == [], "a withdrawal leaves the earlier versions")
+            back = batch(["The kettle is red."])
+            back["observe"][0]["idempotency_key"] = "once more"
+            need(refusal("WITHDRAWN_BEFORE", ct.invoke, cfg, "batch", back), "it comes back")
+        except NO_GAIN:
+            return False
+    return True
 
 
 def public(repo, mcp, has_fields):

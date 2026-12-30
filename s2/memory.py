@@ -130,8 +130,64 @@ def key_for(cfg):
     return lambda v: hmac.digest(key, encode(v), "sha256").hex()
 
 
+def keeps_history(cfg):
+    """Whether correcting a note keeps what it said before. The rehearsal of the engine decides it."""
+    return bool(cfg.get("history") and cfg.get("read")) and takes_fields(cfg)
+
+
+def targets(target):
+    """The identifier and the version of every note that an operation replaces or withdraws."""
+    return [(rid(r["id"]), r["version"]) for r in (target, *target.get("also", ()))]
+
+
+# Between two old texts, when one note replaces several: on its own line, as the arrow of a question.
+PLUS = "\n+\n"
+
+
+def replaced(body):
+    return [t for note in body["observe"] for t in note.get("replaces", ())]
+
+
+def linked(result, body):
+    """The answer of a correction that keeps history, with the notes it replaced in its receipt."""
+    olds = replaced(body)
+    if not olds:
+        return result, []
+    (new,) = result["observe"]
+    # What was replaced leaves the current notes: its version moves on as if withdrawn.
+    rows = [
+        {
+            "record_id": t["record_id"],
+            "version": t["expected_version"] + 1,
+            "receipt": new["receipt"],
+            "state": "replaced",
+        }
+        for t in olds
+    ]
+    result = {**result, "retire": rows}
+    problem = result.pop("watermark_problem", None)
+    return result, [ct.safe_code(str(problem).partition(":")[0])] if problem else []
+
+
+NOT_KEPT = "{} of the replaced notes came from another one: Cortex erased it instead of keeping it."
+
+
+def follows(cfg, result, body):
+    """Each replaced note leads to the new one. Returns what to say of those that were not kept."""
+    olds = [t["record_id"] for t in replaced(body)]
+    if not olds:
+        return []
+    new, erased = result["observe"][0]["record_id"], 0
+    for row in ct.standing(cfg, olds):
+        need(row.get("replaced_by") == new, "The old note does not lead to the new one.")
+        erased += row["status"] == "withdrawn"
+    return [NOT_KEPT.format(erased)] if erased else []
+
+
 def check(cfg, result, body):
     sides = ("observe", "retire")
+    olds = body["retire"] or replaced(body)
+    sent, body = body, {**body, "retire": olds}
     for side in sides:
         need(len(result[side]) == len(body[side]), "The batch lacks some receipts.")
     docs, warnings = ct.records(cfg, [row["record_id"] for side in sides for row in result[side]])
@@ -156,12 +212,12 @@ def check(cfg, result, body):
             else:
                 need(
                     row["record_id"] == item["record_id"]
-                    and row["state"] == "withdrawn"
+                    and row["state"] in ("withdrawn", "replaced")
                     and doc["text"] is None
                     and doc["withdrawn_at"],
                     "Withdrawal not verified.",
                 )
-    return warnings
+    return [*warnings, *follows(cfg, result, sent)]
 
 
 def confirm(condition, why):
@@ -202,10 +258,14 @@ def apply(entry):
     target = entry.get("retire")
     retire = []
     if target:
-        ident, version = rid(target["id"]), target["version"]
         need(len(entry["notes"]) <= 1, "Use at most one replacement.")
         reason = text_field(target["reason"], 1024)
-        retire = [{"record_id": ident, "expected_version": version, "reason": reason}]
+        retire = [
+            {"record_id": ident, "expected_version": version, "reason": reason}
+            for ident, version in targets(target)
+        ]
+    # What the person was told: the old text stays as history, or it is erased.
+    history = bool(target and target.get("history"))
     need(entry["notes"] or retire, "Empty operation.")
     with lock():
         cfg = ct.configuration()
@@ -218,7 +278,7 @@ def apply(entry):
         if ct.is_new(cfg):
             ct.init(cfg)
         digest = key_for(cfg)
-        op = digest([observations, retire])
+        op = digest([observations, retire, *(["history"] if history else [])])
         path = home() / "receipts" / space(cfg) / ("op-" + op + ".json")
         try:
             prev = read(path, keys=("operation", "date", "state"))
@@ -235,6 +295,10 @@ def apply(entry):
                 if kind == "observe" and data["observed_at"] is None:
                     data["observed_at"] = prev["date"]
                 body[kind].append(data)
+        if history:
+            # In one step: the new note, and the old ones as what it said before.
+            olds = [{k: r[k] for k in ("record_id", "expected_version")} for r in body["retire"]]
+            body["observe"][0]["replaces"], body["retire"] = olds, []
         cached = "receipt" in prev
         if not cached:
             if target:
@@ -245,6 +309,8 @@ def apply(entry):
                     or kept.card_of(old["text"], old.get("project")),
                     "Only the card of a tool changes without a proposal.",
                 )
+                if old["text"] is not None and not card:
+                    foreseen(cfg, target)
                 # Once withdrawn the text is gone, and a second try still has to know the tool.
                 # A newer edition from `tool keep` settles what waits by itself.
                 edition = card and observations
@@ -252,7 +318,8 @@ def apply(entry):
                 if old["text"] and not edition:
                     tool = kept.card_of(old["text"], old.get("project"))
                 said = old["text"] and phrase(old["text"])
-                if said and cfg["kind"] != "dome":
+                # What a correction keeps as history is not withdrawn: it can be said again.
+                if said and cfg["kind"] != "dome" and not history:
                     # A correction of its labels alone leaves the phrase in force.
                     if not observations or phrase(observations[0]["text"]) != said:
                         prev["phrase"] = seal(cfg, said)
@@ -301,6 +368,8 @@ def send(cfg, path, prev, body, withdrawn):
         if any(held(cfg, item) for item in body["observe"]):
             ct.fail("WITHDRAWN_BEFORE")
         result, w = ct.invoke(cfg, "batch", body)
+        result, more = linked(result, body)
+        w = [*w, *more]
     except Refused:
         if withdrawn and prev.get("tool"):
             # An earlier try withdrew it and its answer was lost. Its receipt goes after stopping.
@@ -344,26 +413,58 @@ def stop(path, prev, target, observations):
     return aside
 
 
+def foresee(cfg, target, correcting):
+    """What the person has to know of the old texts: whether they are kept, and how many earlier
+    versions go with a withdrawal. Nothing is added for a memory without history.
+    """
+    if not keeps_history(cfg):
+        return {}
+    if correcting:
+        return {"history": True}
+    count = ct.standing(cfg, [target["id"]])[0].get("earlier_versions", 0)
+    return {"earlier": count} if count else {}
+
+
+def foreseen(cfg, target):
+    """What the person was told of the old texts is still what would happen."""
+    if target.get("history"):
+        confirm(
+            keeps_history(cfg),
+            "This memory no longer keeps history: the old text would be erased. Propose it again.",
+        )
+    elif keeps_history(cfg):
+        count = foresee(cfg, target, False).get("earlier", 0)
+        confirm(
+            count == target.get("earlier", 0),
+            f"It would erase {count} earlier version(s), not what was said. Propose it again.",
+        )
+
+
 def current(cfg, target, observations=(), again=False):
-    """The note to correct or withdraw, if it is still the one that was shown."""
+    """The note to correct or withdraw, if it is still the one that was shown. Of several, the first
+    one with the text of all of them.
+    """
+    asked = targets(target)
     try:
-        old, w = get(cfg, target["id"])
+        rows, w = ct.records(cfg, [ident for ident, _ in asked])
     except Stop as e:
         # Gone from a dome. Waiting for it would hold back everything else.
         confirm("no such note" not in str(e), "The note is no longer there. Propose it again.")
         raise
-    if old["text"] is None:
+    gone = any(r["text"] is None for r in rows)
+    old = {**rows[0], "text": None if gone else PLUS.join(r["text"] for r in rows)}
+    if gone:
         # On a second try, the first one may have withdrawn it.
         confirm(again, "The note was already withdrawn. Read it again.")
         return old
     confirm(
-        old["version"] == target["version"]
+        [r["version"] for r in rows] == [version for _, version in asked]
         and sha(old["text"].encode()) == target["text"]
         and (again or not w),
         "The note has changed since it was shown. Read it and propose it again.",
     )
     confirm(
-        not observations or old["text"] != observations[0]["text"],
+        len(rows) > 1 or not observations or old["text"] != observations[0]["text"],
         "A correction must bring new content.",
     )
     return old
@@ -521,11 +622,13 @@ def remember(notes, project=None):
     return proposals.propose(notes, project)
 
 
-def change(notes, ident, version, reason):
-    """Propose to correct a note, or to withdraw it if there is no new text."""
+def change(notes, ident, version, reason, also=()):
+    """Propose to correct a note, or to withdraw it if there is no new text. `also` gives the
+    identifier and the version of others that the new note replaces too.
+    """
     from . import proposals  # which builds on this module
 
-    return proposals.amend(notes, ident, version, reason)
+    return proposals.amend(notes, ident, version, reason, also)
 
 
 def outbox(entry):

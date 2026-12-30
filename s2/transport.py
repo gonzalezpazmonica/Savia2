@@ -6,6 +6,7 @@ A dome answers the same operations in dome.py.
 
 import os
 import re
+import shlex
 import shutil
 import sqlite3
 import subprocess
@@ -55,6 +56,8 @@ MOST_STEPS, MOST_ROWS, MOST_IDS, PAGE, START_BYTES = 32, 2000, 500, 500, 4 * 102
 # A database smaller than this cannot be near the limit of a backup: 80 % of 4096 records or of
 # 8 MiB. Each record takes more than 160 bytes of it.
 SMALL = 512 * 1024
+# Where a Cortex looks for the default memory of the person. Only these are passed on to ask it.
+LOCATED = ("CORTEX_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "CORTEX_STATE_DIR")
 
 
 def node():
@@ -75,9 +78,144 @@ def verify_builtin():
 def engine():
     entry = components.ready("cortex")
     if entry:
-        return {"repo": entry["path"], "mcp": entry["mcp"], "read": entry.get("read", False)}
+        gains = {k: True for k in ("history", "where") if entry.get(k)}
+        read = entry.get("read", False)
+        return {"repo": entry["path"], "mcp": entry["mcp"], "read": read, **gains}
     verify_builtin()
     return {"repo": str(ENGINE), "mcp": False}
+
+
+def on_trial(using):
+    """The engine of a rehearsal or a copy. If it is the one in use, its copies keep the history."""
+    entry = components.state()["in_use"].get("cortex") or {}
+    same = entry.get("path") == using["repo"] and bool(entry.get("history"))
+    return {**using, "history": True} if same else using
+
+
+# The default memory of the person, one for all of their programs. Cortex says where it is, and only
+# its installer creates it. Savia2 is one more program that uses it.
+
+SHARED = "every connected program can read all of it, so it is for work data only"
+NOT_OURS = (
+    "This memory is the default one of the person, and every connected program uses it. Savia2 does "
+    "not copy it, recover it or set it aside. Do it with Cortex itself: `cortex export --default` "
+    "and `cortex restore --default`."
+)
+NOT_SAID = "This Cortex does not say where the default memory of the person is."
+LOST_DEFAULT = (
+    "The default Cortex of the person, in {}, lost its database, and its withdrawal ledger is still "
+    "there. Put the database back or recover it with `cortex restore --default`."
+)
+
+
+def surroundings():
+    """The environment to ask where the default memory is: it depends on the one of the person."""
+    given = {k: os.environ[k] for k in LOCATED if os.environ.get(k)}
+    return {"HOME": str(Path.home()), "PATH": os.defpath, "LANG": "C.UTF-8", **given}
+
+
+def where(using=None, seconds=18):
+    """Where the default memory is, or None if this edition does not say it. It only looks."""
+    using = using or engine()
+    if not using.get("where"):
+        return None
+    repo = using["repo"]
+    proc = subprocess.run(
+        [*node(), str(Path(repo) / "src/cli.ts"), "where"],
+        capture_output=True,
+        env=surroundings(),
+        cwd=repo,
+        timeout=seconds,
+    )
+    if proc.returncode:
+        fail(*said(proc.stderr)[:2])
+    found = parse(proc.stdout)
+    need(found.get("schema_version") == 1, "Incompatible Cortex answer.")
+    parts = ("identity", "database", "ledger", "mirror", "key")
+    files = {k: Path(found[k]["path"]) for k in parts}
+    need(all(p.is_absolute() for p in files.values()), "Incompatible Cortex answer.")
+    there = found["exists"] is True
+    return {
+        "exists": there,
+        # A ledger without its database is a memory that lost it, not the lack of one.
+        "lost": not there and (found["ledger"]["exists"] or found["mirror"]["exists"]) is True,
+        "home": found["home"],
+        "scope_file": str(files["identity"]),
+        "database": str(files["database"]),
+        "keys": str(files["key"].parent),
+    }
+
+
+def is_shared(entry):
+    """Whether a connection is to the default memory, also if it was made before asking for it."""
+    if entry["kind"] != "cortex":
+        return False
+    if entry.get("shared"):
+        return True
+    try:
+        found = where()
+    except (Stop, OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired):
+        return False
+    return bool(found) and Path(found["database"]).resolve() == Path(entry["database"])
+
+
+def only_ours():
+    """Copies and recoveries are for the Cortex that Savia2 keeps, or one that only it was given."""
+    need(not is_shared(brains.entry(brains.current())), NOT_OURS)
+
+
+def installer(repo, found):
+    """The command of Cortex that creates the default memory."""
+    names = ["--principal", "person", "--namespace", OWN["namespace"]]
+    # One with an identity already has its names.
+    names = [] if Path(found["scope_file"]).exists() else names
+    return ["bash", str(Path(repo) / "scripts/install_local.sh"), *names]
+
+
+def create_default():
+    """Create the default memory with the installer of Cortex. Only when the person chose it."""
+    found = where()
+    need(found, NOT_SAID)
+    need(not found["lost"], LOST_DEFAULT.format(found["home"]))
+    if found["exists"]:
+        return
+    repo = engine()["repo"]
+    cmd = installer(repo, found)
+    typed = shlex.join(cmd)
+    # Without its packages, the installer would download them.
+    need(
+        (Path(repo) / "node_modules").is_dir(),
+        f"This Cortex lacks its packages, and downloading them is up to you. Run `{typed}` and "
+        "then ./savia setup memory default.",
+    )
+    path = os.pathsep.join([str(Path(node()[0]).parent), os.defpath])
+    proc = subprocess.run(
+        cmd, capture_output=True, env={**surroundings(), "PATH": path}, cwd=repo, timeout=90
+    )
+    need(proc.returncode == 0, f"Cortex did not create the memory. To see why: `{typed}`.")
+
+
+def attach_shared():
+    """The default memory, with an identity of Savia2 in the same space: so each note says which
+    program saved it. No file of that memory changes.
+    """
+    found = where()
+    need(found, NOT_SAID)
+    need(not found["lost"], LOST_DEFAULT.format(found["home"]))
+    need(found["exists"], "There is no default memory yet. Create it with ./savia setup.")
+    theirs = parse(Path(found["scope_file"]).read_bytes())
+    need(type(theirs) is dict and "namespace" in theirs, "Its scope.json is not an identity.")
+    mine = private(home() / "shared" / "scope.json")
+    save(mine, {**theirs, "principal": OWN["principal"]})
+    return attach_cortex(False, scope_file=mine, database=found["database"], keys=found["keys"])
+
+
+def joining(cfg, found, repo):
+    """The command of Cortex that says what joining this memory to the default one would do."""
+    to = [found[k] for k in ("scope_file", "database", "keys")]
+    asked = ["node", "--experimental-strip-types", "scripts/join_stores.ts", "summary"]
+    asked += ["--to", *to, "--from", *paths(cfg), cfg["keys"]]
+    return f"cd {shlex.quote(str(repo))} && {shlex.join(asked)}"
 
 
 def attach(name, kind, default=False, readonly=False, **where):
@@ -86,11 +224,37 @@ def attach(name, kind, default=False, readonly=False, **where):
         entry = {"kind": "own"}
     elif kind == "dome":
         entry = attach_dome(readonly, **where)
+    elif kind == "shared":
+        entry = attach_shared()
     else:
         entry = attach_cortex(readonly, **where)
+    if is_shared(entry) or kind == "shared":
+        entry["shared"] = True
     out = status(settle(name, entry))
+    left = left_behind(name) if entry.get("shared") else {}
     brains.put(name, entry, default)
-    return {"memory": name, **out}
+    return {"memory": name, **out, **left}
+
+
+def left_behind(name):
+    """What to say of the memory that had this name: its notes do not come on their own."""
+    try:
+        former = brains.table()["brains"].get(name)
+        if not former or former["kind"] == "dome" or is_shared(former):
+            return {}
+        cfg, found = settle(name, former), where()
+        if is_new(cfg):
+            return {}
+        out = {"left_as_it_was": f"{cfg['dir']}. Its notes are not here until you join them."}
+        return {**out, "join": joining(cfg, found, engine()["repo"]), "then": JOIN}
+    except (Stop, OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired):
+        return {}
+
+
+JOIN = (
+    "That command only reads. The steps that join them are in docs/guides/join-stores.md of Cortex. "
+    "Savia2 does not run them."
+)
 
 
 def attach_dome(readonly, path=None, command=None, dome_name=None):
@@ -151,7 +315,10 @@ def settle(name, entry, using=None):
         return {**entry, "name": name, "local": False, "scope": entry["dome"] or ""}
     if entry["kind"] == "own":
         return own(name, using)
-    cfg = {**entry, "name": name, "local": False, **(using or engine())}
+    cfg = {**entry, "name": name, "local": False, **(on_trial(using) if using else engine())}
+    if using and is_shared(entry):
+        # An engine that is not in use yet neither writes nor copies what others use.
+        cfg["read_only"] = True
     s, db = map(Path, paths(cfg))
     need(
         all(p.resolve() == p and p.is_file() for p in (s, db))
@@ -172,7 +339,7 @@ def own(name, using=None, check=True):
         "read_only": False,
         "keys": str(d / "state"),
         "scope": sha(encode(OWN)),
-        **(using or engine()),
+        **(on_trial(using) if using else engine()),
     }
     if not check:
         return cfg
@@ -368,6 +535,11 @@ def invoke(cfg, op, args):
         need(not cfg["read_only"], "Read-only profile.")
     if op == "init":
         need(cfg["local"], "Only the own space can be initialised.")
+    if op == "export":
+        need(not cfg.get("shared"), NOT_OURS)
+        if cfg.get("history"):
+            # Without asking for it, a copy leaves out what the notes said before.
+            args = {**args, "history": True}
     if op == "history":
         return history(cfg, args)
     if cfg["kind"] == "dome":
@@ -491,10 +663,27 @@ def public(cfg, op, args):
     return {"records": list(records.values()), "found": found}, warnings
 
 
+def standing(cfg, idents):
+    """How each note is, as `cortex read` says it: what replaced it and what it replaced."""
+    (step,), _ = read_steps(cfg, [{"op": "get", "record_ids": list(idents)}])
+    return step["records"]
+
+
+def told_by(me, row):
+    """The source of a note and, if another program saved it in the shared memory, which one and by
+    which door it came in. That is what the program declared. `me` is None in any other memory.
+    """
+    if me is None or row.get("principal") == me:
+        return row["source_ref"]
+    who = row.get("principal") or "unknown"
+    return f"{row['source_ref']} · saved by {who}, door: {row.get('entered_via') or 'unknown'}"
+
+
 def start(cfg, args):
     """Every current note of a project and of none, by the `start` step, and the state of backups.
 
-    The sources come from the first page of `list`; a note further on arrives without one.
+    The sources come from the first page of `list`; a note further on arrives without one, except
+    in the shared memory, where every note says who saved it.
     """
     step = {
         "op": "start",
@@ -517,7 +706,12 @@ def start(cfg, args):
             notes += page["notes"]
             rest = page["rest"]
         status, more = backups.result() if backups else ({}, [])
-    sources = {r["record_id"]: r for r in listed["records"]}
+    known, cursor = listed["records"], listed.get("next_cursor") if cfg.get("shared") else None
+    while cursor:
+        (page,), _ = read_steps(cfg, [{"op": "list", "limit": PAGE, "cursor": cursor}])
+        known, cursor = known + page["records"], page["next_cursor"]
+    sources = {r["record_id"]: r for r in known}
+    me = parse(Path(paths(cfg)[0]).read_bytes())["principal"] if cfg.get("shared") else None
     out = []
     for row in notes:
         # One longer than a whole page comes cut: it is asked for whole.
@@ -526,7 +720,7 @@ def start(cfg, args):
         entry = note(row, ("record_id", "recorded_at", "observed_at", "text"))
         known = sources.get(row["record_id"])
         if known:
-            entry.update(source_ref=known["source_ref"], version=known["version"])
+            entry.update(source_ref=told_by(me, known), version=known["version"])
         out.append(entry)
     out = {"records": out, "other_projects": first["other_projects"]}
     return dict(out, capacity=status.get("backup")), list(dict.fromkeys([*warnings, *more]))
@@ -707,5 +901,11 @@ def init(cfg):
 
 
 def prepare(name=None):
+    if name is None and brains.table()["default"] is None and brains.current() == "main":
+        found = where()
+        need(
+            not found or not found["exists"],
+            "No memory chosen yet, and there is a default one. Choose with ./savia setup.",
+        )
     with lock():
         return init(configuration(name))

@@ -33,6 +33,18 @@ NEXT = (
     "✓: ./savia memory approve ID --digest DIGEST. ✎: propose the new text and reject this one. "
     "✗: ./savia memory reject ID. No answer is not a yes."
 )
+# How many notes one correction can replace. Cortex sets the same limit.
+MOST = 20
+KEPT = "kept as history: ./savia memory read ID --history shows it"
+ERASED = "erased from the memory"
+OLD_TOLD = (
+    " In the line in their language, say also whether the old text is kept or erased (`old_text`) "
+    "and, to withdraw, how many earlier versions are erased with it."
+)
+MANY_TOLD = (
+    " When one note replaces several, the old text of the question is the whole `replaces.text`, "
+    "with its + lines."
+)
 # Without labels in the text, the question has to say them.
 FIELDS_TOLD = (
     " In the line in their language, say its project, or that it is for all, and its class."
@@ -183,26 +195,63 @@ def propose(notes, project=None, kind=None):
         return answer(put(recs))
 
 
-def amend(notes, ident, version, reason):
-    """Propose to correct or withdraw a note. It is read now: the yes covers its text too."""
+def together(cfg, rows, item):
+    """One row for the notes that a correction replaces: what they share, and every text, whole."""
+    if len(rows) == 1:
+        return rows[0]
     need(
-        type(version) is int and 1 <= version <= 2**53 - 1 and len(notes) <= 1,
+        memory.keeps_history(cfg),
+        "This memory keeps no history: a correction erases the old text and replaces one note at a "
+        "time.",
+    )
+    cards = any(recall.TOOL_CARD.match(r["text"]) for r in rows)
+    need(not cards, "The note of a tool changes on its own, with ./savia tool keep.")
+    owners = {recall.owner(r["text"], r.get("project")) for r in rows}
+    need(
+        len(owners) == 1 or memory.LABEL.match(item["text"].strip()),
+        "They belong to different projects. Begin the new text with [project:NAME] or [shared].",
+    )
+    kinds = {recall.note_class(r) for r in rows}
+    return {
+        "text": memory.PLUS.join(r["text"] for r in rows),
+        "project": owners.pop() if len(owners) == 1 else None,
+        "kind": kinds.pop() if len(kinds) == 1 else None,
+    }
+
+
+def amend(notes, ident, version, reason, also=()):
+    """Propose to correct or withdraw a note, or to replace up to twenty by one. They are read now:
+    the yes covers their texts too.
+    """
+    asked = [(ident, version), *also]
+    need(
+        all(type(v) is int and 1 <= v <= 2**53 - 1 for _, v in asked) and len(notes) <= 1,
         "Use the version you read and at most one replacement.",
     )
+    need(
+        len(asked) <= MOST and len({i for i, _ in asked}) == len(asked),
+        f"One note replaces from 1 to {MOST} different notes.",
+    )
+    need(notes or not also, "Withdraw one note at a time.")
     target = {"id": memory.rid(ident), "version": version}
     target["reason"] = memory.text_field(reason, 1024)
     cfg = ct.configuration()
     need(not cfg["read_only"], "Read-only profile.")
-    row, w = memory.get(cfg, ident)
+    rows, w = ct.records(cfg, [memory.rid(i) for i, _ in asked])
+    same = all(r["text"] is not None and r["version"] == v for r, (_, v) in zip(rows, asked))
     need(
-        row["text"] is not None and row["version"] == version and not w,
+        same and not w,
         "Record withdrawn, with warnings or at an old version. Read it again.",
     )
-    target["text"] = sha(row["text"].encode())
     valid(notes)
+    row = together(cfg, rows, notes[0] if notes else None)
+    if also:
+        target["also"] = [{"id": i, "version": v} for i, v in also]
+    target["text"] = sha(row["text"].encode())
+    target.update(memory.foresee(cfg, target, bool(notes)))
     item = notes[0] if notes else None
     project = None
-    if item and memory.takes_fields(cfg) and not memory.LABEL.match(row["text"]):
+    if item and memory.takes_fields(cfg) and (also or not memory.LABEL.match(row["text"])):
         # A note with fields keeps them when corrected, unless the new text says otherwise.
         project = row.get("project")
         kind = row.get("kind") if row.get("kind") in memory.KINDS else None
@@ -260,6 +309,7 @@ def move_labels(cfg, project):
         memory.normalize([item])
         target = {"id": row["record_id"], "version": row["version"]}
         target.update(reason="Its label moves to fields.", text=sha(row["text"].encode()))
+        target.update(memory.foresee(cfg, target, True))
         rec = draft(None, label["project"] or project, retire=target)
         need("folder" not in rec, "The configuration is damaged. Run ./savia setup.")
         rec.update(notes=[item], operation="correct", kind=label["kind"])
@@ -271,11 +321,21 @@ def move_labels(cfg, project):
     return {**out, "more": len(old) - len(recs)}
 
 
-def answer(recs, texts=()):
+def guide(recs):
+    """How to ask about these proposals."""
     told = NEXT
     if any("fields" in n for r in recs for n in r["notes"]):
         told += FIELDS_TOLD
-    return {"proposals": [shown(r, dict(texts)) for r in recs], "next": told}
+    changes = [r["retire"] for r in recs if r["retire"]]
+    if changes:
+        told += OLD_TOLD
+    if any(t.get("also") for t in changes):
+        told += MANY_TOLD
+    return told
+
+
+def answer(recs, texts=()):
+    return {"proposals": [shown(r, dict(texts)) for r in recs], "next": guide(recs)}
 
 
 def shown(rec, texts):
@@ -302,6 +362,11 @@ def shown(rec, texts):
         found = texts.get(target["id"])
         out["reason"] = target["reason"]
         out["replaces"] = {"id": target["id"], "version": target["version"], "text": found}
+        if target.get("also"):
+            out["replaces"]["also"] = target["also"]
+        out["old_text"] = KEPT if target.get("history") else ERASED
+        if rec["operation"] == "withdraw":
+            out["earlier_versions_erased"] = target.get("earlier", 0)
         if found is None:
             return {**out, "blocked": "The note it changes cannot be shown now."}
     return {**out, "digest": memory.fingerprint(rec)}
@@ -325,7 +390,9 @@ def pending():
         if target and rec["memory"] not in down:
             try:
                 with brains.using(rec["memory"] or brains.current()):
-                    found = memory.current(ct.configuration(), target)
+                    cfg = ct.configuration()
+                    found = memory.current(cfg, target)
+                    memory.foreseen(cfg, target)
                 texts[target["id"]] = found["text"]
             except Refused as e:
                 why = str(e)
@@ -335,7 +402,7 @@ def pending():
         rows.append({**shown(rec, texts), **({"blocked": why} if why else {})})
     out = {"proposals": rows}
     if rows:
-        out["next"] = NEXT
+        out["next"] = guide(recs)
     sent = len(list(queued()))
     if sent:
         out["approved_and_waiting"] = sent

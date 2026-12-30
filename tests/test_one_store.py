@@ -450,6 +450,18 @@ class Where(New):
         self.assertTrue(found["The mint is fresh."].startswith("other:1"))
         self.assertNotIn("direct", found["The thyme is dry."])
 
+    def test_c3_connected_by_its_folder_its_own_notes_are_not_of_another_program(self):
+        self.default()
+        cfg = {**self.theirs(), "scope_file": str(self.root / "robot.json")}
+        Path(cfg["scope_file"]).write_bytes(encode({**THEIRS, "principal": "robot"}))
+        note = observed("The mint is fresh.", "robot")
+        ct.invoke(cfg, "batch", {"schema_version": 1, "observe": [note], "retire": []})
+        setup.answer("memory", f"cortex:{self.main}")
+        self.notes("The thyme is dry.")
+        found = {n["text"]: n["source"] for n in start.start()["memory"]["notes"]}
+        self.assertIn("saved by robot", found["The mint is fresh."])
+        self.assertNotIn("saved by", found["The thyme is dry."])
+
     def test_c3_also_beyond_the_first_page_of_the_list(self):
         self.default(*(f"Rule number {n}." for n in range(5)))
         setup.answer("memory", "default")

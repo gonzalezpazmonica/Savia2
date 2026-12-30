@@ -6,6 +6,7 @@ import os
 import shlex
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 
 from . import (
     brains,
@@ -53,8 +54,37 @@ def note(a):
         return memory.change([], a.id, a.version, a.reason)
     row = {"text": stdin().decode(), "source": a.source, "date": a.date, "kind": a.kind}
     if a.action == "correct":
-        return memory.change([row], a.id, a.version, a.reason)
+        return memory.change([row], a.id, a.version, a.reason, [noted(x) for x in a.also])
     return memory.remember([row])
+
+
+def noted(given):
+    """ID=VERSION of another note that a correction replaces."""
+    ident, _, version = given.rpartition("=")
+    need(ident and version.isdecimal(), "Give each one as ID=VERSION, with the version you read.")
+    return ident, int(version)
+
+
+def reading(a):
+    out = memory.view(a.id, a.start, a.length, a.history)
+    if out.get("state") == "withdrawn" and not a.history:
+        cfg = ct.configuration()
+        if memory.keeps_history(cfg):
+            # A note that was corrected is not withdrawn: it says where it went on.
+            (row,) = ct.standing(cfg, [a.id])
+            if row["status"] == "replaced":
+                out.update(state="replaced", now=row["current"])
+    return out
+
+
+def ours(work):
+    """Copies and recoveries, only of a memory that is not shared."""
+
+    def handler(a):
+        ct.only_ours()
+        return work(a)
+
+    return handler
 
 
 def approve(a):
@@ -68,10 +98,13 @@ def approve(a):
 
 
 def attach(a):
-    kinds = [a.own, bool(a.home or a.database), bool(a.dome or a.server)]
-    need(sum(kinds) == 1, "Choose one: --own, a Cortex (--home) or a dome (--dome, --server).")
-    if a.own:
-        return ct.attach(a.name, "own", a.default)
+    kinds = [a.own, a.shared, bool(a.home or a.database), bool(a.dome or a.server)]
+    need(
+        sum(kinds) == 1,
+        "Choose one: --shared, --own, a Cortex (--home) or a dome (--dome, --server).",
+    )
+    if a.own or a.shared:
+        return ct.attach(a.name, "own" if a.own else "shared", a.default)
     if a.dome or a.server:
         command = shlex.split(a.server) if a.server else None
         return ct.attach(
@@ -139,13 +172,26 @@ def call(a):
     return {"ok": ok, "result_without_authority": value}
 
 
+def beside(work, *args):
+    """The start and, asked meanwhile, whether there is a default memory besides the one in use.
+    Not knowing it never stops a session.
+    """
+    with ThreadPoolExecutor(1) as aside:
+        answer = start.quiet(lambda: setup.beside(aside))
+        out = work(*args)
+        return out, (answer and start.quiet(answer)) or {}
+
+
 def begin(a):
     if not a.hook:
-        return start.start()
+        out, told = beside(start.start)
+        return {**out, **told}
     # A failure here must never stop the client from opening.
     try:
         event = json.loads(sys.stdin.buffer.read(65536) or b"{}") if not sys.stdin.isatty() else {}
-        start.hook(event if isinstance(event, dict) else {})
+        _, told = beside(start.hook, event if isinstance(event, dict) else {})
+        if told:
+            print(encode(told).decode().strip())
     except Exception as e:
         print("Savia2 could not start:", str(e) if isinstance(e, Stop) else type(e).__name__)
         print("Run ./savia doctor.")
@@ -180,6 +226,11 @@ def cortex(branch):
     add(c, "list", "Memories you have and which one is in use.", lambda a: brains.listing())
     p = add(c, "add", "Add or replace a memory. Trusted servers only.", attach)
     p.add_argument("name", help="main is the usual name of the first one")
+    p.add_argument(
+        "--shared",
+        action="store_true",
+        help="The default Cortex of all your programs. Each one can read all of it: work data only",
+    )
     p.add_argument("--own", action="store_true", help="A private Cortex kept by Savia2")
     p.add_argument("--home", help="Cortex folder with scope.json and cortex.sqlite")
     p.add_argument("--scope", help="Path to the Cortex identity, if it is elsewhere")
@@ -211,7 +262,7 @@ def cortex(branch):
         c,
         "read",
         "Show a fragment, always as data. With --history, what the note said before.",
-        lambda a: memory.view(a.id, a.start, a.length, a.history),
+        reading,
     )
     p.add_argument("id")
     p.add_argument("--start", type=int, default=0)
@@ -223,7 +274,11 @@ def cortex(branch):
     )
     for verb, desc in [
         ("save", "Propose the text from standard input. It is saved when the person approves it."),
-        ("correct", "Propose to replace a note. New text from standard input."),
+        (
+            "correct",
+            "Propose to replace a note, or up to twenty by one. New text from standard input. It says "
+            "whether the old text is kept as history or erased.",
+        ),
         ("withdraw", "Propose to withdraw a note at the version you read."),
     ]:
         p = add(c, verb, desc, note)
@@ -231,6 +286,14 @@ def cortex(branch):
             p.add_argument("id")
             p.add_argument("--version", required=True, type=int)
             p.add_argument("--reason", required=True)
+        if verb == "correct":
+            p.add_argument(
+                "--also",
+                action="append",
+                default=[],
+                metavar="ID=VERSION",
+                help="Another note that the new one replaces. Repeat it. Needs a memory with history",
+            )
         if verb in ("save", "correct"):
             p.add_argument("--source", required=True)
             p.add_argument("--date", help="UTC instant of observation, ending in Z")
@@ -282,12 +345,12 @@ def cortex(branch):
         "Cross withdrawals, tasks and unconfirmed operations.",
         lambda a: jobs.maintenance(),
     )
-    add(c, "backup", "Export a private local bundle, unencrypted.", lambda a: memory.backup())
+    add(c, "backup", "Export a private local bundle, unencrypted.", ours(lambda a: memory.backup()))
     p = add(
         c,
         "restore",
         "Recover the Cortex kept by Savia2 from a copy. Sets the current files aside.",
-        lambda a: memory.restore(a.file),
+        ours(lambda a: memory.restore(a.file)),
     )
     p.add_argument(
         "file",
