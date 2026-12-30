@@ -123,10 +123,16 @@ def where(using=None, seconds=18):
     if proc.returncode:
         fail(*said(proc.stderr)[:2])
     found = parse(proc.stdout)
-    need(found.get("schema_version") == 1, "Incompatible Cortex answer.")
     parts = ("identity", "database", "ledger", "mirror", "key")
+    wrong = "Incompatible Cortex answer to `cortex where`."
+    need(
+        type(found) is dict
+        and {"exists", "home"} <= set(found)
+        and all(type(found.get(k)) is dict and {"path", "exists"} <= set(found[k]) for k in parts),
+        wrong,
+    )
     files = {k: Path(found[k]["path"]) for k in parts}
-    need(all(p.is_absolute() for p in files.values()), "Incompatible Cortex answer.")
+    need(all(p.is_absolute() for p in files.values()), wrong)
     there = found["exists"] is True
     return {
         "exists": there,
@@ -631,10 +637,11 @@ def read_steps(cfg, steps):
     """One request of `cortex read`: the answer of each step, all from one snapshot."""
     cmd = [str(Path(cfg["repo"]) / "src/cli.ts"), "read", *paths(cfg)]
     out, warnings = run(cfg, cmd, {"schema_version": 1, "steps": steps})
+    given = out.get("steps") if type(out) is dict else None
     need(
-        out.get("schema_version") == 1
-        and [s.get("op") for s in out["steps"]] == [s["op"] for s in steps],
-        "Incompatible Cortex answer.",
+        type(given) is list
+        and [s.get("op") if type(s) is dict else None for s in given] == [s["op"] for s in steps],
+        "Incompatible Cortex answer to `cortex read`.",
     )
     told = [safe_code(w.get("warning")) for w in out.get("warnings", [])]
     return out["steps"], list(dict.fromkeys([*warnings, *told]))
