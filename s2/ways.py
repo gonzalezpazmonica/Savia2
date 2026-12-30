@@ -10,7 +10,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from . import catalog, kept, memory, projects
+from . import catalog, kept, memory, projects, variants
 from .base import Stop, line
 
 # Program, what it solves and how it is usually called. Only those installed are offered.
@@ -192,15 +192,27 @@ def quietly(work, *args):
         return None
 
 
+# Notes of tools and of variants are only taken through their own checks.
+MARKED = re.compile(r"\[(tool|variant):")
+
+
 def known(intent):
     found = quietly(memory.recall, intent, 3) or {}
     rows = found.get("notes", []) if found.get("matched") else []
-    return [{"id": n["id"], "text": n["text"][:200]} for n in rows if "[tool:" not in n["text"]][:3]
+    return [{"id": n["id"], "text": n["text"][:200]} for n in rows if not MARKED.search(n["text"])][
+        :3
+    ]
 
 
-def how(intent, said=None):
-    """Every way in reach, cheapest first. No model takes part."""
+def how(intent, said=None, scope=()):
+    """Every way in reach, cheapest first. No model takes part.
+
+    With its scope declared, INTENT names a task and only an approved variant of that exact scope
+    serves it: anything else goes to review.
+    """
     intent = line(intent, 300)
+    if scope:
+        return variants.choose(intent, variants.pairs(scope))
     asked, project = terms(intent), projects.active()
     out = {"known": known(intent)}
     catalogue = kept.offered()

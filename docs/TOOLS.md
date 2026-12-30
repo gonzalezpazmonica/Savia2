@@ -85,6 +85,17 @@ Only a note later than the withdrawn one counts. An older one left alive, of the
 
 The profile where you keep a newer edition is already up to date, so replacing the old note does not stop anything there. Tools of the catalogue have no note: they follow [the catalogue](#bring-one-from-the-catalogue).
 
+## Choose by scope
+
+A kept tool can be generic and receive what differs from one case to another as settings. A variant is a note, approved like any other, that says which settings and which exact edition of a tool serve one declared scope:
+
+```bash
+./savia how "sort parts" --scope origin=north --scope format=v1
+./savia variant run sort-parts --scope origin=north --scope format=v1 -- ARGS
+```
+
+Without an approved variant for that exact scope, the answer is review. [What Savia2 may change by itself](ORGANIC.md) says how to propose one and what is checked.
+
 ## Read less
 
 In Claude Code this happens by itself, before the model reads anything and without spending a token:

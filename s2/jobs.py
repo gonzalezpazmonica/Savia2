@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
 
-from . import brains, brief, catalog, kept, memory, projects, proposals, ways
+from . import brains, brief, catalog, kept, memory, projects, proposals, variants, ways
 from . import transport as ct
 from .base import (
     Damaged,
@@ -100,6 +100,22 @@ def capability_guard(cap):
     return found["digest"] == cap["digest"]
 
 
+def variant_holds(ident):
+    """The variant of a mandate is still the one it was given. Called before the lock is taken,
+    which the check of its tool may need.
+    """
+    job = load(ident)
+    held = job.get("variant")
+    if not held:
+        return
+    with brains.using(job["memory"]):
+        # A check of this mandate may have rejected it: that does not undo the record.
+        need(
+            variants.usable(held["id"], again=False)["key"] == held["key"],
+            "The variant has changed. A new mandate is needed.",
+        )
+
+
 def guard(job, check_output=True):
     current = capability_guard(job["capability"])
     for item in job["inputs"]:
@@ -129,7 +145,18 @@ def tied(checks, rules):
     return found
 
 
-def create(cap, goal, criteria, refs=(), inputs=(), minutes=90, budget=1, checks=(), because=None):
+def create(
+    cap,
+    goal,
+    criteria,
+    refs=(),
+    inputs=(),
+    minutes=90,
+    budget=1,
+    checks=(),
+    because=None,
+    variant=None,
+):
     need(
         1 <= minutes <= 1440 and budget in (1, 2),
         "Duration from 1 to 1440 minutes, and one or two assignments.",
@@ -149,6 +176,7 @@ def create(cap, goal, criteria, refs=(), inputs=(), minutes=90, budget=1, checks
         + "; ".join(r["run"] for r in rivals)
         + ". Use it, or say why it is not enough with --because.",
     )
+    used = variants.usable(variant) if variant else None
     with lock():
         rec = catalog.resolve(cap, text=True)
         cap = rec["card"]["id"]
@@ -170,6 +198,7 @@ def create(cap, goal, criteria, refs=(), inputs=(), minutes=90, budget=1, checks
                 "method": freeze(rec["guide"]),
             },
             "sources": memory.references(refs),
+            "variant": used,
             "inputs": [file_rec(i) for i in inputs],
             "until": (datetime.now(timezone.utc) + timedelta(minutes=minutes)).isoformat(
                 timespec="seconds"
@@ -203,6 +232,7 @@ def packet_for(job):
 
 def delegate(ident, executor="s2-executor", change=None, again=False, free=False):
     """Issue an assignment. The client decides how and where to call the producer."""
+    variant_holds(ident)
     with lock():
         job = load(ident)
         guard(job, check_output=False)
@@ -215,6 +245,10 @@ def delegate(ident, executor="s2-executor", change=None, again=False, free=False
             )
             if job["state"] == "refuted":
                 need(change and line(change, 400), "Say what changes after the failure.")
+                need(
+                    not job.get("variant") or not variants.refused(job["variant"]["key"]),
+                    "Its variant failed a check. Create a mandate with another way.",
+                )
             else:
                 need(not change, "The first attempt has no correction.")
             job.pop("delivery", None)
@@ -234,6 +268,7 @@ def delegate(ident, executor="s2-executor", change=None, again=False, free=False
 
 
 def deliver(ident, file):
+    variant_holds(ident)
     with lock():
         job = load(ident)
         # If a check could not finish, delivering again is how it is repeated.
@@ -282,6 +317,7 @@ def decided(job):
 
 
 def review(ident, digest, reviewer, proofs, failure=None, tools=False):
+    variant_holds(ident)
     with lock():
         job = load(ident)
         need(job["state"] == "delivered", "There is no delivery waiting for review.")
@@ -321,6 +357,10 @@ def review(ident, digest, reviewer, proofs, failure=None, tools=False):
             "authorises_publication": False,
             "assurance": job["review"]["assurance"],
         }
+    if failure and tools and job.get("variant"):
+        # Only the identifier of the criterion: what failed may hold data of the task.
+        held = job["variant"]
+        variants.refuse(held["key"], held["id"], "check " + failure.partition(":")[0] + " failed")
     out["learned"] = lesson(job, failure)
     return out
 
@@ -331,6 +371,12 @@ def lesson(job, failure):
     how = "without its guide" if job["free"] else f"{cap['version']} from {cap['origin']}"
     text = f"{cap['id']} ({how}) {verdict} review for: {job['goal'][:200]}"
     text += f". Failure: {failure}" if failure else f". Criteria: {len(job['criteria'])}"
+    held = job.get("variant")
+    if held:
+        text += (
+            f". Variant {held['id']} version {held['version']}, tool "
+            f"{held['tool']}@{held['digest']}, evidence: {', '.join(held['evidence'])}"
+        )
     tags = f" [method:{cap['id']}] [{verdict}]"
     with brains.using(job["memory"]):
         done = memory.learn(text, tags, "savia2:" + job["id"], job["project"])
@@ -349,6 +395,7 @@ def show(ident):
     if job["state"] == "cancelled":
         return {**job, "valid": False}
     try:
+        variant_holds(ident)
         current = guard(job)
     except (Stop, ValueError, OSError, KeyError, subprocess.TimeoutExpired) as exc:
         return {

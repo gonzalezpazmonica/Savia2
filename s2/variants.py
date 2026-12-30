@@ -1,0 +1,348 @@
+"""Variants: an approved note that says which kept tool serves a task in one declared scope, at which
+exact edition, with which settings, on what evidence and what would make it wrong.
+
+It is proposed and approved like any other note, and lives in the memory. The tool is generic: what
+belongs to a scope travels in the settings. A search only finds a variant. Before it is used it is
+read by its identifier, and its scope and the digest of its tool are compared with the task's.
+
+Two private files help and can never enable one: the identifiers seen, to say what became of them,
+and the combinations that failed, so that they are not tried again. Neither holds data of a task.
+"""
+
+import contextlib
+import json
+import re
+import shlex
+import subprocess
+
+from . import brains, brief, kept, memory, projects, proposals, recall
+from . import transport as ct
+from .base import Stop, encode, home, line, lock, name, need, read, save, sha, utc, visible
+
+SEEN = "variants/seen.json"
+REFUSED = "variants/refused.json"
+# The exit code of a tool that cannot decide one input: it says nothing against the variant.
+UNDECIDED = 3
+# The most one search returns.
+WINDOW = 50
+VALUE = re.compile(r"[A-Za-z0-9._+-]{1,60}")
+EVIDENCE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/#-]{0,119}")
+HEAD = re.compile(r"\[variant:([a-z0-9-]+)((?: [a-z0-9-]+=[A-Za-z0-9._+-]+)+)\] ")
+CARD = ("task", "scope", "tool", "digest", "settings", "evidence", "invalid_if", "source_note")
+
+
+def task_name(intent):
+    """The name of a task: `sort parts` and `sort-parts` are the same one."""
+    return name("-".join(re.findall(r"[a-z0-9]+", line(intent, 100).lower())))
+
+
+def pairs(given, what="scope"):
+    """{key: value} of KEY=VALUE arguments. A value of the settings is kept as written."""
+    out = {}
+    for item in given:
+        key, sep, value = item.partition("=")
+        need(sep and name(key) not in out, f"Give each {what} once, as KEY=VALUE.")
+        out[key] = value
+    return out
+
+
+def declared(scope):
+    need(
+        type(scope) is dict and scope and all(VALUE.fullmatch(v) for v in scope.values()),
+        "Declare the scope as KEY=VALUE, with letters, digits, dots, hyphens or underscores.",
+    )
+    for key in scope:
+        name(key)
+    return scope
+
+
+def written(scope):
+    return " ".join(f"{k}={scope[k]}" for k in sorted(scope))
+
+
+def parse(text):
+    """The card of a variant note, or None if the text is not one."""
+    body = recall.bare(text)
+    head = HEAD.match(body)
+    if not head:
+        return None
+    with contextlib.suppress(ValueError, IndexError, KeyError, TypeError, AttributeError, Stop):
+        card = json.loads(body.split("\n", 1)[1])
+        whole = (
+            set(card) == set(CARD)
+            and card["task"] == head[1]
+            and written(declared(card["scope"])) == head[2].strip()
+            and all(type(v) is str for v in card["settings"].values())
+            and all(type(e) is str and EVIDENCE.fullmatch(e) for e in card["evidence"])
+            and type(card["tool"]) is str
+            and type(card["digest"]) is str
+            and type(card["source_note"]) in (str, type(None))
+        )
+        return card if whole else None
+    return None
+
+
+def live(cfg, idents):
+    """{identifier: record now, or None if the memory no longer has it}. A warning stops it all."""
+    try:
+        rows, warned = ct.records(cfg, idents)
+    except kept.SILENT as e:
+        if not ("NOT_FOUND" in str(e) or "no such note" in str(e)):
+            raise
+        if len(idents) == 1:
+            return {idents[0]: None}
+        return {k: v for i in idents for k, v in live(cfg, [i]).items()}
+    need(not warned, "The memory answered with warnings.")
+    return {i: r if r["text"] is not None else None for i, r in zip(idents, rows)}
+
+
+def propose(
+    task, scope, tool, settings, evidence, invalid_if, source, from_note=None, shared=False
+):
+    """A proposal like any other. Nothing uses it until the person approves that exact text."""
+    project = None if shared else projects.active()
+    rec = kept.get(tool, project)
+    need(not rec["changes"], "A variant cannot use a tool that changes things.")
+    need(
+        evidence and all(EVIDENCE.fullmatch(e) for e in evidence),
+        "Give at least one opaque reference to evidence, without spaces.",
+    )
+    for key, value in settings.items():
+        name(key)
+        need(len(value) <= 100 and visible(value) and "\n" not in value, "A setting is too long.")
+    cfg = ct.configuration()
+    if from_note:
+        need(live(cfg, [memory.rid(from_note)])[from_note], "The source note is not in force.")
+    card = {
+        "task": task_name(task),
+        "scope": declared(scope),
+        "tool": rec["name"],
+        "digest": rec["digest"],
+        "settings": settings,
+        "evidence": list(evidence),
+        "invalid_if": line(invalid_if, 200),
+        "source_note": from_note,
+    }
+    head = f"[variant:{card['task']} {written(scope)}] use {rec['name']}"
+    text = f"{head}\n{json.dumps(card, sort_keys=True)}"
+    if shared:
+        text = f"[shared] {text}"
+    return proposals.propose([{"text": text, "source": source, "kind": "decision"}], project)
+
+
+def seen(space):
+    return read(home() / SEEN, {}).get(space, {})
+
+
+def remember(space, found):
+    """Which identifiers were variants, and of what. It only helps to say what became of them."""
+    with lock():
+        data = read(home() / SEEN, {})
+        now = {**data.get(space, {}), **found}
+        if now != data.get(space):
+            save(home() / SEEN, {**data, space: now})
+
+
+def noting(given, approve):
+    """Approve, and note the identifiers of the variants that were saved."""
+    drafts = {r["id"]: r for r in proposals.stored()[0]}
+    out = approve(given)
+    for row in out["approved"]:
+        with contextlib.suppress(*kept.SILENT, IndexError):
+            rec = drafts[row["id"]]
+            # A withdrawal has no note.
+            card = rec["notes"] and parse(rec["notes"][0]["text"])
+            if card and row["verified"]:
+                with brains.using(memory.destination(rec)):
+                    ident = row["observe"][0]["record_id"]
+                    what = {"task": card["task"], "scope": card["scope"]}
+                    remember(ct.space(ct.configuration()), {ident: what})
+    return out
+
+
+def combination(space, ident, row, card):
+    """What was tried: the note as it was and the edition of its tool."""
+    return sha(encode([space, ident, row["version"], sha(row["text"].encode()), card["digest"]]))
+
+
+def refused(key):
+    return read(home() / REFUSED, {}).get(key, {}).get("reason")
+
+
+def refuse(key, ident, reason):
+    """Write down why, without anything of the task: it is not tried again until something changes."""
+    with lock():
+        data = read(home() / REFUSED, {})
+        save(home() / REFUSED, {**data, key: {"variant": ident, "reason": reason, "date": utc()}})
+
+
+def waiting(task):
+    """(identifier, scope) of the variants of a task that the memory does not have yet."""
+    out = []
+    for rec in [*proposals.stored()[0], *proposals.queued()]:
+        for note in rec["notes"]:
+            card = parse(note["text"])
+            if card and card["task"] == task and rec["operation"] != "withdraw":
+                out.append((rec["id"], card["scope"]))
+    return list(dict(out).items())
+
+
+def found(cfg, task, scope, project):
+    """Identifiers that a search locates, those of the scope asked first, and those seen before."""
+    marks = [f"[variant:{task} {written(scope)}]", f"[variant:{task} "]
+    queries = [("search", m) for m in marks]
+    if project and recall.reads_fields(cfg):
+        queries += [("search", m, {"project": project}) for m in marks]
+    rows = [] if ct.is_new(cfg) else ct.recall(cfg, queries, WINDOW)["records"]
+    idents = [r["record_id"] for r in rows if (parse(r["text"]) or {}).get("task") == task]
+    before = [i for i, what in seen(ct.space(cfg)).items() if what["task"] == task]
+    return list(dict.fromkeys(idents + before))
+
+
+def unfit(cfg, row, card, project, failed=True):
+    """Why this variant, read just now, cannot be used. None if it can, with its tool."""
+    source = card["source_note"]
+    if source and not live(cfg, [source])[source]:
+        return "its source note was withdrawn", None
+    try:
+        rec = kept.find(card["tool"], recall.owner(row["text"], row.get("project")) or None)
+    except Stop:
+        return "its tool is not kept here, or was altered", None
+    if rec["digest"] != card["digest"]:
+        return "another version of the tool", None
+    if rec["changes"]:
+        return "its tool changes things", None
+    state = kept.standing([rec]).get(rec["name"])
+    if state == "withdrawn":
+        return "the note of its tool was withdrawn", None
+    if state == "silent":
+        return "the note of its tool could not be checked", None
+    why = failed and refused(combination(ct.space(cfg), row["record_id"], row, card))
+    if why:
+        return f"rejected before ({why}), and nothing has changed since", None
+    return None, rec
+
+
+def looked(task, scope, project, skip):
+    """(those that can be used, newest first, and why each of the others cannot)."""
+    cfg = ct.configuration()
+    space = ct.space(cfg)
+    idents = found(cfg, task, scope, project)
+    before = seen(space)
+    rows = live(cfg, idents) if idents else {}
+    usable, out, noted = [], [], {}
+    for ident in idents:
+        row = rows[ident]
+        if not row or kept.withdrawn_here(ident):
+            out.append(f"{ident} withdrawn")
+            continue
+        if recall.owner(row["text"], row.get("project")) not in (None, project):
+            continue
+        card = parse(row["text"])
+        if not card or card["task"] != task:
+            if ident in before:
+                out.append(f"{ident} no longer a variant of this task")
+            continue
+        noted[ident] = {"task": task, "scope": card["scope"]}
+        if card["scope"] != scope:
+            out.append(f"{ident} other scope ({written(card['scope'])})")
+            continue
+        why, rec = (skip[ident], None) if ident in skip else unfit(cfg, row, card, project)
+        if why:
+            out.append(f"{ident} {why}")
+        else:
+            key = combination(space, ident, row, card)
+            usable.append((row.get("observed_at") or "", ident, card, rec, key))
+    if noted:
+        remember(space, noted)
+    return sorted(usable, key=lambda u: u[:2], reverse=True), out
+
+
+def pick(task, scope, skip=()):
+    """(the variant to use or None, one line that says why). No model takes part."""
+    task, scope, skip = task_name(task), declared(scope), dict(skip)
+    project = projects.active()
+    out = [f"{i} pending" + ("" if s == scope else " (other scope)") for i, s in waiting(task)]
+    usable = []
+    try:
+        need(brains.table()["default"], "No memory chosen yet.")
+        usable, others = looked(task, scope, project, skip)
+        out += others
+        trouble = None
+    except kept.SILENT:
+        trouble = "the memory did not answer, so no variant could be checked"
+    older = [f"{u[1]} older, kept as the fallback" for u in usable[1:]]
+    told = "; ".join(out + older)
+    told = f" Excluded: {told}." if told else ""
+    if not usable:
+        why = trouble or f"no rule in force for {task} with {written(scope)}"
+        return None, f"Review: {why}.{told}"
+    _, ident, card, rec, key = usable[0]
+    why = (
+        f"Variant {ident}: in force, its scope {written(scope)} is that of the task and "
+        f"{rec['name']} has the digest it names ({rec['digest'][:16]}).{told}"
+    )
+    return {"id": ident, "card": card, "rec": rec, "key": key, "project": project}, why
+
+
+def choose(task, scope):
+    """The way for a task with its scope declared."""
+    chosen, why = pick(task, scope)
+    if not chosen:
+        return {"way": "review", "why": why}
+    asked = [x for k in sorted(scope) for x in ("--scope", f"{k}={scope[k]}")]
+    command = shlex.join(["./savia", "variant", "run", task_name(task), *asked])
+    return {"way": "variant", "variant": chosen["id"], "why": why, "run": f"{command} -- ARGS"}
+
+
+def run(task, scope, args, extra=b""):
+    """Choose, check and run. A variant that fails gives way to the one before that still holds.
+
+    The tool receives its settings first, as --settings=JSON, and then the arguments of the task.
+    """
+    skip = {}
+    while True:
+        chosen, why = pick(task, scope, skip)
+        if not chosen:
+            return {"way": "review", "why": why}
+        ident, rec = chosen["id"], chosen["rec"]
+        settings = "--settings=" + json.dumps(chosen["card"]["settings"], sort_keys=True)
+        try:
+            where = kept.place(rec["project"] or chosen["project"])
+            code, raw = kept.execute(rec, [settings, *args], where, extra)
+        except (OSError, subprocess.TimeoutExpired):
+            # It may not happen again: it is set aside for this call only.
+            skip[ident] = "could not run just now"
+            continue
+        if code == UNDECIDED:
+            why += " The tool could not decide these inputs."
+            return {"way": "review", "variant": ident, "why": why}
+        if code:
+            refuse(chosen["key"], ident, f"exit {code}")
+            continue
+        brief.count("tool", name=rec["name"])
+        return {"way": "variant", "variant": ident, "why": why, "passed": True, **brief.report(raw)}
+
+
+def usable(ident, again=True):
+    """What a mandate records of the variant it uses, if it is in force now. With `again`, one that
+    failed its check is not taken.
+    """
+    cfg = ct.configuration()
+    row = live(cfg, [memory.rid(ident)])[ident]
+    need(row and not kept.withdrawn_here(ident), f"The variant {ident} was withdrawn.")
+    card = parse(row["text"])
+    need(card, "That note is not a variant.")
+    project = projects.active()
+    need(
+        recall.owner(row["text"], row.get("project")) in (None, project),
+        "That variant belongs to another project.",
+    )
+    why, _ = unfit(cfg, row, card, project, again)
+    need(not why, f"The variant {ident} cannot be used: {why}.")
+    return {
+        "id": ident,
+        "version": row["version"],
+        "key": combination(ct.space(cfg), ident, row, card),
+        **{k: card[k] for k in ("task", "scope", "tool", "digest", "evidence")},
+    }
