@@ -2,7 +2,9 @@
 
 **One operator, a digital brain you keep, and executors you can change.** Savia2 works on top of an AI coding client such as Claude Code. You say what you want; the AI chooses the way and deterministic tools do the work. **Burning tokens is the last resort.**
 
-[Quick start](#quick-start) · [Tools](docs/TOOLS.md) · [Memory](docs/MEMORY.md) · [Evolution](docs/EVOLUTION.md) · [Catalogue](docs/CATALOG.md) · [Delegation](docs/DELEGATION.md) · [Verification](docs/VERIFICATION.md)
+Savia2 is an **organic harness**: it adapts its own way of working to the task, and what it learns on one task changes how it does the next. [What that means](docs/ORGANIC.md).
+
+[Quick start](#quick-start) · [Organic harness](docs/ORGANIC.md) · [Tools](docs/TOOLS.md) · [Memory](docs/MEMORY.md) · [Evolution](docs/EVOLUTION.md) · [Catalogue](docs/CATALOG.md) · [Delegation](docs/DELEGATION.md) · [Verification](docs/VERIFICATION.md)
 
 > **Experimental.** The code is tested, but not yet with the answers of real models. [What has been checked](docs/VERIFICATION.md) · [What it can do on your computer](SECURITY.md)
 
@@ -17,6 +19,7 @@
 
 | Word | Meaning here |
 |---|---|
+| **Organic harness** | Savia2 itself: a harness that changes how it works with what it learned, under your approval. [More](docs/ORGANIC.md) |
 | **Memory** | Where your notes live: a Cortex or a dome |
 | **Cortex** | [Savia Cortex](https://github.com/gonzalezpazmonica/savia-cortex), a local database of notes that can be corrected and withdrawn |
 | **Dome** | A folder of Markdown notes, alone or served by Savia Vaults, a server of the same author that is not public |
@@ -81,6 +84,22 @@ Memory and methods evolve in their own repositories. Savia2 rehearses each new e
 | `./savia doctor` | What is installed, connected and pending |
 
 The CLI does not call models or start paid sessions. Your conversations do use your client's resources; see [Economy](docs/ECONOMY.md).
+
+## An organic harness
+
+A fixed harness does the same on the first task and on the hundredth. Savia2 is meant to do the second task better than the first, with what is on your computer.
+
+Suppose you pay a frontier model once to solve something hard. The next day a similar case arrives and the subscription has run out. **What can you do now, at home, that you could not do yesterday?** That question guides Savia2, Cortex and the catalogue together:
+
+| Piece | The question it answers |
+|---|---|
+| **Cortex** | What do we know, why do we believe it and until when does it hold? |
+| **Open Capability Catalog** | How can it be done, and how is it checked? |
+| **Savia2** | How is it best solved here and now? |
+
+Models and clients are executors, and they can be replaced without losing what you know. During a task Savia2 may rearrange its steps, tools and executor within its mandate. Between tasks it may only *propose* a lasting change, with its evidence and the condition that withdraws it. It never approves itself, grants itself permissions, raises the budget or lowers the criterion.
+
+Part of this is done and part is in progress: [what is there today](docs/ORGANIC.md#what-is-there-today-and-what-is-not).
 
 ## Several projects and repositories
 
