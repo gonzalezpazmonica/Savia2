@@ -19,7 +19,7 @@ from test_savia import Fresh, saved
 from s2 import components, contracts, kept, recall, setup, start
 from s2 import memory as mem
 from s2 import transport as ct
-from s2.base import ROOT, Refused, Stop
+from s2.base import ROOT, Refused, Stop, encode
 
 PUBLIC = bool(EDITION) and (Path(EDITION) / "src/start.ts").is_file()
 needs_public = unittest.skipUnless(PUBLIC, "SAVIA2_TEST_CORTEX is not a Cortex with `cortex read`")
@@ -111,6 +111,44 @@ class ThroughMcp(unittest.TestCase):
         self.assertIn("older than its withdrawal ledger", said)
         self.assertIn("ledger is damaged", said)
         self.assertNotIn("fig", said)
+
+
+class ByItsNumber(unittest.TestCase):
+    """What `cortex read` and `cortex where` answer counts by what it holds."""
+
+    def read(self, answer):
+        with patch("s2.transport.run", return_value=(answer, [])):
+            return ct.read_steps({"kind": "own", "repo": "edition", "dir": "d"}, [{"op": "get"}])
+
+    def test_an_unknown_number_of_cortex_read_is_read(self):
+        for version in (1, 2, "next", None):
+            with self.subTest(version=version):
+                answer = {"schema_version": version, "steps": [{"op": "get"}]}
+                self.assertEqual(self.read(answer)[0], [{"op": "get"}])
+
+    def test_another_shape_is_refused_whatever_its_number(self):
+        for version in (1, "next"):
+            for steps in (None, "get", [], ["get"], [{"op": "list"}]):
+                with self.subTest(version=version, steps=steps):
+                    with self.assertRaisesRegex(
+                        Stop, "Incompatible Cortex answer to `cortex read`"
+                    ):
+                        self.read({"schema_version": version, "steps": steps})
+
+    def where(self, answer):
+        done = subprocess.CompletedProcess([], 0, encode(answer), b"")
+        with patch("s2.transport.subprocess.run", return_value=done), patch("s2.transport.node"):
+            return ct.where({"repo": "edition", "where": True})
+
+    def test_cortex_where_too(self):
+        parts = ("identity", "database", "ledger", "mirror", "key")
+        answer = {name: {"path": f"/nowhere/{name}", "exists": False} for name in parts}
+        answer.update(schema_version="next", exists=False, home="/nowhere")
+        self.assertIs(self.where(answer)["exists"], False)
+        for part in (*parts, "exists", "home"):
+            broken = {k: v for k, v in answer.items() if k != part}
+            with self.subTest(part), self.assertRaisesRegex(Stop, "`cortex where`"):
+                self.where(broken)
 
 
 class Refusing(Server):
