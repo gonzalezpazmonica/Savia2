@@ -637,7 +637,7 @@ class RealCycle(Fresh):
         before = snapshot(self.data / "evolution")
         for args, raw in (
             (("cap", "show", ident), b""),
-            (("call", "catalog", "load_capability"), encode({"id": ident})),
+            (("call", "catalog", "load_capability", "--write"), encode({"id": ident})),
         ):
             with self.subTest(args=args):
                 self.cli(*args, raw=raw)
