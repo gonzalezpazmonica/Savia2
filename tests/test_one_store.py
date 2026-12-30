@@ -325,6 +325,49 @@ class Told(Base):
 
 
 @needs_node
+class Adopting(Base):
+    """A new edition opens the databases. Only what is surely not the default memory is copied."""
+
+    def setUp(self):
+        super().setUp()
+        # An edition that, like the built-in one, does not say where the default memory is.
+        self.plain = self.root / "plain"
+        shutil.copytree(ct.ENGINE, self.plain, ignore=shutil.ignore_patterns("node_modules"))
+
+    def copied(self):
+        return sorted(p.parent.name for p in home().glob("backups/*/engine-*"))
+
+    def test_c3_a_folder_is_not_copied_when_no_edition_can_tell(self):
+        self.default("The mint is fresh.")
+        setup.answer("memory", f"cortex:{self.main}")
+        before = tree(self.main)
+        said = components.use("cortex", repo=str(self.plain))["cortex"]["not_copied"]
+        self.assertEqual(self.copied(), [])
+        self.assertEqual(tree(self.main), before)
+        for words in ("Not copied", "main", "default memory of all your programs", "can tell"):
+            self.assertIn(words, said)
+        self.assertNotIn("\n", said)
+        # Also for who did not ask for the change: the next start says it, once.
+        self.assertIn(said, json.dumps(self.begun()))
+        self.assertNotIn(said, json.dumps(self.begun()))
+
+    def test_c3_nor_when_cortex_returns_to_the_built_in_one(self):
+        self.default("The mint is fresh.")
+        setup.answer("memory", f"cortex:{self.main}")
+        components.use("cortex", repo=str(self.plain))
+        said = components.drop("cortex")["cortex"]["not_copied"]
+        self.assertEqual(self.copied(), [])
+        self.assertIn("can tell", said)
+
+    def test_c3_an_own_space_is_copied_as_before(self):
+        setup.answer("memory", "own")
+        saved([{"text": "The thyme is dry.", "source": "t"}])
+        out = components.use("cortex", repo=str(self.plain))
+        self.assertEqual(len(self.copied()), 1)
+        self.assertNotIn("not_copied", out["cortex"])
+
+
+@needs_node
 class WithoutHistory(Base):
     """The built-in Cortex: correcting erases the old text, as always, and the proposal says so."""
 
@@ -521,6 +564,73 @@ class Where(New):
             found = start.start()["memory"]["notes"]
         self.assertEqual(len(found), 5)
         self.assertTrue(all("direct" in n["source"] for n in found))
+
+
+class Arriving(New):
+    """The first edition that says where the default memory is, over a connection by folder."""
+
+    def setUp(self):
+        super().setUp()
+        components.update_state(lambda d: d["in_use"].pop("cortex"))
+
+    def copied(self):
+        return list(home().glob("backups/*/engine-*"))
+
+    def connected(self, folder):
+        setup.answer("memory", f"cortex:{folder}")
+        self.assertNotIn("shared", brains.entry("main"))
+
+    def adopt(self):
+        return components.use("cortex", repo=str(self.edition))["cortex"]
+
+    def other(self):
+        """A memory of the person that is not the default one."""
+        self.default("The mint is fresh.")
+        other = self.root / "other"
+        shutil.copytree(self.main, other)
+        return other
+
+    def test_c3_the_shared_memory_is_not_copied(self):
+        self.default("The mint is fresh.")
+        self.connected(self.main)
+        before = tree(self.main)
+        out = self.adopt()
+        self.assertEqual(self.copied(), [])
+        self.assertEqual(tree(self.main), before)
+        self.assertIn("Not copied: main", out["not_copied"])
+        self.assertIn("cortex export --default", out["not_copied"])
+        self.assertNotIn("can tell", out["not_copied"])
+
+    def test_c3_a_folder_that_is_not_the_default_one_is_copied(self):
+        self.connected(self.other())
+        out = self.adopt()
+        self.assertEqual(len(self.copied()), 1)
+        self.assertNotIn("not_copied", out)
+
+    def test_c3_nor_is_it_copied_when_the_new_edition_cannot_answer(self):
+        self.default("The mint is fresh.")
+        self.connected(self.main)
+        real = ct.where
+
+        def broken(*args):
+            # The rehearsal looks in a place of its own.
+            if os.environ.get("CORTEX_HOME") == str(self.main):
+                raise Stop("no answer")
+            return real(*args)
+
+        with patch("s2.transport.where", side_effect=broken):
+            out = self.adopt()
+        self.assertEqual(self.copied(), [])
+        self.assertIn("can tell", out["not_copied"])
+
+    def test_c3_returning_to_an_edition_that_cannot_tell_the_one_in_use_does(self):
+        self.connected(self.other())
+        self.adopt()
+        for copy in self.copied():
+            copy.unlink()
+        out = components.drop("cortex")["cortex"]
+        self.assertEqual(len(self.copied()), 1)
+        self.assertNotIn("not_copied", out)
 
 
 class Corrections(New):
