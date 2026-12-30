@@ -696,6 +696,7 @@ def tasks(branch):
             a.check,
             a.because,
             a.variant,
+            variants.pairs(a.scope) or None,
         ),
     )
     p.add_argument("capability", help="Local or from the open catalogue")
@@ -708,6 +709,13 @@ def tasks(branch):
     )
     p.add_argument("--because", help="Why a tool in reach is not enough")
     p.add_argument("--variant", help="Variant it works with: checked now and at each step")
+    p.add_argument(
+        "--scope",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="Scope of the task, required with --variant and the same as its own. Repeat it",
+    )
     p.add_argument("--minutes", type=int, default=90)
     p.add_argument("--attempts", type=int, choices=[1, 2], default=1)
 

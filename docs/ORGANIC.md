@@ -5,7 +5,7 @@ Savia2 adapts how it works to the task. A lesson that you approved can change wh
 ## During a task, on its own
 
 - Pick, among the variants that you approved, the newest one that is in force for the exact scope of the task.
-- Set aside a variant that fails, take the one before it that still holds, and write down why, without the data of the task, so that the same note and tool are not tried again.
+- Set aside a variant that fails, take the one before it that still holds, and write down why, without the data of the task, so that the same words and tool are not tried again.
 - Send the task to review when no variant holds, or when the memory cannot say whether one is still in force.
 - Note which identifiers were variants, to tell you later what became of them. That note can never enable one.
 
@@ -39,12 +39,14 @@ These are rules for the assistant, and programs enforce only part of them: the y
 ./savia variant run sort-parts --scope origin=north --scope format=v1 -- ab-001 AB001
 ```
 
-`--from ID` names the note it rests on: withdraw that note and the variant goes with it. The tool receives `--settings=JSON` first and then the arguments after `--`. It exits 0 with its answer, 3 when it cannot decide that input, and anything else when the combination does not work.
+`--from ID` names the note it rests on: withdraw that note and the variant goes with it. The tool receives `--settings=JSON` first and then the arguments after `--`. It exits 0 with its answer and 3 when it cannot decide that input. An exit of 126 or 127, or a signal, means that it could not run: nothing is held against the variant. Anything else means that the combination does not work.
 
-Before every use the note is read by its identifier: still in force, same scope key by key, tool at the digest it names. A search only finds it. A scope with no variant goes to review, however similar another one is.
+Before every use the note is read by its identifier: still in force, same scope key by key, tool at the digest it names. A search only finds it. A scope with no variant goes to review, however similar another one is. A note withdrawn on this computer, or approved to be withdrawn or replaced, no longer counts even if the memory still shows it: that goes for the variant, its source and the note of its tool.
+
+A mandate takes a variant with `task create --variant ID --scope KEY=VALUE`, one `--scope` per key: the same check, and its package carries the settings.
 
 ## What it does not do
 
 - It does not check that a note was approved through Savia2. A note in that form that another program writes into the same memory counts the same, but it can only choose among tools that you already keep.
-- A rejection stays on this computer. To try again, propose the variant anew with something changed, such as its evidence.
+- A rejection stays on this computer. To try again, propose the variant anew with something changed, such as its evidence. The same words from another source are still rejected.
 - It does not decide what a task is, or its scope. Whoever calls declares them.

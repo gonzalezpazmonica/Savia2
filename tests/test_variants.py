@@ -143,7 +143,7 @@ class Chosen(Base):
         self.waiting(kept.show("echo-tool")["note"]["id"])
         out = self.run_it()
         self.assertEqual(out["way"], "review")
-        self.assertIn(f"{ident} has a withdrawal approved", out["why"])
+        self.assertIn(f"{ident} the note of its tool has a withdrawal approved", out["why"])
 
     def test_c3_a_mandate_declares_the_scope_of_its_variant(self):
         ident = self.approved()
@@ -287,6 +287,10 @@ class Chosen(Base):
         self.assertEqual(said["variant"], ident)
         self.assertIn("variant run sort-parts", said["run"])
         self.assertNotIn("[variant:", json.dumps(ways.how("sort parts")))
+        mandate = ["task", "create", "meeting-agreements", "Sort the parts", "--criterion", "Done"]
+        mandate += ["--because", "needs judgement", "--variant", ident]
+        self.assertIn("--scope", json.dumps(self.cli(*mandate, rc=2)))
+        self.assertEqual(self.cli(*mandate, *args)["state"], "ready")
 
 
 class CameBack(Base):
