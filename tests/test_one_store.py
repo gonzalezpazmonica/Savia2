@@ -370,12 +370,7 @@ class New(Base):
         (cls.edition / "node_modules").mkdir()
         state = {"SAVIA2_HOME": f"{tmp.name}/state", "HOME": tmp.name, "SAVIA2_PROJECT": ""}
         with patch.dict(os.environ, state):
-            try:
-                components.use("cortex", repo=str(cls.edition))
-            except Stop as e:
-                if "the seal of the export is another" in str(e):
-                    raise unittest.SkipTest("s2/copies.py does not take its exports yet") from None
-                raise
+            components.use("cortex", repo=str(cls.edition))
             cls.entry = components.state()["in_use"]["cortex"]
 
     def setUp(self):

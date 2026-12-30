@@ -133,8 +133,9 @@ class AsToday(Projected):
             self.assertEqual(len(out["notes"]), 1)
             self.assertNotIn("labels_in_text", out)
 
-    def test_both_versions_of_the_export_are_genuine(self):
-        for version, good in ((1, False), (2, True), (3, True), (4, False)):
+    def test_every_known_version_of_the_export_is_genuine(self):
+        # 4 is the one of a Cortex that keeps history.
+        for version, good in ((1, False), (2, True), (3, True), (4, True), (5, False)):
             data = {"schema_version": version, "watermark": "0:" + "0" * 64}
             data["sha256"] = sha(copies.dump(data))
             self.assertEqual(bool(copies.genuine(data)), good, version)
