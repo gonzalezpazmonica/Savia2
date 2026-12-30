@@ -110,6 +110,14 @@ class Chosen(Base):
         self.withdraw(ident)
         self.assertIn(f"{ident} withdrawn", self.choice()["why"])
 
+    def test_c4_a_withdrawal_approved_and_waiting_already_counts(self):
+        ident = self.approved()
+        with patch("s2.memory.deliver", side_effect=Stop("away")):
+            self.assertFalse(yes(mem.change([], ident, 1, "No longer true"))["verified"])
+        out = self.run_it()
+        self.assertEqual(out["way"], "review")
+        self.assertIn(f"{ident} has a withdrawal approved", out["why"])
+
     def test_c5_no_rule_of_a_similar_scope(self):
         self.approved()
         for scope in (
