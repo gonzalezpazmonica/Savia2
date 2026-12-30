@@ -62,7 +62,7 @@ With a [Savia Vaults](https://github.com/gonzalezpazmonica/savia/tree/main/proje
 An edition of Cortex with `cortex where` keeps one default memory per person. Any program can open it, so what you tell one of them is known by the others. **Every connected program can read all of it: use it for work data only.** The Cortex built into Savia2 does not say where it is yet, so this needs [another edition](EVOLUTION.md).
 
 - **Savia2 is one more program there.** It signs its notes with its own identity, `savia2-local`, in the same space, and changes no other file of that memory. At the start, the source of a note that another program saved says which one and by which door: `saved by NAME, door: form`. That is what the program declared, not proof of who it was.
-- **It is not Savia2's to copy.** `backup` and `restore` refuse it, there are no daily copies, and none is made before changing the engine. Use `cortex export --default` and `cortex restore --default`.
+- **It is not Savia2's to copy.** `backup` and `restore` refuse it, there are no daily copies, and none is made before changing the engine. Use `cortex export --default` and `cortex restore --default`. If you connected it by its folder, Savia2 knows it as the default one from the first edition of Cortex that says where it is. The change to that edition still makes one copy, in the private profile: the engine in use until then cannot tell.
 - **Creating it** runs the installer of Cortex, only if you choose it. If its packages are missing, Savia2 downloads nothing: it gives you the command.
 - **If you already have a space of its own**, Savia2 goes on using it. The start says that there is also a default one, under `default_memory`, with the Cortex command that shows what joining them would do. Savia2 does not run it, and moves and deletes nothing. The other steps are in the guide `docs/guides/join-stores.md` of Cortex. Once joined, connect it with `./savia memory add main --shared`.
 
@@ -83,7 +83,7 @@ The active project is the one that holds the current folder, or the one you name
 - If scope and database are not called `scope.json` and `cortex.sqlite`, or live apart, use `--scope` and `--database`.
 - `--keys PATH` is the Cortex state folder that holds the withdrawal key. `CORTEX_STATE_DIR` is also respected. Otherwise Savia2 uses the XDG folder of Savia Cortex, or that of a space it created. Do not point to an empty folder if there are withdrawals.
 - `--read-only` blocks writes. What you approve meanwhile waits in the outbox. A correction or a withdrawal cannot be proposed.
-- The engine is chosen apart, for every Cortex: see [Evolution](EVOLUTION.md). Before a new one opens your databases, Savia2 exports them with the previous one, except the default memory of all your programs.
+- The engine is chosen apart, for every Cortex: see [Evolution](EVOLUTION.md). Before a new one opens your databases, Savia2 exports them with the previous one, except the default memory of all your programs once Cortex says which one it is.
 
 ## Write with judgement
 
@@ -105,7 +105,7 @@ A note holds one claim that can be corrected on its own, the minimum sufficient 
 | `flush` | Deliver now what was approved and still waits |
 | `backup`, `restore [COPY]` | Make a copy now, or recover one. By default, the latest |
 
-**What happens to the old text.** Each proposal says it in `old_text`. With a Cortex that keeps history, a correction links the new note to the old ones, whose texts stay as its history: they no longer appear in any search or at the start, and `read ID --history` shows them. Withdrawing the note erases them all. With the built-in Cortex or a dome, correcting erases the old text, one note at a time. If that changes between the question and your yes, nothing is done and the proposal comes back. The note of a tool is the exception: `tool keep` still erases the former one.
+**What happens to the old text.** Each proposal says it in `old_text`. With a Cortex that keeps history, a correction links the new note to the old ones, whose texts stay as its history: they no longer appear in any search or at the start, and `read ID --history` shows them. Withdrawing the note erases them all, and none of those texts can be saved again. Two things are not kept, and the proposal says so: what a program concluded from the old text is withdrawn, and if one of several replaced notes came from another of them, Cortex erases it. With the built-in Cortex or a dome, correcting erases the old text, one note at a time. If that changes between the question and your yes, nothing is done and the proposal comes back. The note of a tool is the exception: `tool keep` still erases the former one.
 
 A question that replaces several notes shows every old text whole, with a line with + between them. Those that do not fit in a question of Claude Code can be approved from your own terminal.
 

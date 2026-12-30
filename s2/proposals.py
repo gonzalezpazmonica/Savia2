@@ -35,7 +35,12 @@ NEXT = (
 )
 # How many notes one correction can replace. Cortex sets the same limit.
 MOST = 20
-KEPT = "kept as history: ./savia memory read ID --history shows it"
+KEPT = (
+    "kept as history: ./savia memory read ID --history shows it. What a program concluded from it is "
+    "withdrawn"
+)
+# Cortex does not say before the change which note came from which.
+KEPT_SEVERAL = KEPT + ". If one of the replaced notes came from another of them, it is erased"
 ERASED = "erased from the memory"
 OLD_TOLD = (
     " In the line in their language, say also whether the old text is kept or erased (`old_text`) "
@@ -364,7 +369,8 @@ def shown(rec, texts):
         out["replaces"] = {"id": target["id"], "version": target["version"], "text": found}
         if target.get("also"):
             out["replaces"]["also"] = target["also"]
-        out["old_text"] = KEPT if target.get("history") else ERASED
+        kept = KEPT_SEVERAL if target.get("also") else KEPT
+        out["old_text"] = kept if target.get("history") else ERASED
         if rec["operation"] == "withdraw":
             out["earlier_versions_erased"] = target.get("earlier", 0)
         if found is None:

@@ -716,9 +716,7 @@ class Corrections(New):
 
             def erased(cfg, idents):
                 rows = real(cfg, idents)
-                return [
-                    {**r, "status": "withdrawn"} if r["record_id"] == two else r for r in rows
-                ]
+                return [{**r, "status": "withdrawn"} if r["record_id"] == two else r for r in rows]
 
             with patch("s2.transport.standing", side_effect=erased):
                 self.assertIn("erased", " ".join(must(done)["warnings"]))
