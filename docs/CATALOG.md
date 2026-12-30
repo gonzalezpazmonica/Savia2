@@ -24,7 +24,7 @@ The [Open Capability Catalog](https://github.com/gonzalezpazmonica/open-capabili
 | `cap show ID [--arguments TEXT]` | One method, with your `experience` of it. Accepts former Savia names, such as `/sprint-status` |
 | `task create ID GOAL --criterion …` | A mandate with that method |
 | `cap retire ID --reason …` | Stop using it here. The catalogue does not change |
-| `tools catalog`, `call catalog TOOL` | Everything else the current edition offers. `call` refuses its `evolve` |
+| `tools catalog`, `call catalog TOOL` | Everything else the current edition offers. `call` refuses its `evolve`, and asks for `--write` for a tool that declares that it writes, as `load_capability` does since the catalogue of 29 December 2026 |
 
 Name the task as a specialist would, in English: “debug intermittent error” works better than “the page dies on Mondays”. Whatever language the person speaks, the task is translated first and their own words go in `--said`: together they find more. If a search arrives in another language, the answer asks to translate it. If the answer is `Weak match`, look at the map.
 

@@ -74,7 +74,9 @@ An edition of Cortex with `cortex where` keeps one default memory per person. An
 ./savia project add client-x --repo ~/clients/x --memory client-x
 ```
 
-The active project is the one that holds the current folder, or the one you name with `--project`. In a shared memory, each note carries its project (`[project:shop]`) or `[shared]`, and what is recalled leaves out other projects. That is order, not a barrier: `memory search` looks everywhere. **For work that must not mix, such as clients, give each project its own memory.** It stays apart from the default one, and Savia2 never suggests joining it.
+The active project is the one that holds the current folder, or the one you name with `--project`. In a shared memory, each note carries its project (`[project:shop]`) or `[shared]`, and what is recalled leaves out other projects. That is order, not a barrier: `memory search` looks everywhere. A Cortex that keeps kind and project as fields holds them beside the text instead; the built-in Cortex and a folder of Markdown hold them as those labels. With any Cortex that can tell what was withdrawn, a withdrawn phrase is recognised under another project or class, whatever labels it had: Savia2 keeps a keyed digest of each phrase it withdraws. Older labelled notes stay as they are until you approve moving them: `./savia memory recall '[labels]'`. A Cortex adopted before fields existed keeps using labels until it is rehearsed again: the start says so, with the command (`./savia component use cortex --repo PATH`). **For work that must not mix, such as clients, give each project its own memory.** It stays apart from the default one, and Savia2 never suggests joining it.
+
+To see what a note said before it was corrected, ask for it: `./savia memory read ID --history`. It needs a Cortex that keeps history; otherwise the command says so. A withdrawn note shows that it was withdrawn, never its text.
 
 ## Connect a Cortex you already have
 

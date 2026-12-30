@@ -21,7 +21,7 @@ On 26 December 2026 the catalogue merged semantic search and a typed graph. The 
 - **Catalogue**: it has active Capabilities, search finds, the map places, a method loads and every file can be pinned.
 - **Cortex**: it understands a database written by the edition in use, searches, reads and adds; what was withdrawn stays unreadable, the export is sealed and a copy brings back what a note said before it was corrected.
 
-A component can change anything else. Two version numbers of Cortex were still compared until 0.7.1: when they changed, on 29 December 2026, a good edition was refused. Now only what it does counts.
+A component can change anything else. Two version numbers of Cortex were still compared until 0.7.1: when they changed, on 29 December 2026, a good edition was refused. Now only what it does counts, in the export, in the answers of its MCP server and in those of `cortex read` and `cortex where`.
 
 ```mermaid
 flowchart LR

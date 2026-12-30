@@ -15,7 +15,10 @@ Use [GitHub's private report](https://github.com/gonzalezpazmonica/Savia2/securi
 | npm packages of Cortex, without their install scripts | When an edition of Cortex is adopted |
 | The server of a dome | If you connect it |
 | Tools you keep with `tool keep`, or bring from the catalogue with `tool bring` | When they are rehearsed, used or chosen as a check. The client asks you before keeping one, before recovering one from the memory and at each use of one that changes things |
+| The installer of Cortex, `scripts/install_local.sh` | Only if you choose to create the default memory in the setup, and only if its packages are already there: Savia2 does not download them for it |
 | Scripts mentioned by a method | Never by Savia2. Your client may run them, with the permissions you give it |
+
+The default memory can be read whole by every program connected to it. Use it for work data only.
 
 Before adopting an edition, Savia2 rehearses it with synthetic data and records a digest of its code. That finds incompatible or altered editions. **It does not detect malicious code.** Trust in both repositories is yours to decide.
 
@@ -56,4 +59,5 @@ Each plan shown with `./savia cap plan` also stays in the profile, under `evolve
 - **Another process of your user.** It can read or change the profile, the receipts and the digests.
 - **A yes written by hand.** Your ✓, both to save a memory note and to choose or note something of the catalogue, is a file in your profile. The question protects you from mistakes and from programs that cannot reach that folder. It does not protect you from whoever can already write there: they can give themselves the yes.
 - **Mixing projects in a shared memory.** `memory search` looks everywhere, and so does `memory recall TEXT` outside any project. Give confidential work its own memory.
+- **A conclusion drawn from a withdrawn note, in two cases.** Cortex withdraws it with its source, and Savia2 notes its phrase by reading the memory before and after. It cannot when the memory is over the limit of one reading, and it says so then; nor when another program withdraws the source. The exact text stays refused by Cortex, but the same words under other labels could be saved again, with your yes.
 - **Copies already made.** Withdrawing a note does not reach transcripts, old backups or the Git history of a dome.

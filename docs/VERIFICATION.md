@@ -1,4 +1,4 @@
-# Verification of Savia2 0.7.1
+# Verification of Savia2 0.8.0
 
 ## What was checked
 
