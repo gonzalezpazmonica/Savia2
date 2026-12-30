@@ -280,7 +280,7 @@ def dump(data):
 
 def genuine(data):
     return (
-        data.get("schema_version") == 2
+        data.get("schema_version") in (2, 3)
         and MARK.fullmatch(data.get("watermark") or "")
         and sha(dump({k: v for k, v in data.items() if k != "sha256"})) == data.get("sha256")
     )

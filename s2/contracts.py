@@ -3,11 +3,15 @@
 These checks are the whole coupling. A component may change anything else.
 """
 
+import subprocess
 from pathlib import Path
 
 from . import components, copies, open_catalog
 from . import transport as ct
 from .base import Stop, encode, need, sha
+
+# How the rehearsal of a gain can fail. None of these may refuse the edition.
+NO_GAIN = (Stop, OSError, ValueError, KeyError, TypeError, IndexError, subprocess.TimeoutExpired)
 
 
 def catalog(repo):
@@ -34,7 +38,7 @@ def tools(opening):
     try:
         with opening() as s:
             return sorted(t["name"] for t in s.tools())
-    except (Stop, OSError, ValueError, KeyError, TypeError):
+    except NO_GAIN:
         return []
 
 
@@ -70,11 +74,107 @@ def cortex(repo):
             refusal("WITHDRAWN_BEFORE", ct.invoke, cfg, "batch", back),
             "a withdrawn text is not refused as such",
         )
+        if not cfg["mcp"]:
+            # The adapter works this out with the marks of the edition. A wrong answer would let a
+            # withdrawn phrase come back; None says that it cannot tell.
+            asked = {"queries": [], "limit": 1}
+            asked["withdrawn"] = ["The kettle is red.", "The parsley is green."]
+            told = ct.invoke(cfg, "recall", asked)[0]["withdrawn"]
+            need(told in (None, [True, False]), "it tells wrongly what was withdrawn")
         need(not ct.invoke(cfg, "search", {"query": "kettle", "limit": 3})[0]["hits"], "search")
         bundle = ct.invoke(cfg, "export", {})[0]
         need(bundle.get("watermark") and len(bundle["records"]) == 3, "the export is incomplete")
         copying(cfg, bundle)
-        return {"mcp": cfg["mcp"], "tools": tools(lambda: ct.server(cfg))}
+        found = not cfg["mcp"] and fields(str(repo))
+        same = public(str(repo), cfg["mcp"], found)
+        out = {"mcp": cfg["mcp"], "tools": tools(lambda: ct.server(cfg)), "fields": found}
+        return {**out, "read": same}
+
+
+def public(repo, mcp, has_fields):
+    """Whether it offers `cortex read` with its `start`, and reads the same notes the same way.
+    A gain, never a condition: without it, the adapter or the MCP server reads.
+    """
+    with components.sandbox() as tmp:
+        old = {**ct.synthetic(tmp, repo), "mcp": mcp}
+        new = {**old, "read": True}
+        (tmp / "scope.json").write_bytes(encode({"principal": "rehearsal", "namespace": "test"}))
+        try:
+            ct.invoke(old, "init", {})
+            sent = batch(["The fig is ripe.", "The fig is sour.", "The fig is gone."])
+            if has_fields:
+                sent["observe"][0].update(kind="fact", project="one")
+            rows = ct.invoke(old, "batch", sent)[0]["observe"]
+            ripe, sour, gone = (r["record_id"] for r in rows)
+            ct.invoke(old, "batch", batch([], [(gone, 1)]))
+            keys = (*ct.SEEN, "text", "kind", "project")
+
+            def seen(found):
+                return {r["record_id"]: [r.get(k) for k in keys] for r in found}
+
+            both = [seen(ct.records(cfg, [ripe, sour])[0]) for cfg in (old, new)]
+            need(both[0] == both[1], "get")
+            need(refusal("NOT_FOUND", ct.records, new, [ripe + "-none"]), "a missing note")
+            for op in ("search", "find"):
+                asked = {"query": "fig", "limit": 5}
+                one, two = (ct.invoke(cfg, op, asked)[0] for cfg in (old, new))
+                need(
+                    [seen(one["hits"]), one["truncated"]] == [seen(two["hits"]), two["truncated"]],
+                    op,
+                )
+            one, two = (ct.recall(cfg, [("search", "fig")], 5)["records"] for cfg in (old, new))
+            need(seen(one) == seen(two), "recall")
+            asked = {"project": "one", "kinds": ["fact"]}
+            started = ct.invoke(new, "start", asked)[0]["records"]
+            need(seen(started) == both[0], "start")
+            past = ct.invoke(new, "history", {"record_id": ripe})[0]["versions"]
+            need([v["state"] for v in past] == ["current"], "history")
+        except NO_GAIN:
+            return False
+    return True
+
+
+def fields(repo):
+    """Whether it keeps kind and project beside the text, and gives back all Savia2 reads of them.
+    A gain, never a condition: without it, both go in the text as before.
+    """
+    with components.sandbox() as tmp:
+        cfg = ct.synthetic(tmp, repo)
+        (tmp / "scope.json").write_bytes(encode({"principal": "rehearsal", "namespace": "test"}))
+        try:
+            ct.invoke(cfg, "init", {})
+            sent = batch(["The fig is ripe.", "The fig is sour."])
+            sent["observe"][0].update(kind="fact", project="one")
+            rows = ct.invoke(cfg, "batch", sent)[0]["observe"]
+            ripe, sour = (r["record_id"] for r in rows)
+            own, none = ct.records(cfg, [ripe, sour])[0]
+            need((own.get("kind"), own.get("project")) == ("fact", "one"), "fields are lost")
+            need(not {"kind", "project"} & set(none), "fields out of nowhere")
+            asked = {"queries": [], "limit": 1, "cut": 5, "all": True}
+            every = ct.invoke(cfg, "recall", asked)[0]["records"]
+            seen = {r["record_id"]: (r.get("project"), r["length"]) for r in every}
+            need(seen == {ripe: ("one", 16), sour: (None, 16)}, "not every note is listed")
+            for op in ("search", "find"):
+                asked = {"queries": [[op, "fig", {"project": "one"}]], "limit": 5}
+                hits = ct.invoke(cfg, "recall", asked)[0]["records"]
+                need([r["record_id"] for r in hits] == [ripe], "a project cannot be asked for")
+            # A withdrawn text stays withdrawn whatever it is now said to belong to.
+            ct.invoke(cfg, "batch", batch([], [(ripe, 1)]))
+            # And it can be asked about, to know it also under the labels it once had.
+            asked = {"queries": [], "limit": 1}
+            asked["withdrawn"] = ["The fig is ripe.", "The fig is sour."]
+            held = ct.invoke(cfg, "recall", asked)[0]["withdrawn"]
+            need(held == [True, False], "what was withdrawn cannot be asked for")
+            back = batch(["The fig is ripe."])
+            back["observe"][0].update(kind="lesson", project="two", idempotency_key="again")
+            need(
+                refusal("WITHDRAWN_BEFORE", ct.invoke, cfg, "batch", back),
+                "a withdrawn text comes back under another project",
+            )
+            copying(cfg, ct.invoke(cfg, "export", {})[0])
+        except NO_GAIN:
+            return False
+    return True
 
 
 def reading(cfg, ident):

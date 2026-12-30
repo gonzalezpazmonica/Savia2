@@ -9,7 +9,7 @@ import hmac
 import json
 import os
 
-from . import brains, consent, memory, projects
+from . import brains, consent, memory, projects, recall
 from . import transport as ct
 from .base import (
     Damaged,
@@ -32,6 +32,10 @@ NEXT = (
     f"{consent.HOW} Without that tool, write the same with numbered options and wait. "
     "✓: ./savia memory approve ID --digest DIGEST. ✎: propose the new text and reject this one. "
     "✗: ./savia memory reject ID. No answer is not a yes."
+)
+# Without labels in the text, the question has to say them.
+FIELDS_TOLD = (
+    " In the line in their language, say its project, or that it is for all, and its class."
 )
 
 
@@ -83,7 +87,7 @@ def draft(item, project, kind=None, retire=None):
         # The configuration is broken, not the note. Where it belongs is settled later.
         rec["project"] = project or os.environ.get("SAVIA2_PROJECT") or None
         return {**rec, "folder": os.getcwd()}
-    return {**rec, "notes": memory.tag(rec["notes"], rec["project"])}
+    return {**rec, "notes": memory.tag(rec["notes"], rec["project"], rec["memory"])}
 
 
 def settled(rec):
@@ -101,7 +105,7 @@ def settled(rec):
 
 def labelled(rec):
     """Its final text. The one it had joins those written down: outputs may hold any of them."""
-    notes = memory.tag(rec["notes"], rec["project"])
+    notes = memory.tag(rec["notes"], rec["project"], rec["memory"])
     had = [*rec.get("before", []), *(n["text"] for n in rec["notes"])]
     return {**rec, "notes": notes, "before": list(dict.fromkeys(had))}
 
@@ -156,12 +160,18 @@ def room(notes):
         need(size <= 1024, "The source is too long.")
 
 
-def propose(notes, project=None, kind=None):
-    """One proposal for each note. All of them are valid, or none is stored."""
-    need(type(notes) is list and notes, "Give at least one note.")
+def valid(notes):
+    """What a caller may give. The fields of a note are set here, never by whoever proposes it."""
     for item in notes:
         need(type(item) is dict and type(item.get("text")) is str, "Each note needs a text.")
         need(item.get("kind") is None or item["kind"] in memory.KINDS, "Unknown kind of note.")
+        need("fields" not in item, "Each item needs text and source. The date is optional.")
+
+
+def propose(notes, project=None, kind=None):
+    """One proposal for each note. All of them are valid, or none is stored."""
+    need(type(notes) is list and notes, "Give at least one note.")
+    valid(notes)
     memory.normalize(memory.tag(notes, project))
     recs = [draft(item, project, kind) for item in notes]
     for rec in recs:
@@ -189,13 +199,27 @@ def amend(notes, ident, version, reason):
         "Record withdrawn, with warnings or at an old version. Read it again.",
     )
     target["text"] = sha(row["text"].encode())
-    for item in notes:
-        need(type(item) is dict and type(item.get("text")) is str, "Each note needs a text.")
-        need(item.get("kind") is None or item["kind"] in memory.KINDS, "Unknown kind of note.")
-    rec = draft(notes[0] if notes else None, None, retire=target)
+    valid(notes)
+    item = notes[0] if notes else None
+    project = None
+    if item and memory.takes_fields(cfg) and not memory.LABEL.match(row["text"]):
+        # A note with fields keeps them when corrected, unless the new text says otherwise.
+        project = row.get("project")
+        kind = row.get("kind") if row.get("kind") in memory.KINDS else None
+        item = {**item, "kind": item.get("kind") or kind}
+        if not project and not memory.LABEL.match(item["text"].strip()):
+            item["text"] = "[shared] " + item["text"].strip()
+    rec = draft(item, project, retire=target)
     need("folder" not in rec, "The configuration is damaged. Run ./savia setup.")
     memory.normalize(rec["notes"])
     room(rec["notes"])
+    if notes and rec["notes"][0]["text"] == row["text"]:
+        had = {k: row[k] for k in ("project", "kind") if row.get(k)}
+        need(
+            rec["notes"][0].get("fields", {}) == had,
+            "This memory cannot correct a note in only its project or class: it would hold its words "
+            "as withdrawn.",
+        )
     need(
         not notes or rec["notes"][0]["text"] != row["text"],
         "A correction must bring new content.",
@@ -205,13 +229,61 @@ def amend(notes, ident, version, reason):
         return answer(put([rec]), {ident: row["text"]})
 
 
+def move_labels(cfg, project):
+    """Propose to move the labels of older notes to their fields: up to four at a time, each one a
+    correction that the person approves or not. Only those of this project and the shared ones.
+    """
+    need(memory.takes_fields(cfg), "This memory keeps no fields: its labels stay in the text.")
+    need(not cfg["read_only"], "Read-only profile.")
+    asked = {"queries": [], "limit": 50, "all": True}
+    found = ct.invoke(cfg, "recall", asked)[0]["records"]
+    gather()
+    taken = {r["retire"]["id"] for r in [*stored()[0], *queued()] if r.get("retire")}
+    old = [
+        r
+        for r in found
+        if r["record_id"] not in taken
+        and r["text"]
+        and recall.movable(r)
+        and recall.owner(r["text"]) in (None, project)
+    ]
+    recs = []
+    for row in old[:4]:
+        label = memory.LABEL.match(row["text"])
+        fields = {"project": label["project"], "kind": label["kind"]}
+        item = {
+            "text": recall.bare(row["text"]),
+            "source": row["source_ref"],
+            "date": row["observed_at"],
+            "fields": {k: v for k, v in fields.items() if v},
+        }
+        memory.normalize([item])
+        target = {"id": row["record_id"], "version": row["version"]}
+        target.update(reason="Its label moves to fields.", text=sha(row["text"].encode()))
+        rec = draft(None, label["project"] or project, retire=target)
+        need("folder" not in rec, "The configuration is damaged. Run ./savia setup.")
+        rec.update(notes=[item], operation="correct", kind=label["kind"])
+        room(rec["notes"])
+        recs.append(rec)
+    with lock():
+        texts = {r["record_id"]: r["text"] for r in old[:4]}
+        out = answer(put(recs), texts)
+    return {**out, "more": len(old) - len(recs)}
+
+
 def answer(recs, texts=()):
-    return {"proposals": [shown(r, dict(texts)) for r in recs], "next": NEXT}
+    told = NEXT
+    if any("fields" in n for r in recs for n in r["notes"]):
+        told += FIELDS_TOLD
+    return {"proposals": [shown(r, dict(texts)) for r in recs], "next": told}
 
 
 def shown(rec, texts):
     """What the person has to see. Without the whole text there is no digest to approve."""
     out = {k: rec[k] for k in ("id", "operation", "project", "kind")}
+    for note in rec["notes"]:
+        if "fields" in note:
+            out.update({k: note["fields"].get(k) for k in ("project", "kind")})
     out["memory"] = rec["memory"]
     with contextlib.suppress(Damaged):
         out["memory"] = memory.destination(rec)
@@ -327,7 +399,10 @@ def as_before(entry):
             cfg = ct.configuration()
             if not ct.is_new(cfg):
                 # The name that memory.apply() gives to its receipt.
-                op = memory.key_for(cfg)([memory.normalize(other["notes"]), []])
+                notes = other["notes"]
+                if not memory.takes_fields(cfg):
+                    notes = [memory.labelled(n) for n in notes]
+                op = memory.key_for(cfg)([memory.normalize(notes), []])
                 if (home() / "receipts" / ct.space(cfg) / f"op-{op}.json").exists():
                     return other
     return entry
@@ -473,7 +548,7 @@ def unapproved(entry):
         # Sent together, nobody knows whether they arrived. A single one leaves its receipt.
         if len(entry["notes"]) > 1:
             rec["attempted"] = True
-        memory.normalize(memory.tag(rec["notes"], project))
+        memory.normalize(rec["notes"])
         recs.append(rec)
     need(recs, "Unexpected content.")
     return recs

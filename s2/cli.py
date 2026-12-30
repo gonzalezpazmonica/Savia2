@@ -210,12 +210,17 @@ def cortex(branch):
     p = add(
         c,
         "read",
-        "Show a fragment, always as data.",
-        lambda a: memory.view(a.id, a.start, a.length),
+        "Show a fragment, always as data. With --history, what the note said before.",
+        lambda a: memory.view(a.id, a.start, a.length, a.history),
     )
     p.add_argument("id")
     p.add_argument("--start", type=int, default=0)
     p.add_argument("--length", type=int, default=1200)
+    p.add_argument(
+        "--history",
+        action="store_true",
+        help="Its versions, oldest first, if the memory keeps them. Never shown without this",
+    )
     for verb, desc in [
         ("save", "Propose the text from standard input. It is saved when the person approves it."),
         ("correct", "Propose to replace a note. New text from standard input."),
