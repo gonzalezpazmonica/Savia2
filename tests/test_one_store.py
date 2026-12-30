@@ -266,6 +266,25 @@ class Told(Base):
         mem.safety_copies(ct.ENGINE)
         self.assertFalse(list(home().glob("backups/*/*")))
 
+    def before(self):
+        """The default memory, connected by its folder when no edition said that it was the default."""
+        with patch("s2.transport.where", return_value=None):
+            setup.answer("memory", f"cortex:{self.main}")
+        self.assertNotIn("shared", brains.entry("main"))
+
+    def test_c3_one_connected_before_is_not_exported(self):
+        self.default("The mint is fresh.")
+        self.before()
+        with self.assertRaisesRegex(Stop, self.REFUSED):
+            ct.invoke(ct.configuration(), "export", {})
+
+    def test_c3_a_failure_to_know_it_never_stops_the_memory(self):
+        self.default("The mint is fresh.")
+        self.before()
+        for error in (Stop("no"), OSError(), subprocess.TimeoutExpired("node", 18)):
+            with self.subTest(error=error), patch("s2.transport.where", side_effect=error):
+                self.assertTrue(mem.search("mint")["references"])
+
     def test_c3_the_other_ones_are_copied_as_before(self):
         setup.answer("memory", "own")
         saved([{"text": "The thyme is dry.", "source": "t"}])
@@ -456,6 +475,44 @@ class Where(New):
         found = {n["text"]: n["source"] for n in start.start()["memory"]["notes"]}
         self.assertIn("saved by robot", found["The mint is fresh."])
         self.assertNotIn("saved by", found["The thyme is dry."])
+
+    def test_c3_one_connected_before_the_edition_that_says_it_is_shared_from_then_on(self):
+        components.update_state(lambda d: d["in_use"].pop("cortex"))
+        self.default("The mint is fresh.")
+        setup.answer("memory", f"cortex:{self.main}")
+        self.assertNotIn("shared", brains.entry("main"))
+        components.update_state(lambda d: d["in_use"].update(cortex=self.entry))
+        cfg = {**self.theirs(), "scope_file": str(self.root / "robot.json")}
+        Path(cfg["scope_file"]).write_bytes(encode({**THEIRS, "principal": "robot"}))
+        note = observed("The sage is grey.", "later")
+        ct.invoke(cfg, "batch", {"schema_version": 1, "observe": [note], "retire": []})
+        found = {n["text"]: n["source"] for n in start.start()["memory"]["notes"]}
+        self.assertIn("saved by robot, door: direct", found["The sage is grey."])
+        self.assertIn("door: ", found["The mint is fresh."])
+        # Nor is it copied when the engine changes.
+        mem.safety_copies(self.edition)
+        self.assertFalse(list(home().glob("backups/*/*")))
+
+    def test_c3_where_it_is_is_asked_once_for_each_edition_and_place(self):
+        """Every command needs it, and each question is another start of Node."""
+        other = self.root / "other"
+        self.default()
+        shutil.copytree(self.main, other)
+        setup.answer("memory", f"cortex:{other}")
+        with patch("s2.transport.where", side_effect=ct.where) as asked:
+            for _ in range(3):
+                self.assertNotIn("shared", ct.configuration())
+            self.assertLessEqual(asked.call_count, 1)
+            asked.reset_mock()
+            with patch.dict(os.environ, {"CORTEX_HOME": str(other)}):
+                for _ in range(3):
+                    self.assertTrue(ct.configuration()["shared"])
+            self.assertEqual(asked.call_count, 1)
+            asked.reset_mock()
+            components.update_state(lambda d: d["in_use"].update(cortex=self.entry))
+            for _ in range(3):
+                self.assertNotIn("shared", ct.configuration())
+            self.assertEqual(asked.call_count, 1)
 
     def test_c3_also_beyond_the_first_page_of_the_list(self):
         self.default(*(f"Rule number {n}." for n in range(5)))
