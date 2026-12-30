@@ -10,7 +10,7 @@ Savia2 is small on purpose. It keeps judgement, assignments and the thread betwe
 |---|---|
 | A method, a better search, a domain | [Open Capability Catalog](https://github.com/gonzalezpazmonica/open-capability-catalog) |
 | How notes are stored, searched or withdrawn | [Savia Cortex](https://github.com/gonzalezpazmonica/savia-cortex) |
-| Domes and hybrid search | [Savia Vaults](https://github.com/gonzalezpazmonica/savia/tree/main/projects/savia-vaults) |
+| Domes and hybrid search | Savia Vaults, which is not public: open an issue here |
 
 If it can live there, Savia2 gains it [without a change here](docs/EVOLUTION.md).
 

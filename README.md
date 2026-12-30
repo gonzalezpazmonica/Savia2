@@ -19,9 +19,9 @@
 |---|---|
 | **Memory** | Where your notes live: a Cortex or a dome |
 | **Cortex** | [Savia Cortex](https://github.com/gonzalezpazmonica/savia-cortex), a local database of notes that can be corrected and withdrawn |
-| **Dome** | A folder of Markdown notes, alone or served by [Savia Vaults](https://github.com/gonzalezpazmonica/savia/tree/main/projects/savia-vaults) |
+| **Dome** | A folder of Markdown notes, alone or served by Savia Vaults, a server of the same author that is not public |
 | **Tool** | A small script of yours, rehearsed once and used without a model |
-| **Capability** | A method written for an agent, with its limits. The [Open Capability Catalog](https://github.com/gonzalezpazmonica/open-capability-catalog) holds more than 4,000 |
+| **Capability** | A method written for an agent, with its limits. The [Open Capability Catalog](https://github.com/gonzalezpazmonica/open-capability-catalog) holds more than 11,000 |
 | **Task** or mandate | An assignment with a goal, criteria, a deadline and a budget |
 | **Executor** and **reviewer** | The agents that produce a draft and check it |
 
@@ -109,7 +109,7 @@ The commands work in any terminal, and clients that read [AGENTS.md](AGENTS.md) 
 
 ## Relation to Savia
 
-[Savia](https://github.com/gonzalezpazmonica/savia) is the original project, with its commands, agents and rules. Savia2 is a separate and much smaller harness by the same author. It reaches the methods of Savia through the catalogue, by their usual name: `./savia cap show /sprint-status`.
+Savia was the first project, with its commands, agents and rules. It is no longer public, and Savia2 takes its place: a much smaller harness by the same author. The methods of Savia live in the catalogue and load by their usual name: `./savia cap show /sprint-status`.
 
 ## Contribute
 

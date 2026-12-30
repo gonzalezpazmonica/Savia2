@@ -38,7 +38,6 @@ jobs:
           python-version: "3.12"
       - uses: actions/setup-node@v4
         with:
-          # npm 11 refuses the lock file of Savia Vaults; the npm of Node 22 accepts it.
           node-version: "22"
       - name: Get the components
         working-directory: ${{ runner.temp }}
@@ -46,14 +45,12 @@ jobs:
           own=https://github.com/gonzalezpazmonica
           git clone -q --depth 1 $own/open-capability-catalog catalogue
           git clone -q --depth 1 $own/savia-cortex cortex
-          git clone -q --depth 1 --filter=blob:none --sparse $own/savia savia
-          git -C savia sparse-checkout set projects/savia-vaults
           (cd cortex && npm ci --omit=dev --ignore-scripts --silent)
-          (cd savia/projects/savia-vaults && npm ci --ignore-scripts --silent && npm run -s build)
+      # Savia Vaults is not public: whoever has it checks its contract with tests/probe_real.py --vaults.
       - name: Check the contract
         run: |
           python -B tests/probe_real.py --catalog "$RUNNER_TEMP/catalogue" \
-            --cortex "$RUNNER_TEMP/cortex" --vaults "$RUNNER_TEMP/savia/projects/savia-vaults"
+            --cortex "$RUNNER_TEMP/cortex"
       - name: Set up from the real sources
         run: |
           ./savia setup evolution follow

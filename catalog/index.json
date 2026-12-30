@@ -4,41 +4,41 @@
     "version": "0.2.0",
     "mode": "judgement",
     "description": "Checks a research hypothesis against sources, objections and dates. Separates truth, opinion, evidence and novelty.",
-    "digest": "125138f2760041c0a72b8af44d739d88716dc503b126c18503d83583a1035905"
+    "digest": "fe5620acb330fd80a2ee80a8a1ae8a6ad9976738373a3262575bd6b2c0aba558"
   },
   "evaluate-capability": {
     "id": "evaluate-capability",
     "version": "0.2.0",
     "mode": "judgement",
     "description": "Compares a Capability with a clean executor and measures saving, usefulness, portability, false successes and human load.",
-    "digest": "465fb6d6c65e7b198090968f889b02ad06c9d447acc2f32b997aa5bd0107f6da"
+    "digest": "38d357b291cf53da72eccacb7dc9d068f04084fe33c0a5a2885994422e4c60d5"
   },
   "meeting-agreements": {
     "id": "meeting-agreements",
     "version": "0.2.0",
     "mode": "judgement",
     "description": "Extracts meeting minutes from an authorised transcript, with agreements, tasks, dates and confidentiality reservations.",
-    "digest": "e275e3195a7ed8e3c2fe16fa47512b004d5e491c45b0b9eba6ce4d8adda17dc1"
+    "digest": "03d170a5a926d4caa56d8f400c9858ed78ff9c8c7f1018d128683cc490dc1f76"
   },
   "review-premises": {
     "id": "review-premises",
     "version": "0.2.0",
     "mode": "judgement",
     "description": "Reviews which conclusions change when new evidence arrives, which data stay pending and which decisions keep their grounds. Use it when resuming research, correcting a source or changing provider.",
-    "digest": "3f9709bc4a5517019ef74e90ce3d916d8499dc39dfaa31dfa3acbdb8b725c8da"
+    "digest": "0c6bd2978bdcdc3324dd3841af01eab7980c8c30a7e66c581941dab9f3da021c"
   },
   "reviewable-change": {
     "id": "reviewable-change",
     "version": "0.2.0",
     "mode": "judgement",
     "description": "Prepares a minimal, reproducible code change, test or patch, with limits and a review tied to the version.",
-    "digest": "7c9d6f53e4202107a955db1f5a68ef6cb1b6376982d86abc6ad91c14e88a17ee"
+    "digest": "e848f6c85d5e58b7c04b93c21c04f8821d9db5ee3c041e3af2f8888f70e6f4bc"
   },
   "view-as-of": {
     "id": "view-as-of",
     "version": "0.2.0",
     "mode": "local_compute",
     "description": "Reconstructs what was on record as valid at the close of a day, from an authorised selection of decisions with dated corrections. Use it to compare what was known on different dates.",
-    "digest": "6cb0d3d4351d8b3add556cb454303bcb4afecbf19ab18105b3a0f0a1cf7cb736"
+    "digest": "56b7324c81a08887d4b6e9079c9a26f51bad3e78fd66a504069f520e2f9e1576"
   }
 }

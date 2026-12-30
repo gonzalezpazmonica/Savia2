@@ -63,10 +63,22 @@ class Ledger:
                 self.rows.append(row)
             except (Stop, ValueError, KeyError, TypeError, RecursionError):
                 self.broken.append(line)
-        mine = (row["id"] for row in self.rows if row["namespace"] == namespace)
-        self.ids = list(dict.fromkeys(mine))
+        mine = [row for row in self.rows if row["namespace"] == namespace]
+        self.ids = list(dict.fromkeys(row["id"] for row in mine))
+        # A note that a correction replaced left without being withdrawn: Cortex keeps its text.
+        self.withdrawn = {row["id"] for row in mine if says(row) != REPLACED}
         self.marks = marks(self.ids)
         self.mark = self.marks[-1]
+
+
+REPLACED, WITHDRAWN, MARKED = range(3)
+
+
+def says(row):
+    """How much a line of the ledger tells. In doubt it is a withdrawal, as in Cortex."""
+    if "mark" in row:
+        return MARKED
+    return REPLACED if type(row.get("superseded_by")) is str else WITHDRAWN
 
 
 @lru_cache(32)
@@ -230,7 +242,8 @@ def bundle(cfg, reason="manual"):
     db = ct.paths(cfg)[1]
     with work(folder) as here:
         try:
-            data, w = ct.invoke(cfg, "export", {})
+            # The texts that a correction replaced are history: an edition that keeps them gives them.
+            data, w = ct.invoke(cfg, "export", {"history": True})
         except Stop as e:
             if "LIMIT_EXCEEDED" not in str(e):
                 raise
@@ -279,11 +292,9 @@ def dump(data):
 
 
 def genuine(data):
-    return (
-        data.get("schema_version") == 2
-        and MARK.fullmatch(data.get("watermark") or "")
-        and sha(dump({k: v for k, v in data.items() if k != "sha256"})) == data.get("sha256")
-    )
+    """Whether its seal covers all it says. Cortex checks the rest when it restores it."""
+    said = {k: v for k, v in data.items() if k != "sha256"}
+    return MARK.fullmatch(data.get("watermark") or "") and sha(dump(said)) == data.get("sha256")
 
 
 def digest(path):
@@ -562,15 +573,24 @@ def withdrawals(cfg, source, content, namespace, returning):
         f"ledger holds. Put the current {live.name} back in {live.parent} and repeat it.",
     )
     first = max(holds, key=lambda x: len(x.ids), default=None)
-    rows = {}
-    for ledger in [first, *ledgers] if first else ledgers:
+    text = merged([first, *ledgers] if first else ledgers)
+    return text, [s for s in found if missing and lacks(s, ledgers)]
+
+
+def merged(ledgers):
+    """One ledger with what all of them say, each note in the place of its first line."""
+    notes = {}
+    for ledger in ledgers:
         for row in ledger.rows:
-            # Cortex reads the first line of a note for the order, and any for the mark of its text.
-            rows.setdefault((row["namespace"], row["id"], "mark" in row), row)
-    marked = {k[:2] for k in rows if k[2]}
-    order = dict.fromkeys(k[:2] for k in rows)
-    lines = [dump(rows[(*k, k in marked)]).decode() + "\n" for k in order]
-    return "".join(lines), [s for s in found if missing and lacks(s, ledgers)]
+            # A text may also have the marks of other bases that were joined to this one.
+            held = notes.setdefault((row["namespace"], row["id"]), {})
+            held.setdefault((says(row), row.get("mark_namespace")), row)
+    lines = []
+    for held in notes.values():
+        # What says most prevails: a note replaced first and withdrawn later is withdrawn.
+        most = max(weight for weight, _ in held)
+        lines += [row for (weight, _), row in held.items() if weight == most]
+    return "".join(dump(row).decode() + "\n" for row in lines)
 
 
 def lacks(source, ledgers):
@@ -597,11 +617,13 @@ def rebuild(cfg, stage, content, text, namespace):
     else:
         content.file.chmod(0o600)
         content.file.rename(db)
-        erase(apart, notes(db, namespace), ledger.ids)
+        erase(apart, notes(db, namespace), ledger.withdrawn)
     ct.status(apart)
     settle(db)
     got = notes(db, namespace)
-    want = {i: None if i in set(ledger.ids) else s for i, s in content.notes.items()}
+    # A database keeps the text that was replaced after its copy, and Cortex hides it by its ledger.
+    gone = set(ledger.ids) if content.kind == EXPORT else ledger.withdrawn
+    want = {i: None if i in gone else s for i, s in content.notes.items()}
     # Erasing a source in a database also withdraws what derives from it.
     same = got == want or (
         content.kind == DATABASE
@@ -614,7 +636,7 @@ def rebuild(cfg, stage, content, text, namespace):
 
 def erase(cfg, held, gone):
     """A database file still holds the texts withdrawn after it was copied."""
-    late = [i for i in gone if held.get(i)]
+    late = [i for i, text in held.items() if text and i in gone]
     for n in range(0, len(late), 200):
         retire = [
             {

@@ -23,4 +23,4 @@ It returns the selected versions and their provenance. An empty list means that 
 
 The projection uses daily dates. Asking about two independent dates, one for the world and one for knowledge, needs another operation. Do not send the case to the model by default. The program only reads its input, computes and prints.
 
-[Provenance · Savia SE-366, as-of operation](https://github.com/gonzalezpazmonica/savia/blob/8cf541cf0a3ceb37fa66ee3d27f4ca03a8571ecd/scripts/ledger-bitemporal.py). Adapted for the pilot. Writing and correcting the record were left out.
+Provenance: Savia SE-366, as-of operation, `scripts/ledger-bitemporal.py` at revision `8cf541c`, which is not public. Adapted for the pilot. Writing and correcting the record were left out.
