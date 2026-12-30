@@ -125,11 +125,13 @@ def adopt(name, repo, entry):
     """Rehearse and switch in one step. Nothing changes if the rehearsal fails."""
     digest = pin(name, repo)
     traits = rehearse(name, repo)
+    left = None
     if name == "cortex":
         old = state()["in_use"].get(name)
         # A copy of yours changes in place, so its former code is no longer there to export.
         same = old and old["path"] == str(repo)
-        copies(repo if same else Path(old["path"]) if old else BUILTIN)
+        writer = repo if same else Path(old["path"]) if old else BUILTIN
+        left = copies(writer, {"repo": str(repo), "where": traits.get("where")}, old)
     new = {
         **{k: entry.get(k) for k in ("source", "url", "offline")},
         "path": str(repo),
@@ -138,9 +140,13 @@ def adopt(name, repo, entry):
         "commit": git("-C", repo, "rev-parse", "HEAD") if (repo / ".git").exists() else None,
         "checked": time.time(),
         **traits,
+        **({"not_copied": left} if left else {}),
     }
 
     def change(data):
+        if left:
+            row = {"component": name, "not_copied": left, "date": utc()}
+            data["news"] = [*data["news"], row][-6:]
         before = data["in_use"].get(name)
         # Content can improve without a change of code, so the commit counts too.
         moved = before and (before["pin"], before["commit"]) != (digest, new["commit"])
@@ -211,15 +217,52 @@ def drop(name):
     """Stop using a component. Cortex returns to the built-in engine, if it understands your data."""
     if name == "cortex" and state()["in_use"].get(name):
         rehearse(name, BUILTIN)
-        copies(BUILTIN)
+        # The built-in engine does not say where the default memory is: the one in use may.
+        left = copies(BUILTIN, state()["in_use"][name])
+    else:
+        left = None
     update_state(lambda d: d["in_use"].pop(name, None))
-    return status()
+    out = status()
+    if left:
+        out[name]["not_copied"] = left
+    return out
 
 
-def copies(repo):
-    from . import memory
+def copies(repo, *editions):
+    """Copy the memories before another engine opens them, except the default one of all the
+    programs of the person and any that could be it. Returns the line that says which and why.
+    """
+    from . import brains, memory
+    from . import transport as ct
 
-    memory.safety_copies(repo)
+    asked = [
+        {"repo": e.get("repo") or e["path"], "where": True}
+        for e in editions
+        if e and e.get("where")
+    ]
+    verdicts, shared, unknown = {}, [], []
+    for name in brains.table()["brains"]:
+        entry = brains.entry(name)
+        if entry["kind"] != "cortex":
+            continue
+        found = ct.is_default(entry, *asked)
+        verdicts[name] = found is not False
+        if found is not False and not entry["read_only"]:
+            (unknown if found is None else shared).append(name)
+    with ct.decided(verdicts):
+        memory.safety_copies(repo)
+    said = []
+    if shared:
+        said.append(
+            f"Not copied: {', '.join(shared)}, the default memory of all your programs; "
+            "use `cortex export --default`."
+        )
+    if unknown:
+        said.append(
+            f"Not copied: {', '.join(unknown)}, as no edition here can tell whether it is the "
+            "default memory of all your programs; if it is yours alone, copy it with Cortex."
+        )
+    return " ".join(said) or None
 
 
 def set_policy(value):
@@ -298,7 +341,8 @@ def bring(name, entry, url, offline, insist):
         raise
     finally:
         tidy(name, base, store)
-    return {"updated": True, "edition": short(new), "tools": len(new["tools"])}
+    out = {"updated": True, "edition": short(new), "tools": len(new["tools"])}
+    return {**out, **({"not_copied": new["not_copied"]} if new.get("not_copied") else {})}
 
 
 def unblock(store):
@@ -393,7 +437,7 @@ def status():
             continue
         seen = datetime.fromtimestamp(entry["checked"], timezone.utc).isoformat(timespec="minutes")
         out[name] = {"source": entry["source"], "edition": short(entry), "checked": seen}
-        for k in ("rejected", "offline"):
+        for k in ("rejected", "offline", "not_copied"):
             if entry.get(k):
                 out[name][k] = entry[k]
         if entry.get("previous"):

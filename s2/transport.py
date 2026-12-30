@@ -11,7 +11,7 @@ import shutil
 import sqlite3
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 from . import brains, components, dome, mcp
@@ -181,6 +181,35 @@ def is_shared(entry):
         return False
 
 
+def is_default(entry, *editions):
+    """Whether a Cortex folder is the default memory, or None if no edition here can tell. The
+    editions are asked in order, and nothing of what they say is kept.
+    """
+    if entry.get("shared"):
+        return True
+    for using in filter(None, editions):
+        try:
+            found = where(using, 8)
+            if found:
+                return str(Path(found["database"]).resolve()) == entry["database"]
+        except (Stop, OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired):
+            continue
+    return None
+
+
+# While the engine changes, what is decided beforehand for each Cortex folder: True keeps it apart.
+DECIDED = {}
+
+
+@contextmanager
+def decided(verdicts):
+    DECIDED.update(verdicts)
+    try:
+        yield
+    finally:
+        DECIDED.clear()
+
+
 def only_ours():
     """Copies and recoveries are for the Cortex that Savia2 keeps, or one that only it was given."""
     need(not is_shared(brains.entry(brains.current())), NOT_OURS)
@@ -338,7 +367,7 @@ def settle(name, entry, using=None):
     if entry["kind"] == "own":
         return own(name, using)
     cfg = {**entry, "name": name, "local": False, **(on_trial(using) if using else engine())}
-    if is_shared(entry):
+    if DECIDED[name] if name in DECIDED else is_shared(entry):
         cfg["shared"] = True
         # An engine that is not in use yet neither writes nor copies what others use.
         cfg["read_only"] = cfg["read_only"] or bool(using)
