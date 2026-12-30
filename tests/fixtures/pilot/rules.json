@@ -1,0 +1,18 @@
+{
+  "task": "reconcile-references",
+  "tool": "compare-refs",
+  "variants": [
+    {
+      "scope": {"origin": "A", "format": "v1"},
+      "settings": {"case": "ignore", "ignore": "- ", "zeros": "count"},
+      "evidence": ["pilot:a-v1"],
+      "invalid_if": "Origin A changes how it writes references."
+    },
+    {
+      "scope": {"origin": "B", "format": "v1"},
+      "settings": {"case": "ignore", "ignore": "", "zeros": "count"},
+      "evidence": ["pilot:b-v1"],
+      "invalid_if": "Origin B changes how it writes references."
+    }
+  ]
+}
