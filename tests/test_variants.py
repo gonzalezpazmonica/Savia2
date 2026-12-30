@@ -357,4 +357,4 @@ class NewCortex(Chosen):
         self.waiting(other, source)
         out = self.run_it()
         self.assertEqual(out["way"], "review")
-        self.assertIn(f"{ident} has a withdrawal approved", out["why"])
+        self.assertIn(f"{ident} its source note has a withdrawal approved", out["why"])

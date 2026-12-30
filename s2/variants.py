@@ -195,7 +195,8 @@ def waiting(task, project):
     for rec in [*proposals.stored()[0], *proposals.queued()]:
         for note in rec["notes"]:
             card = parse(note["text"])
-            mine = recall.owner(note["text"], note.get("project")) in (None, project)
+            field = note.get("fields", {}).get("project")
+            mine = recall.owner(note["text"], field) in (None, project)
             if card and mine and card["task"] == task and rec["operation"] != "withdraw":
                 out.append((rec["id"], card["scope"]))
     return list(dict(out).items())
