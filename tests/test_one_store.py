@@ -41,6 +41,57 @@ def observed(text, key, **more):
     return {**row, **more}
 
 
+# Another program concludes each note from the one before it. Only the store of Cortex takes a claim.
+CONCLUDE = """
+import {pathToFileURL} from 'node:url'
+import {join} from 'node:path'
+const [src, scope, db, ...ids] = process.argv.slice(1)
+const load = name => import(pathToFileURL(join(src, name+'.ts')).href)
+const {loadIdentity} = await load('identity')
+const {Store} = await load('store')
+const store = new Store(db)
+const support = ids.map((record_id, n) => ({record_id, ...(n && {derived_from: ids[n-1]})}))
+store.execute(loadIdentity(scope).scope, 'claim_add',
+  {statement: 'So it is.', support, idempotency_key: 'claim-' + ids.join()})
+store.close()
+"""
+
+
+def conclude(*ids):
+    """Each note is derived from the one before it, as another program declares it."""
+    cfg = ct.configuration()
+    cmd = [*ct.node(), "--input-type=module", "-e", CONCLUDE, str(Path(cfg["repo"]) / "src")]
+    done = subprocess.run(
+        [*cmd, *ct.paths(cfg), *ids], env=ct.environment(cfg), capture_output=True, timeout=30
+    )
+    if done.returncode:
+        raise AssertionError(done.stderr[-500:])
+
+
+def chain(testcase, source):
+    """Two notes of another program, concluded from `source` and from one another, with more labels
+    than Savia2 asks the memory for.
+    """
+    labels = "[project:x] [fact] [shared] [lesson]"
+    texts = [f"{labels} The jar is full.", f"{labels} The lid is shut."]
+    notes = [observed(t, f"derived{n}") for n, t in enumerate(texts)]
+    body = {"schema_version": 1, "observe": notes, "retire": []}
+    rows = ct.invoke(ct.configuration(), "batch", body)[0]["observe"]
+    conclude(source, *(r["record_id"] for r in rows))
+    return [r["record_id"] for r in rows]
+
+
+def refused_again(testcase, derived):
+    """The notes concluded from the source went with it, and none of their phrases comes back."""
+    for ident in derived:
+        testcase.assertEqual(mem.view(ident)["state"], "withdrawn")
+    for text in ("The jar is full.", "[decision] The lid is shut."):
+        with testcase.subTest(text=text):
+            out = yes(mem.remember([{"text": text, "source": "u"}]))
+            testcase.assertFalse(out["verified"], out)
+            testcase.assertIn("withdrawn", out["reason"].lower())
+
+
 class Base(Projected):
     def setUp(self):
         super().setUp()
@@ -405,6 +456,18 @@ class WithoutHistory(Base):
             mem.change(new, one, 1, "Together", [(two, 1)])
         self.assertEqual(proposals.stored()[0], [])
 
+    def test_c4_what_goes_in_cascade_does_not_come_back_after_a_correction(self):
+        ident = self.note()
+        derived = chain(self, ident)
+        must(mem.change([{"text": "The fig is dry.", "source": "t"}], ident, 1, "It dried"))
+        refused_again(self, derived)
+
+    def test_c4_what_goes_in_cascade_does_not_come_back_after_a_withdrawal(self):
+        ident = self.note()
+        derived = chain(self, ident)
+        must(mem.change([], ident, 1, "wrong"))
+        refused_again(self, derived)
+
     def test_c4_the_digest_of_a_correction_is_the_one_it_always_had(self):
         ident = self.note()
         mem.change([{"text": "The fig is dry.", "source": "t"}], ident, 1, "It dried")
@@ -660,6 +723,30 @@ class Corrections(New):
                 asked = proposals.pending()["proposals"][-1]
                 self.assertIn("concluded from it is withdrawn", asked["old_text"])
                 self.assertEqual("came from another" in asked["old_text"], bool(also))
+
+    def test_c4_what_goes_in_cascade_does_not_come_back_after_a_correction(self):
+        (old,) = self.notes("The fig is ripe.")
+        derived = chain(self, old)
+        must(mem.change([{"text": "The fig is dry.", "source": "t"}], old, 1, "It dried"))
+        refused_again(self, derived)
+        # What the source said stays as its history, and can be said again.
+        self.assertTrue(
+            yes(mem.remember([{"text": "The fig is ripe.", "source": "u"}]))["verified"]
+        )
+
+    def test_c4_what_goes_in_cascade_does_not_come_back_after_a_withdrawal(self):
+        (old,) = self.notes("The fig is ripe.")
+        derived = chain(self, old)
+        must(mem.change([], old, 1, "wrong"))
+        refused_again(self, derived)
+
+    def test_c4_nor_what_an_earlier_version_of_a_conclusion_said(self):
+        (old,) = self.notes("The fig is ripe.")
+        jar, lid = chain(self, old)
+        must(mem.change([{"text": "The jar is empty.", "source": "t"}], jar, 1, "Used"))
+        must(mem.change([], old, 1, "wrong"))
+        out = yes(mem.remember([{"text": "The jar is full.", "source": "u"}]))
+        self.assertFalse(out["verified"], out)
 
     def test_c4_an_old_version_is_not_called_withdrawn(self):
         (old,) = self.notes("The fig is ripe.")
