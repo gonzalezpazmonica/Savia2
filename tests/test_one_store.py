@@ -24,7 +24,7 @@ from test_savia import must, saved, yes
 from s2 import brains, cli, components, consent, contracts, projects, proposals, setup, start
 from s2 import memory as mem
 from s2 import transport as ct
-from s2.base import Stop, encode, home, sha
+from s2.base import ROOT, Stop, encode, home, sha
 
 THEIRS = {"principal": "person", "namespace": "personal"}
 DATE = "2026-01-05T10:00:00.000Z"
@@ -135,6 +135,20 @@ class Base(Projected):
         ):
             cli.begin(SimpleNamespace(hook=True))
         return out.getvalue()
+
+
+class Published(unittest.TestCase):
+    """What SECURITY.md has to say of the default memory."""
+
+    def test_security_says_that_creating_it_runs_the_installer_and_who_reads_it(self):
+        said = " ".join((ROOT / "SECURITY.md").read_text(encoding="utf-8").split())
+        for words in (
+            "`scripts/install_local.sh`",
+            "does not download them",
+            "Every program connected to the default memory can read all of it",
+            "work data only",
+        ):
+            self.assertIn(words, said)
 
 
 @needs_node
