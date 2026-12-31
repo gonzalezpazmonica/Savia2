@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 from test_fields import EDITION, Projected
 from test_memory import needs_node
-from test_savia import Fresh, saved
+from test_savia import HANG, Fresh, saved
 
 from s2 import components, contracts, kept, recall, setup, start
 from s2 import memory as mem
@@ -350,7 +350,7 @@ class BuiltIn(Fresh):
 
     def test_the_help_names_the_option(self):
         done = subprocess.run(
-            [str(ROOT / "savia"), "memory", "read", "--help"], capture_output=True, timeout=30
+            [str(ROOT / "savia"), "memory", "read", "--help"], capture_output=True, timeout=HANG
         )
         self.assertEqual(done.returncode, 0)
         self.assertIn(b"--history", done.stdout)
@@ -484,7 +484,7 @@ class Public(Projected):
             capture_output=True,
             text=True,
             env=ct.environment(cfg),
-            timeout=30,
+            timeout=HANG,
         )
         self.assertEqual(done.returncode, 0, done.stderr[-400:])
         return done.stdout.strip()

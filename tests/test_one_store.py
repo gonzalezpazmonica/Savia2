@@ -19,7 +19,7 @@ from unittest.mock import patch
 
 from test_fields import EDITION, Projected, concluded
 from test_memory import needs_node
-from test_savia import must, saved, yes
+from test_savia import HANG, must, saved, yes
 
 from s2 import brains, cli, components, consent, contracts, projects, proposals, setup, start
 from s2 import memory as mem
@@ -504,7 +504,7 @@ class Where(New):
         told = self.begun()["default_memory"]
         before = tree(self.main), tree(home() / "cortex")
         done = subprocess.run(
-            ["bash", "-c", told["join"]], capture_output=True, text=True, timeout=60
+            ["bash", "-c", told["join"]], capture_output=True, text=True, timeout=HANG
         )
         self.assertEqual(done.returncode, 0, done.stderr[-300:])
         self.assertIn("1", done.stdout)
