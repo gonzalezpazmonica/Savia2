@@ -8,6 +8,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -974,3 +975,149 @@ class Corrections(New):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+ADAPTER = (ROOT / "tools/local-read.mjs").read_text()
+# What the adapter takes from inside an edition, beyond the public door of its store. Read from the
+# adapter itself: what it starts to use later is altered here too.
+INSIDE = sorted(
+    {m[1] for m in re.finditer(r"\b(?:claims|history|marks)\??\.(\w+)", ADAPTER) if m[1] != "ts"}
+    | set(re.findall(r"\bstore\.(\w+)", ADAPTER)) - {"execute", "close", "db"}
+)
+
+
+@needs_node
+@needs_history
+class Cascade(New):
+    """An edition that changes inside is not adopted as if it still told what leaves with a note."""
+
+    def altered(self, label, change):
+        copy = self.root / label
+        shutil.copytree(self.edition, copy, ignore=shutil.ignore_patterns("node_modules"))
+        change(copy / "src")
+        return copy
+
+    def renamed(self, old, new, modules=False):
+        """The same edition with one of its names changed wherever it is said."""
+
+        def change(src):
+            for path in src.glob("*.ts"):
+                code = path.read_text()
+                if modules:
+                    code = code.replace(f"/{old}.ts", f"/{new}.ts")
+                else:
+                    code = re.sub(rf"\b{old}\b", new, code)
+                path.write_text(code)
+            if modules:
+                (src / f"{old}.ts").rename(src / f"{new}.ts")
+
+        return self.altered(f"{old}-{new}", change)
+
+    def tells(self, repo):
+        """Whether all that a withdrawal would erase with a note is still said, asked apart from
+        the rehearsal: a conclusion, what it said before, and a conclusion from that one.
+        """
+        base = self.root / f"base-{repo.name}"
+        base.mkdir(mode=0o700)
+        cfg = ct.synthetic(base, str(repo))
+        (base / "scope.json").write_bytes(encode(THEIRS))
+        ct.invoke(cfg, "init", {})
+
+        def note(text, **more):
+            body = {"schema_version": 1, "observe": [observed(text, text, **more)], "retire": []}
+            return ct.invoke(cfg, "batch", body)[0]["observe"][0]["record_id"]
+
+        source, old = note("The fig is ripe."), note("The jar was full.")
+        jar = note("The jar is full.", replaces=[{"record_id": old, "expected_version": 1}])
+        lid = note("The lid is shut.")
+        cmd = [*ct.node(), "--input-type=module", "-e", CONCLUDE, str(repo / "src")]
+        support = [source, jar, lid]
+        done = subprocess.run(
+            [*cmd, *ct.paths(cfg), *support],
+            env=ct.environment(cfg),
+            capture_output=True,
+            timeout=600,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr[-500:])
+        said = sorted(ct.concluded(cfg, [source]))
+        self.assertEqual(said, ["The jar is full.", "The jar was full.", "The lid is shut."])
+
+    def refused(self, repo):
+        with self.assertRaises(Stop):
+            contracts.cortex(str(repo))
+
+    def test_c9_the_edition_as_it_is_is_adopted_and_tells(self):
+        self.assertFalse(contracts.cortex(str(self.edition))["mcp"])
+        self.tells(self.edition)
+
+    def test_c9_without_the_module_of_claims_it_is_not_adopted(self):
+        self.refused(self.renamed("claims", "conclusions", modules=True))
+
+    def test_c9_without_the_module_of_history_it_is_not_adopted(self):
+        self.refused(self.renamed("history", "past", modules=True))
+
+    def test_c9_when_a_conclusion_cannot_be_made_to_check_it_is_not_adopted(self):
+        self.refused(self.renamed("claim_add", "claim_new"))
+
+    def test_c9_whatever_changes_inside_it_is_refused_or_it_still_tells(self):
+        self.assertIn("descendants", INSIDE)
+        self.assertIn("withdrawnBefore", INSIDE)
+        for name in INSIDE:
+            with self.subTest(name=name):
+                repo = self.renamed(name, name + "Moved")
+                try:
+                    found = contracts.cortex(str(repo))
+                except Stop:
+                    continue
+                # Read through its server, the proposal says that it cannot tell.
+                if not found["mcp"]:
+                    self.tells(repo)
+                    asked = {"queries": [], "limit": 1, "withdrawn": ["The fig is ripe."]}
+                    cfg = ct.synthetic(self.root / f"base-{repo.name}", str(repo))
+                    self.assertEqual(ct.invoke(cfg, "recall", asked)[0]["withdrawn"], [False])
+
+    def test_c9_without_the_module_the_adapter_does_not_answer_that_nothing_was_concluded(self):
+        copy = self.renamed("claims", "conclusions", modules=True)
+        base = self.root / "base"
+        base.mkdir(mode=0o700)
+        cfg = ct.synthetic(base, str(copy))
+        (base / "scope.json").write_bytes(encode(THEIRS))
+        ct.invoke(cfg, "init", {})
+        notes = [observed("The fig is ripe.", "a"), observed("The jar is full.", "b")]
+        rows = ct.invoke(cfg, "batch", {"schema_version": 1, "observe": notes, "retire": []})[0]
+        ids = [r["record_id"] for r in rows["observe"]]
+        self.assertEqual(ct.concluded(cfg, ids[:1]), [])
+        cmd = [*ct.node(), "--input-type=module", "-e", CONCLUDE, str(copy / "src")]
+        subprocess.run([*cmd, *ct.paths(cfg), *ids], env=ct.environment(cfg), check=True)
+        with self.assertRaises(Stop):
+            ct.concluded(cfg, ids[:1])
+
+
+class Told(New):
+    def setUp(self):
+        super().setUp()
+        setup.answer("memory", "own")
+
+    def test_c4_a_withdrawal_says_that_what_was_concluded_goes_too(self):
+        (ident,) = self.notes("The fig is ripe.")
+        (asked,) = mem.change([], ident, 1, "wrong")["proposals"]
+        self.assertIn("concluded from it", asked["old_text"])
+
+    def test_c4_an_edition_read_by_its_server_says_that_it_cannot_tell(self):
+        (ident,) = self.notes("The fig is ripe.")
+        components.update_state(
+            lambda d: d["in_use"].update(
+                cortex={**self.entry, "mcp": True, "read": False, "history": False}
+            )
+        )
+
+        # The copy of the edition has no packages for a server: its reads are answered by the adapter.
+        def answered(cfg, op, args):
+            return ct.invoke({**cfg, "mcp": False}, op, args)
+
+        with patch("s2.transport.through_mcp", side_effect=answered):
+            for new in ([], [{"text": "The fig is dry.", "source": "t"}]):
+                with self.subTest(correcting=bool(new)):
+                    mem.change(new, ident, 1, "wrong")
+                    asked = proposals.pending()["proposals"][-1]
+                    self.assertIn("cannot tell what was concluded from it", asked["old_text"])
