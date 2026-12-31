@@ -362,7 +362,7 @@ def send(cfg, path, prev, body, withdrawn):
     until what waits to say it again is set aside, `stopping` says when: cut, asking again ends it.
     """
     # What a correction keeps as history is not withdrawn: it can be said again. See follows().
-    gone = () if replaced(body) else prev.get("phrases", ())
+    gone = (CONCLUDED,) if replaced(body) else prev.get("phrases", ())
     if withdrawn:
         # An earlier try withdrew it, whatever becomes of this one.
         note_phrases(cfg, prev, gone)
@@ -511,16 +511,21 @@ def phrase_file(cfg, digest):
     return home() / "receipts" / space(cfg) / f"phrase-{digest}.json"
 
 
+# Among those of the notes, the phrases of what was concluded from them.
+CONCLUDED = "concluded"
+
+
 def phrases(cfg, target, text, observations):
     """The phrases of all that each of these notes has said, as digests, by note: a note that is
-    erased takes its earlier versions with it. A correction of its labels alone leaves the phrase in
-    force.
+    erased takes its earlier versions with it. What was concluded from any of them is erased whatever
+    becomes of them. A correction of its labels alone leaves the phrase in force.
     """
     idents = [ident for ident, _ in targets(target)]
     # Only `cortex read` is offered with history, and a memory without it has nothing else to erase.
     texts = ct.texts(cfg, idents) if cfg.get("read") else {idents[0]: [text]}
     left = {"", *(phrase(item["text"]) for item in observations)}
-    return {i: sorted(seal(cfg, s) for s in {*map(phrase, texts[i])} - left) for i in idents}
+    texts = {**texts, CONCLUDED: ct.concluded(cfg, idents)}
+    return {i: sorted(seal(cfg, s) for s in {*map(phrase, t)} - left) for i, t in texts.items()}
 
 
 def note_phrases(cfg, prev, idents):
