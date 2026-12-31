@@ -1,12 +1,20 @@
 """The whole life of what Savia2 learns, only with the commands that a person can run."""
 
+import os
 import subprocess
 import unittest
+from unittest.mock import patch
 
+import test_evolve_pick as pick
 import test_savia
+from test_fields import EDITION
 from test_memory import needs_node
+from test_open_catalog import STUB, Clone
 
-from s2.base import ROOT, home, parse
+from s2 import transport as ct
+from s2.base import ROOT, encode, home, parse
+
+HISTORY = bool(EDITION) and os.path.isfile(os.path.join(EDITION, "src/history.ts"))
 
 SCRIPT = """#!/usr/bin/env python3
 print("sparrows counted:", 7)
@@ -32,7 +40,7 @@ class Cycle(test_savia.Fresh):
             input=text.encode(),
             capture_output=True,
             cwd=self.root,
-            timeout=120,
+            timeout=test_savia.HANG,
         )
         said = (done.stdout + done.stderr).decode()
         self.assertEqual(done.returncode, rc, said[:400])
@@ -143,6 +151,125 @@ class CycleOverCortex(Cycle):
         self.assertIn(self.savia("memory", "restore")["restored_from"], made["file"])
         self.assert_what_stands()
         self.assert_tool_off()
+
+
+@needs_node
+@unittest.skipUnless(HISTORY, "SAVIA2_TEST_CORTEX is not a Cortex with history")
+class CycleOnTheDefaultMemory(Cycle):
+    """The memory that every program of the person shares, by an edition that keeps history."""
+
+    def setUp(self):
+        super().setUp()
+        self.main = self.root / "main"
+        env = {"CORTEX_HOME": str(self.main), "CORTEX_STATE_DIR": "", "XDG_DATA_HOME": ""}
+        env = patch.dict(os.environ, {**env, "XDG_STATE_HOME": ""})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def another_program_made_it(self):
+        self.main.mkdir(mode=0o700)
+        scope = {"principal": "person", "namespace": "personal"}
+        (self.main / "scope.json").write_bytes(encode(scope))
+        cfg = ct.synthetic(self.main, EDITION)
+        ct.invoke({**cfg, "keys": str(self.root / ".local/state/savia-cortex")}, "init", {})
+
+    def test_from_proposing_to_recovering(self):
+        self.another_program_made_it()
+        self.savia("component", "use", "cortex", "--repo", EDITION)
+        first = self.savia("setup")["next"]["options"][0]
+        self.assertEqual(first["value"], "default")
+        for step, value in (("memory", "default"), ("evolution", "offline")):
+            self.savia("setup", step, value)
+        self.assertTrue(self.savia("setup", "project", "none")["complete"])
+
+        old, new = "The choir rehearses on Tuesdays", "The choir rehearses on Thursdays"
+        asked = self.proposal("save", "--kind", "decision", "--source", "minutes:1", text=old)
+        saved = self.approve(asked)["observe"][0]
+        self.assertEqual(
+            self.savia("memory", "read", saved["record_id"])["data"]["kind"], "decision"
+        )
+
+        change = [saved["record_id"], "--version", str(saved["version"]), "--reason", "Moved"]
+        kind = ["--kind", "decision", "--source", "minutes:2"]
+        asked = self.proposal("correct", *change, *kind, text=new)
+        now = self.approve(asked)["observe"][0]
+        past = self.savia("memory", "read", now["record_id"], "--history")["versions"]
+        self.assertEqual(
+            sorted((v["state"], v["untrusted_text"]) for v in past),
+            [("current", new), ("replaced", old)],
+        )
+        (text,) = self.notes()
+        self.assertIn(new, text)
+
+        gone = [now["record_id"], "--version", str(now["version"]), "--reason", "No longer"]
+        asked = self.proposal("withdraw", *gone)
+        self.assertEqual(asked["earlier_versions_erased"], 1)
+        self.approve(asked)
+        self.gone += [old, new]
+        self.assertEqual(self.notes(), [])
+        self.assertEqual(self.savia("memory", "search", "choir")["references"], [])
+        self.savia("memory", "recall", "choir")
+        for note in (saved, now):
+            past = self.savia("memory", "read", note["record_id"], "--history")
+            self.assertEqual(past["versions"], [])
+        again = self.proposal("save", "--source", "minutes:3", text="Another note")
+        self.approve(again)
+        self.savia("start")
+        # What Cortex owns is not copied by Savia2.
+        self.savia("memory", "backup", rc=2)
+
+
+class CycleOfImprovement(Clone):
+    """A plan, a choice with the yes of the person and its outcome, with an invented catalogue."""
+
+    def setUp(self):
+        super().setUp()
+        client = STUB.replace(
+            'if op == "search":', pick.STARTS + pick.EVOLVE + 'elif op == "search":'
+        )
+        (self.repo / "tools/capabilities.py").write_text(client)
+        env = {"CAPABILITY_DATA": str(self.root / "client"), "CLAUDECODE": "1"}
+        env = patch.dict(os.environ, env)
+        env.start()
+        self.addCleanup(env.stop)
+        self.connect()
+
+    savia = Cycle.savia
+
+    def yes(self, out):
+        """The client shows the question and the person chooses the first option."""
+        question = "Shall we?\n" + out["ask"]["question"]
+        options = [{"label": x, "description": "d"} for x in (pick.YES, pick.CHANGE, pick.NO)]
+        row = {"header": out["ask"]["header"], "question": question, "options": options}
+        asked = {"questions": [{**row, "multiSelect": False}]}
+        for event in ("PreToolUse", "PostToolUse"):
+            data = dict(asked)
+            said = {"hook_event_name": event, "tool_name": "AskUserQuestion", "tool_use_id": "t1"}
+            if event == "PostToolUse":
+                data["answers"] = {question: pick.YES}
+                said["tool_response"] = data
+            done = subprocess.run(
+                [str(ROOT / "savia"), "memory", "gate"],
+                input=encode({**said, "tool_input": data}),
+                capture_output=True,
+                timeout=test_savia.HANG,
+            )
+            self.assertEqual((done.returncode, done.stdout), (0, b""), done.stderr[-300:])
+
+    def test_plan_choose_and_close(self):
+        self.gone = []
+        goal = ["--job", pick.JOB, "--done-when", "A sheet", "--", "An invented goal"]
+        plan = self.savia("cap", "plan", *goal)["plan"]
+        choice = ("cap", "choose", plan, "1", "demo-method")
+        self.yes(self.savia(*choice))
+        self.savia(*choice)
+        self.savia("cap", "show", "demo-method", "--plan", plan)
+        self.assertEqual(self.savia("cap", "check", plan)["trail"][-1]["state"], "done")
+        self.yes(self.savia("cap", "outcome", plan, "worked"))
+        self.savia("cap", "outcome", plan, "worked")
+        sent = (self.repo / "calls.jsonl").read_text().splitlines()
+        noted = parse(sent[-1])
+        self.assertEqual((noted["outcome"], noted["witness"]), ("ok", "person"))
 
 
 if __name__ == "__main__":

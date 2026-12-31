@@ -6,6 +6,7 @@ import os
 import shlex
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 
 from . import (
     brains,
@@ -53,8 +54,37 @@ def note(a):
         return memory.change([], a.id, a.version, a.reason)
     row = {"text": stdin().decode(), "source": a.source, "date": a.date, "kind": a.kind}
     if a.action == "correct":
-        return memory.change([row], a.id, a.version, a.reason)
+        return memory.change([row], a.id, a.version, a.reason, [noted(x) for x in a.also])
     return memory.remember([row])
+
+
+def noted(given):
+    """ID=VERSION of another note that a correction replaces."""
+    ident, _, version = given.rpartition("=")
+    need(ident and version.isdecimal(), "Give each one as ID=VERSION, with the version you read.")
+    return ident, int(version)
+
+
+def reading(a):
+    out = memory.view(a.id, a.start, a.length, a.history)
+    if out.get("state") == "withdrawn" and not a.history:
+        cfg = ct.configuration()
+        if memory.keeps_history(cfg):
+            # A note that was corrected is not withdrawn: it says where it went on.
+            (row,) = ct.standing(cfg, [a.id])
+            if row["status"] == "replaced":
+                out.update(state="replaced", now=row["current"])
+    return out
+
+
+def ours(work):
+    """Copies and recoveries, only of a memory that is not shared."""
+
+    def handler(a):
+        ct.only_ours()
+        return work(a)
+
+    return handler
 
 
 def approve(a):
@@ -68,10 +98,13 @@ def approve(a):
 
 
 def attach(a):
-    kinds = [a.own, bool(a.home or a.database), bool(a.dome or a.server)]
-    need(sum(kinds) == 1, "Choose one: --own, a Cortex (--home) or a dome (--dome, --server).")
-    if a.own:
-        return ct.attach(a.name, "own", a.default)
+    kinds = [a.own, a.shared, bool(a.home or a.database), bool(a.dome or a.server)]
+    need(
+        sum(kinds) == 1,
+        "Choose one: --shared, --own, a Cortex (--home) or a dome (--dome, --server).",
+    )
+    if a.own or a.shared:
+        return ct.attach(a.name, "own" if a.own else "shared", a.default)
     if a.dome or a.server:
         command = shlex.split(a.server) if a.server else None
         return ct.attach(
@@ -95,8 +128,10 @@ def attach(a):
     )
 
 
-def session(part):
-    return ct.server(ct.configuration()) if part == "memory" else open_catalog.server()
+def session(part, cwd=None):
+    if part == "memory":
+        return ct.server(ct.configuration())
+    return open_catalog.server(cwd=cwd)
 
 
 def tools(a):
@@ -122,7 +157,17 @@ def tools(a):
 def call(a):
     arguments = parse(stdin()) if not sys.stdin.isatty() else {}
     need(type(arguments) is dict, "Arguments are a JSON object on standard input.")
-    with session(a.part) as s:
+    need(
+        (a.part, a.tool) != ("catalog", "evolve"),
+        "Savia2 does not move the catalogue through here: see ./savia cap plan and cap choose.",
+    )
+    # With a project, the catalogue notes there what was read: only cap show --plan does that.
+    need(
+        a.part != "catalog" or "project" not in arguments,
+        "Savia2 names no project to the catalogue through here: see ./savia cap show ID --plan.",
+    )
+    # The catalogue starts in an empty folder: what is loaded there counts for no project.
+    with components.sandbox() as empty, session(a.part, empty) as s:
         row = next((t for t in s.tools() if t["name"] == a.tool), None)
         need(row, "This edition has no such tool. See ./savia tools " + a.part + ".")
         reads = (row.get("annotations") or {}).get("readOnlyHint") is True
@@ -139,13 +184,26 @@ def call(a):
     return {"ok": ok, "result_without_authority": value}
 
 
+def beside(work, *args):
+    """The start and, asked meanwhile, whether there is a default memory besides the one in use.
+    Not knowing it never stops a session.
+    """
+    with ThreadPoolExecutor(1) as aside:
+        answer = start.quiet(lambda: setup.beside(aside))
+        out = work(*args)
+        return out, (answer and start.quiet(answer)) or {}
+
+
 def begin(a):
     if not a.hook:
-        return start.start()
+        out, told = beside(start.start)
+        return {**out, **told}
     # A failure here must never stop the client from opening.
     try:
         event = json.loads(sys.stdin.buffer.read(65536) or b"{}") if not sys.stdin.isatty() else {}
-        start.hook(event if isinstance(event, dict) else {})
+        _, told = beside(start.hook, event if isinstance(event, dict) else {})
+        if told:
+            print(encode(told).decode().strip())
     except Exception as e:
         print("Savia2 could not start:", str(e) if isinstance(e, Stop) else type(e).__name__)
         print("Run ./savia doctor.")
@@ -180,6 +238,11 @@ def cortex(branch):
     add(c, "list", "Memories you have and which one is in use.", lambda a: brains.listing())
     p = add(c, "add", "Add or replace a memory. Trusted servers only.", attach)
     p.add_argument("name", help="main is the usual name of the first one")
+    p.add_argument(
+        "--shared",
+        action="store_true",
+        help="The default Cortex of all your programs. Each one can read all of it: work data only",
+    )
     p.add_argument("--own", action="store_true", help="A private Cortex kept by Savia2")
     p.add_argument("--home", help="Cortex folder with scope.json and cortex.sqlite")
     p.add_argument("--scope", help="Path to the Cortex identity, if it is elsewhere")
@@ -210,15 +273,24 @@ def cortex(branch):
     p = add(
         c,
         "read",
-        "Show a fragment, always as data.",
-        lambda a: memory.view(a.id, a.start, a.length),
+        "Show a fragment, always as data. With --history, what the note said before.",
+        reading,
     )
     p.add_argument("id")
     p.add_argument("--start", type=int, default=0)
     p.add_argument("--length", type=int, default=1200)
+    p.add_argument(
+        "--history",
+        action="store_true",
+        help="Its versions, oldest first, if the memory keeps them. Never shown without this",
+    )
     for verb, desc in [
         ("save", "Propose the text from standard input. It is saved when the person approves it."),
-        ("correct", "Propose to replace a note. New text from standard input."),
+        (
+            "correct",
+            "Propose to replace a note, or up to twenty by one. New text from standard input. It says "
+            "whether the old text is kept as history or erased.",
+        ),
         ("withdraw", "Propose to withdraw a note at the version you read."),
     ]:
         p = add(c, verb, desc, note)
@@ -226,6 +298,14 @@ def cortex(branch):
             p.add_argument("id")
             p.add_argument("--version", required=True, type=int)
             p.add_argument("--reason", required=True)
+        if verb == "correct":
+            p.add_argument(
+                "--also",
+                action="append",
+                default=[],
+                metavar="ID=VERSION",
+                help="Another note that the new one replaces. Repeat it. Needs a memory with history",
+            )
         if verb in ("save", "correct"):
             p.add_argument("--source", required=True)
             p.add_argument("--date", help="UTC instant of observation, ending in Z")
@@ -277,12 +357,12 @@ def cortex(branch):
         "Cross withdrawals, tasks and unconfirmed operations.",
         lambda a: jobs.maintenance(),
     )
-    add(c, "backup", "Export a private local bundle, unencrypted.", lambda a: memory.backup())
+    add(c, "backup", "Export a private local bundle, unencrypted.", ours(lambda a: memory.backup()))
     p = add(
         c,
         "restore",
         "Recover the Cortex kept by Savia2 from a copy. Sets the current files aside.",
-        lambda a: memory.restore(a.file),
+        ours(lambda a: memory.restore(a.file)),
     )
     p.add_argument(
         "file",
@@ -290,6 +370,13 @@ def cortex(branch):
         help="Name of a copy. By default, the latest. COPY:returning=ID,ID accepts that those "
         "notes may come back",
     )
+
+
+def guide(a):
+    out = catalog.show(a.id, a.start, a.length, a.arguments)
+    if a.plan:
+        open_catalog.follow(a.plan, a.id)
+    return out
 
 
 def capabilities(branch):
@@ -313,14 +400,45 @@ def capabilities(branch):
     p.add_argument("where", nargs="?", default="")
     p = add(
         c,
-        "show",
-        "Load one guide.",
-        lambda a: catalog.show(a.id, a.start, a.length, a.arguments),
+        "plan",
+        "Candidates of the open catalogue for one to four jobs. Activates and chooses nothing.",
+        lambda a: open_catalog.plan(a.goal, a.job, a.done_when, catalog.registry()["retired"]),
     )
+    p.add_argument("goal", help="What the person wants, in one sentence")
+    p.add_argument(
+        "--job", action="append", default=[], help='"field: job", in English. Up to four'
+    )
+    p.add_argument("--done-when", default="", help="Observable finish line")
+    p = add(
+        c,
+        "choose",
+        "A candidate, or none, for one job of a plan. It asks for the person's yes first; its limits are in SECURITY.md.",
+        lambda a: open_catalog.choose(a.plan, a.job, a.method, catalog.registry()["retired"]),
+    )
+    p.add_argument("plan", help="As cap plan gave it")
+    p.add_argument("job", type=int, help="Its number in the plan, from 1")
+    p.add_argument("method", help="The identifier of a candidate, or none")
+    p = add(
+        c,
+        "check",
+        "The finish line of a plan and what the catalogue asks to see. It decides nothing.",
+        lambda a: open_catalog.check(a.plan),
+    )
+    p.add_argument("plan")
+    p = add(
+        c,
+        "outcome",
+        "Note how a plan went, in the word of the person. It asks for their yes; its limits are in SECURITY.md.",
+        lambda a: open_catalog.outcome(a.plan, a.result),
+    )
+    p.add_argument("plan")
+    p.add_argument("result", choices=list(open_catalog.RESULTS))
+    p = add(c, "show", "Load one guide.", guide)
     p.add_argument("id", help="Identifier, or a Savia command such as /sprint-status")
     p.add_argument("--arguments", default="", help="Text for a guide that takes arguments")
     p.add_argument("--start", type=int, default=0)
     p.add_argument("--length", type=int, default=12000)
+    p.add_argument("--plan", help="It was chosen there: tell the catalogue that it was read")
     add(
         c,
         "inspect",

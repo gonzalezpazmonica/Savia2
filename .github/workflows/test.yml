@@ -19,6 +19,8 @@ jobs:
           - { python: "3.13", node: "24" }
     steps:
       - uses: actions/checkout@v4
+      # tests/test_upgrade.py makes a profile with the code of main and opens it with this one.
+      - run: git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
@@ -33,6 +35,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # tests/test_upgrade.py makes a profile with the code of main and opens it with this one.
+      - run: git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -61,6 +65,14 @@ jobs:
       - run: python -B -m unittest tests/test_open_catalog.py
         env:
           SAVIA2_CATALOG: ${{ runner.temp }}/catalogue
+          PYTHONPATH: tests
+      # The fields of a note, its history and the default memory, which the built-in Cortex has not.
+      - name: Test with the latest Cortex
+        run: |
+          python -B -m unittest tests/test_fields.py tests/test_one_store.py \
+            tests/test_public_read.py tests/test_full_cycle.py tests/test_upgrade.py
+        env:
+          SAVIA2_TEST_CORTEX: ${{ runner.temp }}/cortex
           PYTHONPATH: tests
   lint:
     runs-on: ubuntu-latest

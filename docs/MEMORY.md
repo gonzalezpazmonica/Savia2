@@ -35,9 +35,10 @@ The card of a tool is the one exception: `tool keep` already showed its script, 
 
 ## Choose a memory
 
-`./savia setup` offers those it finds on your computer. Later, or for more than one:
+`./savia setup` offers those it finds on your computer. If your Cortex says where your default memory is, that one comes first, and if there is none it offers to create it. Later, or for more than one:
 
 ```bash
+./savia memory add main --shared --default                    # your default Cortex, for all your programs
 ./savia memory add main --own --default                       # a private Cortex
 ./savia memory add main --home "$HOME/my-cortex" --default    # a Cortex you already have
 ./savia memory add brain --dome "$HOME/brain"                 # a folder of Markdown
@@ -56,6 +57,15 @@ The card of a tool is the one exception: `tool keep` already showed its script, 
 
 With a Savia Vaults server, which is not public, its levels of confidentiality and permissions apply. A plain folder has none, so do not point it at a dome that needs them. Savia2 writes in `savia2/` inside the dome.
 
+## One memory for all your programs
+
+An edition of Cortex with `cortex where` keeps one default memory per person. Any program can open it, so what you tell one of them is known by the others. **Every connected program can read all of it: use it for work data only.** The Cortex built into Savia2 does not say where it is yet, so this needs [another edition](EVOLUTION.md).
+
+- **Savia2 is one more program there.** It signs its notes with its own identity, `savia2-local`, in the same space, and changes no other file of that memory. At the start, the source of a note that another program saved says which one and by which door: `saved by NAME, door: form`. That is what the program declared, not proof of who it was.
+- **It is not Savia2's to copy.** `backup` and `restore` refuse it, there are no daily copies, and none is made before changing the engine. Use `cortex export --default` and `cortex restore --default`. If you connected it by its folder, Savia2 knows it as the default one from the first edition of Cortex that says where it is, and asks that edition before adopting it, so the change makes no copy either.
+- **Creating it** runs the installer of Cortex, only if you choose it. If its packages are missing, Savia2 downloads nothing: it gives you the command.
+- **If you already have a space of its own**, Savia2 goes on using it. The start says that there is also a default one, under `default_memory`, with the Cortex command that shows what joining them would do. Savia2 does not run it, and moves and deletes nothing. The other steps are in the guide `docs/guides/join-stores.md` of Cortex. Once joined, connect it with `./savia memory add main --shared`.
+
 ## One memory per project
 
 ```bash
@@ -64,16 +74,18 @@ With a Savia Vaults server, which is not public, its levels of confidentiality a
 ./savia project add client-x --repo ~/clients/x --memory client-x
 ```
 
-The active project is the one that holds the current folder, or the one you name with `--project`. In a shared memory, each note carries its project (`[project:shop]`) or `[shared]`, and what is recalled leaves out other projects. That is order, not a barrier: `memory search` looks everywhere. **For work that must not mix, such as clients, give each project its own memory.**
+The active project is the one that holds the current folder, or the one you name with `--project`. In a shared memory, each note carries its project (`[project:shop]`) or `[shared]`, and what is recalled leaves out other projects. That is order, not a barrier: `memory search` looks everywhere. A Cortex that keeps kind and project as fields holds them beside the text instead; the built-in Cortex and a folder of Markdown hold them as those labels. With any Cortex that can tell what was withdrawn, a withdrawn phrase is recognised under another project or class, whatever labels it had: Savia2 keeps a keyed digest of each phrase it withdraws. Older labelled notes stay as they are until you approve moving them: `./savia memory recall '[labels]'`. A Cortex adopted before fields existed keeps using labels until it is rehearsed again: the start says so, with the command (`./savia component use cortex --repo PATH`). **For work that must not mix, such as clients, give each project its own memory.** It stays apart from the default one, and Savia2 never suggests joining it.
+
+To see what a note said before it was corrected, ask for it: `./savia memory read ID --history`. It needs a Cortex that keeps history; otherwise the command says so. A withdrawn note shows that it was withdrawn, never its text.
 
 ## Connect a Cortex you already have
 
-**Do not move the database or create another identity to make it fit.** The path of the database also helps locate the withdrawal journals.
+**Do not move the database or create another identity to make it fit.** For the default one, `--shared` does it all. The path of the database also helps locate the withdrawal journals.
 
 - If scope and database are not called `scope.json` and `cortex.sqlite`, or live apart, use `--scope` and `--database`.
 - `--keys PATH` is the Cortex state folder that holds the withdrawal key. `CORTEX_STATE_DIR` is also respected. Otherwise Savia2 uses the XDG folder of Savia Cortex, or that of a space it created. Do not point to an empty folder if there are withdrawals.
 - `--read-only` blocks writes. What you approve meanwhile waits in the outbox. A correction or a withdrawal cannot be proposed.
-- The engine is chosen apart, for every Cortex: see [Evolution](EVOLUTION.md). Before a new one opens your databases, Savia2 exports them with the previous one.
+- The engine is chosen apart, for every Cortex: see [Evolution](EVOLUTION.md). Before a new one opens your databases, Savia2 exports them with the previous one. A space of its own is always copied. A Cortex you connected by its folder is copied only if an edition can tell that it is not the default memory of all your programs: the new one is asked first, then the one in use. The default one, and any that no edition can tell apart from it, are not copied: the command says why in one line, under `not_copied`, and so does the next start. Copy those with Cortex itself.
 
 ## Write with judgement
 
@@ -86,14 +98,18 @@ A note holds one claim that can be corrected on its own, the minimum sufficient 
 | `batch` | Propose each note of a JSON list of up to ten notes with `text`, `source` and optional `date` and `kind` |
 | `search TEXT`, `find TEXT` | Literal and by relevance. References only, up to five. No results does not prove absence |
 | `read ID` | Up to 1,200 characters. Use `--start N --length N` for up to 5,000 per call |
-| `correct ID --version N --reason TEXT --source REF` | Propose a new note and the withdrawal of the earlier one |
-| `withdraw ID --version N --reason TEXT` | Propose a checked withdrawal. There is no way to force a version |
+| `correct ID --version N [--also ID=VERSION …] --reason TEXT --source REF` | Propose a new note in place of the earlier one. With a memory that keeps history, in place of up to twenty: all of them, or none |
+| `withdraw ID --version N --reason TEXT` | Propose a checked withdrawal. It says how many earlier versions are erased too. There is no way to force a version |
 | `pending` | What waits for you, with its exact text and its digest |
 | `approve ID --digest DIGEST [ID --digest DIGEST …]` | Save it. All of them, or none if one lacks its digest or its yes |
 | `reject ID` | Delete the proposal and its text |
 | `impact ID`, `maintenance` | Tasks to review, unconfirmed operations and what is waiting |
 | `flush` | Deliver now what was approved and still waits |
 | `backup`, `restore [COPY]` | Make a copy now, or recover one. By default, the latest |
+
+**What happens to the old text.** Each proposal says it in `old_text`. With a Cortex that keeps history, a correction links the new note to the old ones, whose texts stay as its history: they no longer appear in any search or at the start, and `read ID --history` shows them. Withdrawing the note erases them all, and none of those texts can be saved again. Two things are not kept, and the proposal says so: what a program concluded from the old text is withdrawn, and if one of several replaced notes came from another of them, Cortex erases it. With the built-in Cortex or a dome, correcting erases the old text, one note at a time. If that changes between the question and your yes, nothing is done and the proposal comes back. The note of a tool is the exception: `tool keep` still erases the former one.
+
+A question that replaces several notes shows every old text whole, with a line with + between them. Those that do not fit in a question of Claude Code can be approved from your own terminal.
 
 Use short, opaque values for source and reason: they can appear in the process list. The AI client may keep commands, output and conversations, so do not show the model what must stay local.
 
@@ -105,7 +121,7 @@ Use short, opaque values for source and reason: they can appear in the process l
 - **`approve` says that you have not said yes**: ask again. A yes serves once, for the text it was given to.
 - **`awaiting_decision` at the start**: how many proposals wait for you, and how many refused or damaged notes there are in the `outbox`.
 - **The database is busy**: repeat the request. Nothing needs recovering.
-- **The database is damaged**: `./savia memory restore` recovers the latest copy. What was saved after that copy is lost. The current files are set aside, what you withdrew after the copy stays withdrawn, and the answer says how many operations came later. Only for the Cortex that Savia2 keeps; one of your own has its own procedure. A missing key or withdrawal ledger is not damage: put the file back. If the key changed, add the other key's line to `withdrawal.key` and keep the lines it has.
+- **The database is damaged**: `./savia memory restore` recovers the latest copy. What was saved after that copy is lost. The current files are set aside, what you withdrew after the copy stays withdrawn, and the answer says how many operations came later. Only for the Cortex that Savia2 keeps; one of your own, or the default one of all your programs, has its own procedure. A missing key or withdrawal ledger is not damage: put the file back. If the key changed, add the other key's line to `withdrawal.key` and keep the lines it has.
 - **Recovering stops because withdrawals are missing**: the ledger went back to an earlier day and no copy holds them. Put the current `cortex.sqlite.withdrawn` back and repeat it. If you accept that those notes may come back, the message gives the command that names them, `./savia memory restore COPY:returning=ID,ID`.
 - **`backup_failed` says that the memory went back to an earlier day**: its folder was put back from another day. No daily copy is made and none is deleted until you run `./savia memory restore`.
 - **The setup reopens at the memory step**: the database, its identity or the dome is not where it was. Recover it, or connect it at its new path. Savia2 never creates an empty one in its place.
@@ -116,7 +132,7 @@ Verification compares text, provenance, moment and version. It does not certify 
 
 It is in `~/.local/state/savia2/main`, or in `$SAVIA2_HOME`, with 700 permissions and outside Git. It no longer depends on the folder of the project, so another copy of Savia2 finds the same memory.
 
-**Copies.** Once a day, the first session copies the Cortex that Savia2 keeps, if it has changed, and holds the last seven in `backups`. It also makes one before changing the engine. They stay on the same disk and are not encrypted, and **a note you withdraw remains in earlier copies for up to seven copies**. A copy also holds what a note said before Cortex corrected it, if your edition keeps it. Delete them if it must not. For a disk that fails, take copies elsewhere.
+**Copies.** Once a day, the first session copies the Cortex that Savia2 keeps, if it has changed, and holds the last seven in `backups`. It also makes one before changing the engine, with the exceptions said under [Connect a Cortex you already have](#connect-a-cortex-you-already-have). They stay on the same disk and are not encrypted, and **a note you withdraw remains in earlier copies for up to seven copies**. A copy also holds what a note said before Cortex corrected it, if your edition keeps it. Delete them if it must not. For a disk that fails, take copies elsewhere.
 
 `./savia memory backup` makes one at any time: a `.zip` with `export.json`, in the native format of Cortex, `withdrawn.jsonl`, the withdrawal ledger, and `copy.json`, its mark. Over the limit of that format, 4,096 notes or 8 MiB, it holds the database file, `cortex.sqlite`. It does not hold the withdrawal key: the answer says where it is, and you should keep it apart. To recover a copy on another computer you need that key: follow [Cortex's recovery procedure](https://github.com/gonzalezpazmonica/savia-cortex) against a trial destination, with `withdrawn.jsonl` as its `<database>.withdrawn`. Copies made by earlier versions are still recovered. A dome is backed up with its own tools.
 

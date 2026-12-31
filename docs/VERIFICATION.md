@@ -1,4 +1,4 @@
-# Verification of Savia2 0.7.1
+# Verification of Savia2 0.8.0
 
 ## What was checked
 
@@ -71,7 +71,15 @@ A save killed before it answers may not have been written. These attacks were ma
 python3 -B -m unittest discover -s tests -v
 ```
 
-Without a compatible Node, the Cortex tests are skipped. The tests against the real catalogue need a clone in your home or in `$SAVIA2_CATALOG`.
+Without a compatible Node, the Cortex tests are skipped. The tests against the real catalogue need a clone in your home or in `$SAVIA2_CATALOG`. The test that opens a profile made by the code of `origin/main` needs that reference (`git fetch origin main`) and is skipped without it.
+
+The built-in Cortex has no fields, history or default memory. To run the tests of those, point `SAVIA2_TEST_CORTEX` at a copy of a Cortex that has them, with its dependencies installed:
+
+```bash
+SAVIA2_TEST_CORTEX=PATH python3 -B -m unittest discover -s tests
+```
+
+CI does it with the latest edition of Cortex for the modules that use the variable.
 
 To check trusted copies of the real components, with their dependencies installed:
 
@@ -91,6 +99,39 @@ CI does it every week with their latest editions, to notice a break in the contr
 | Lines of Python in `s2/` | 2,252 | 3,665 | 5,001 | 5,325 |
 
 Start times are the median of nine runs and the rehearsal is a single one, on a two-core machine. The size compares an empty folder with this project, both with clean profiles. It counts compact JSON in `system`, `messages` and `tools`, not tokens. Once configured, the notes recovered replace the setup question, up to about 1,600 characters. Repeat it with `python3 -B tests/measure_startup.py`; it needs `claude` in PATH and no account.
+
+## The plan of the catalogue
+
+Measured on 29 December 2026 with commit `fdc9cce96a4ee5a9f59578877064477c9a50bedb` of the catalogue: twelve invented goals, fixed in [the test](../tests/test_evolve_plan.py), with 29 jobs.
+
+| `./savia cap plan` | Result |
+|---|---:|
+| Jobs with at least one candidate | 25 of 29 |
+| Jobs with nobody | 4 of 29 |
+| Jobs whose candidates the catalogue itself calls a weak match | 7 of 29 |
+| Candidates shown, and how many have an unconfirmed source | 88, 5 |
+| Characters of the twelve answers | 20,567 in all, from 1,002 to 2,644 each |
+
+**Whether the candidates help has not been measured.** Having one says that the catalogue found something, not that it is right. The goals and the jobs were written by the same author as the code. Another edition gives other figures, so the test checks the shape of the answer and not these numbers. Repeat them with `python3 -B tests/test_evolve_plan.py measure`.
+
+## Choosing, checking and noting
+
+Measured on 29 December 2026 with commit `fdc9cce96a4ee5a9f59578877064477c9a50bedb` of the catalogue, with `python3 -B tests/test_evolve_pick.py measure`: the whole cycle for the first six invented goals of [the plan test](../tests/test_evolve_plan.py), each with a state of its own. The program took the first candidate with a confirmed source and stood in for the person's ✓ and for the result (`worked` and `failed` in turn). No assistant and no person took part.
+
+| Six cycles | Result |
+|---|---|
+| Only the chosen method followed, and its result noted | 6 of 6 |
+| Characters of the text to say yes to | 387 to 439 |
+| Characters of the answer to `choose` | 314 to 539 |
+| Characters of the answer to `check`, trail included | 1,828 to 2,121 |
+
+Separately, the last candidate of each job was chosen for all 25 jobs that had one among the twelve goals, several in the same plan: the 25 were accepted, and 3 stayed pending because they did not fit in the catalogue's budget.
+
+What changes in the next plan: after `failed` was noted three times for the method the catalogue had called a sure match for writing a bakery business plan, the plan no longer called it sure, marked it `has failed here before` and showed three more candidates beside it. It was still listed first. The plan of the other two jobs of that goal did not change.
+
+The same command prints all these figures, and [the test](../tests/test_evolve_pick.py) computes them again and fails if they differ, while the catalogue is at that commit.
+
+**Whether the catalogue learns something useful has not been measured.** The results above were invented. Taking the first candidate without judging it chose methods that do not serve the job, such as one for packaging software of an electronic board to choose a marine varnish.
 
 ## Deliberate limits
 
