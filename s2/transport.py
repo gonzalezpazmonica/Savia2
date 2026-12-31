@@ -904,10 +904,10 @@ def through_mcp(cfg, op, args):
 
 def concluded(cfg, idents):
     """Every text that leaves with these notes because it was concluded from them. An edition that
-    is read through its MCP server cannot tell.
+    is read through its MCP server cannot tell: None.
     """
     if cfg["mcp"]:
-        return []
+        return None
     cmd = [str(LOCAL), str(Path(cfg["repo"]) / "src"), *paths(cfg), "concluded"]
     return run(cfg, cmd, list(idents))[0]
 

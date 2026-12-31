@@ -84,7 +84,6 @@ def cortex(repo):
             told = ct.invoke(cfg, "recall", asked)[0]["withdrawn"]
             need(told is not None, "it does not tell what was withdrawn")
             need(told == [True, False], "it tells wrongly what was withdrawn")
-            concluding(str(repo))
         need(not ct.invoke(cfg, "search", {"query": "kettle", "limit": 3})[0]["hits"], "search")
         corrected = correcting(cfg)
         bundle = ct.invoke(cfg, "export", {"history": True})[0]
@@ -94,6 +93,9 @@ def cortex(repo):
         for kept in (bundle, ct.invoke(apart, "export", {"history": True})[0]):
             said = BEFORE.encode() in copies.dump(kept)
             need(said, "a copy loses what a note said before it was corrected")
+        # After the copies: a text that they lose is missed here too, and they say it better.
+        if not cfg["mcp"]:
+            concluding(str(repo))
         found = not cfg["mcp"] and fields(str(repo))
         same = public(str(repo), cfg["mcp"], found)
         out = {"mcp": cfg["mcp"], "tools": tools(lambda: ct.server(cfg)), "fields": found}
@@ -121,7 +123,8 @@ store.close()
 def concluding(repo):
     """Whether all that leaves with a note because it was concluded from it can be told: at any
     depth, with what each conclusion said before. Without it, what was withdrawn would come back.
-    Asked of the adapter; an edition read through its server says in each proposal that it cannot.
+    Asked of the adapter, for when a memory cannot be compared before and after. Not of an edition
+    read through its server.
     """
     with components.sandbox() as tmp:
         cfg = ct.synthetic(tmp, repo)
