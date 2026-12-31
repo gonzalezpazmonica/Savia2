@@ -151,6 +151,13 @@ class Published(unittest.TestCase):
         ):
             self.assertIn(words, said)
 
+    def test_c4_no_page_says_that_an_edition_read_by_its_server_cannot_tell(self):
+        for name in ("SECURITY.md", "docs/MEMORY.md"):
+            said = " ".join((ROOT / name).read_text(encoding="utf-8").split())
+            with self.subTest(name):
+                self.assertNotIn("which cannot tell what was concluded", said)
+                self.assertIn("asks the edition", said)
+
 
 @needs_node
 class Told(Base):
@@ -986,10 +993,6 @@ class Corrections(New):
         self.assertEqual(said[0], ("replaced", "The fig is ripe."))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 ADAPTER = (ROOT / "tools/local-read.mjs").read_text()
 # What the adapter takes from inside an edition, beyond the public door of its store. Read from the
 # adapter itself: what it starts to use later is altered here too.
@@ -1116,21 +1119,123 @@ class Saying(New):
         (asked,) = mem.change([], ident, 1, "wrong")["proposals"]
         self.assertIn("concluded from it", asked["old_text"])
 
-    def test_c4_an_edition_read_by_its_server_says_that_it_cannot_tell(self):
-        (ident,) = self.notes("The fig is ripe.")
-        components.update_state(
-            lambda d: d["in_use"].update(
-                cortex={**self.entry, "mcp": True, "read": False, "history": False}
-            )
-        )
 
-        # The copy of the edition has no packages for a server: its reads are answered by the adapter.
+@contextlib.contextmanager
+def over_limit(after=0):
+    """The memory is over the limit of one reading, once it has been read whole `after` times."""
+    real, asked = ct.run, []
+
+    def run(cfg, cmd, *args, **more):
+        if "export" in cmd:
+            asked.append(cmd)
+            if len(asked) > after:
+                raise Stop("Cortex · LIMIT_EXCEEDED")
+        return real(cfg, cmd, *args, **more)
+
+    with patch("s2.transport.run", side_effect=run):
+        yield
+
+
+class Noted(New):
+    """What the reading of the memory before and after does not note, and Savia2 still does."""
+
+    def setUp(self):
+        super().setUp()
+        setup.answer("memory", "own")
+        (self.old,) = self.notes("The fig is ripe.")
+
+    def used(self, **how):
+        components.update_state(lambda d: d["in_use"].update(cortex={**self.entry, **how}))
+
+    @contextlib.contextmanager
+    def server(self):
+        """An edition read through its server. The copy has no packages for one: the adapter and
+        the commands of Cortex answer for it.
+        """
+        self.used(mcp=True, read=False, history=False)
+
         def answered(cfg, op, args):
             return ct.invoke({**cfg, "mcp": False}, op, args)
 
         with patch("s2.transport.through_mcp", side_effect=answered):
-            for new in ([], [{"text": "The fig is dry.", "source": "t"}]):
-                with self.subTest(correcting=bool(new)):
-                    mem.change(new, ident, 1, "wrong")
-                    asked = proposals.pending()["proposals"][-1]
-                    self.assertIn("cannot tell what was concluded from it", asked["old_text"])
+            yield
+
+    def withdraw(self):
+        return must(mem.change([], self.old, 1, "wrong"))
+
+    def over_the_limit(self, new):
+        derived = chain(self, self.old)
+        with over_limit():
+            done = must(mem.change(new, self.old, 1, "wrong"))
+        self.assertNotIn(mem.UNSEEN, done["warnings"])
+        refused_again(self, derived)
+
+    def test_c5_over_the_limit_of_one_reading_a_withdrawal_asks_the_edition(self):
+        self.over_the_limit([])
+
+    def test_c5_over_the_limit_of_one_reading_a_correction_asks_the_edition(self):
+        self.over_the_limit([{"text": "The fig is dry.", "source": "t"}])
+
+    def test_c5_also_when_the_correction_itself_takes_it_over_the_limit(self):
+        derived = chain(self, self.old)
+        with over_limit(after=1):
+            done = must(
+                mem.change([{"text": "The fig is dry.", "source": "t"}], self.old, 1, "New")
+            )
+        self.assertNotIn(mem.UNSEEN, done["warnings"])
+        refused_again(self, derived)
+
+    def test_c5_over_the_limit_it_holds_when_the_answer_was_lost(self):
+        derived = chain(self, self.old)
+        real = ct.invoke
+
+        def lost(cfg, op, args):
+            out = real(cfg, op, args)
+            if op == "batch":
+                raise Stop("Cortex · UNAVAILABLE")
+            return out
+
+        with over_limit():
+            with patch("s2.transport.invoke", side_effect=lost):
+                self.assertTrue(yes(mem.change([], self.old, 1, "wrong"))["queued"])
+            mem.flush()
+        refused_again(self, derived)
+
+    def test_c5_an_earlier_version_is_noted_when_the_reading_leaves_history_out(self):
+        jar, _ = chain(self, self.old)
+        must(mem.change([{"text": "The jar is empty.", "source": "t"}], jar, 1, "Used"))
+        # An edition that keeps history, rehearsed before Savia2 asked for it.
+        self.used(history=False)
+        self.withdraw()
+        out = yes(mem.remember([{"text": "The jar is full.", "source": "u"}]))
+        self.assertFalse(out["verified"], out)
+
+    def test_c4_an_edition_read_by_its_server_notes_it_and_does_not_say_otherwise(self):
+        derived = chain(self, self.old)
+        with self.server():
+            asked = mem.change([], self.old, 1, "wrong")
+            said = asked["proposals"][0]["old_text"]
+            self.assertIn("concluded from it is erased", said)
+            self.assertNotIn("cannot tell", said)
+            done = must(asked)
+            self.assertNotIn(mem.UNSEEN, done["warnings"])
+            refused_again(self, derived)
+
+    def test_c4_when_nothing_can_tell_what_was_concluded_it_is_said(self):
+        chain(self, self.old)
+        with self.server(), over_limit():
+            self.assertIn(mem.UNSEEN, self.withdraw()["warnings"])
+
+    def test_c5_an_edition_that_stops_answering_does_not_block_a_withdrawal(self):
+        derived = chain(self, self.old)
+        with patch("s2.transport.concluded", side_effect=Stop("Cortex · UNAVAILABLE")):
+            self.assertNotIn(mem.UNSEEN, self.withdraw()["warnings"])
+            refused_again(self, derived)
+            (other,) = self.notes("The pear is ripe.")
+            with over_limit():
+                done = must(mem.change([], other, 1, "wrong"))
+            self.assertIn(mem.UNSEEN, done["warnings"])
+
+
+if __name__ == "__main__":
+    unittest.main()
