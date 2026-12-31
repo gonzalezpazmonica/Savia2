@@ -71,7 +71,15 @@ A save killed before it answers may not have been written. These attacks were ma
 python3 -B -m unittest discover -s tests -v
 ```
 
-Without a compatible Node, the Cortex tests are skipped. The tests against the real catalogue need a clone in your home or in `$SAVIA2_CATALOG`.
+Without a compatible Node, the Cortex tests are skipped. The tests against the real catalogue need a clone in your home or in `$SAVIA2_CATALOG`. The test that opens a profile made by the code of `origin/main` needs that reference (`git fetch origin main`) and is skipped without it.
+
+The built-in Cortex has no fields, history or default memory. To run the tests of those, point `SAVIA2_TEST_CORTEX` at a copy of a Cortex that has them, with its dependencies installed:
+
+```bash
+SAVIA2_TEST_CORTEX=PATH python3 -B -m unittest discover -s tests
+```
+
+CI does it with the latest edition of Cortex for the modules that use the variable.
 
 To check trusted copies of the real components, with their dependencies installed:
 
