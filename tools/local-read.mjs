@@ -122,7 +122,15 @@ try {
     // give them, so its own modules are asked. An edition without claims concludes nothing.
     const concluded = async ids => {
       const claims = await load('claims').catch(() => null)
-      if (!claims || !claims.hasClaims(store.db)) return []
+      if (!claims) {
+        // Not finding the module is not the same as nothing concluded: the database may hold some.
+        if (store.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='claim_refs'").get() &&
+            store.db.prepare('SELECT 1 FROM claim_refs WHERE derived_from IS NOT NULL').get()) {
+          throw {code:'UNAVAILABLE'}
+        }
+        return []
+      }
+      if (!claims.hasClaims(store.db)) return []
       const history = await load('history').catch(() => null)
       const {namespace} = who.scope
       const below = claims.descendants(store.db, namespace, ids, Infinity)

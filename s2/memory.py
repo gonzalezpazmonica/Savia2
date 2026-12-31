@@ -427,6 +427,26 @@ def foresee(cfg, target, correcting):
     return {"earlier": count} if count else {}
 
 
+def cascade(brain):
+    """What to say of what was concluded from a note that goes: Cortex erases it too, and an
+    edition read through its server cannot tell which it was, to keep it from being said again.
+    """
+    try:
+        if brains.entry(brain or brains.table()["default"])["kind"] == "dome":
+            return ""
+        entry = components.ready("cortex")
+    except Stop:
+        entry = None
+    return UNTOLD if entry and entry["mcp"] else TOO
+
+
+TOO = ". What a program concluded from it is erased too"
+UNTOLD = TOO + (
+    ", and this edition of Cortex cannot tell what was concluded from it: those sentences could "
+    "be saved again"
+)
+
+
 def foreseen(cfg, target):
     """What the person was told of the old texts is still what would happen."""
     if target.get("history"):
