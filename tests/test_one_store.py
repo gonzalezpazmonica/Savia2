@@ -1093,7 +1093,7 @@ class Cascade(New):
             ct.concluded(cfg, ids[:1])
 
 
-class Told(New):
+class Saying(New):
     def setUp(self):
         super().setUp()
         setup.answer("memory", "own")
