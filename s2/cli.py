@@ -128,8 +128,10 @@ def attach(a):
     )
 
 
-def session(part):
-    return ct.server(ct.configuration()) if part == "memory" else open_catalog.server()
+def session(part, cwd=None):
+    if part == "memory":
+        return ct.server(ct.configuration())
+    return open_catalog.server(cwd=cwd)
 
 
 def tools(a):
@@ -155,7 +157,17 @@ def tools(a):
 def call(a):
     arguments = parse(stdin()) if not sys.stdin.isatty() else {}
     need(type(arguments) is dict, "Arguments are a JSON object on standard input.")
-    with session(a.part) as s:
+    need(
+        (a.part, a.tool) != ("catalog", "evolve"),
+        "Savia2 does not move the catalogue through here: see ./savia cap plan and cap choose.",
+    )
+    # With a project, the catalogue notes there what was read: only cap show --plan does that.
+    need(
+        a.part != "catalog" or "project" not in arguments,
+        "Savia2 names no project to the catalogue through here: see ./savia cap show ID --plan.",
+    )
+    # The catalogue starts in an empty folder: what is loaded there counts for no project.
+    with components.sandbox() as empty, session(a.part, empty) as s:
         row = next((t for t in s.tools() if t["name"] == a.tool), None)
         need(row, "This edition has no such tool. See ./savia tools " + a.part + ".")
         reads = (row.get("annotations") or {}).get("readOnlyHint") is True
@@ -360,6 +372,13 @@ def cortex(branch):
     )
 
 
+def guide(a):
+    out = catalog.show(a.id, a.start, a.length, a.arguments)
+    if a.plan:
+        open_catalog.follow(a.plan, a.id)
+    return out
+
+
 def capabilities(branch):
     c = sub(add(branch, "cap", "Find, load and manage Capabilities."))
     add(c, "list", "Local cards.", lambda a: catalog.browse())
@@ -381,14 +400,45 @@ def capabilities(branch):
     p.add_argument("where", nargs="?", default="")
     p = add(
         c,
-        "show",
-        "Load one guide.",
-        lambda a: catalog.show(a.id, a.start, a.length, a.arguments),
+        "plan",
+        "Candidates of the open catalogue for one to four jobs. Activates and chooses nothing.",
+        lambda a: open_catalog.plan(a.goal, a.job, a.done_when, catalog.registry()["retired"]),
     )
+    p.add_argument("goal", help="What the person wants, in one sentence")
+    p.add_argument(
+        "--job", action="append", default=[], help='"field: job", in English. Up to four'
+    )
+    p.add_argument("--done-when", default="", help="Observable finish line")
+    p = add(
+        c,
+        "choose",
+        "A candidate, or none, for one job of a plan. It asks for the person's yes first; its limits are in SECURITY.md.",
+        lambda a: open_catalog.choose(a.plan, a.job, a.method, catalog.registry()["retired"]),
+    )
+    p.add_argument("plan", help="As cap plan gave it")
+    p.add_argument("job", type=int, help="Its number in the plan, from 1")
+    p.add_argument("method", help="The identifier of a candidate, or none")
+    p = add(
+        c,
+        "check",
+        "The finish line of a plan and what the catalogue asks to see. It decides nothing.",
+        lambda a: open_catalog.check(a.plan),
+    )
+    p.add_argument("plan")
+    p = add(
+        c,
+        "outcome",
+        "Note how a plan went, in the word of the person. It asks for their yes; its limits are in SECURITY.md.",
+        lambda a: open_catalog.outcome(a.plan, a.result),
+    )
+    p.add_argument("plan")
+    p.add_argument("result", choices=list(open_catalog.RESULTS))
+    p = add(c, "show", "Load one guide.", guide)
     p.add_argument("id", help="Identifier, or a Savia command such as /sprint-status")
     p.add_argument("--arguments", default="", help="Text for a guide that takes arguments")
     p.add_argument("--start", type=int, default=0)
     p.add_argument("--length", type=int, default=12000)
+    p.add_argument("--plan", help="It was chosen there: tell the catalogue that it was read")
     add(
         c,
         "inspect",

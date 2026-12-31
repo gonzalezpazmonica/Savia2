@@ -86,9 +86,14 @@ def cortex(repo):
             need(told == [True, False], "it tells wrongly what was withdrawn")
             concluding(str(repo))
         need(not ct.invoke(cfg, "search", {"query": "kettle", "limit": 3})[0]["hits"], "search")
-        bundle = ct.invoke(cfg, "export", {})[0]
-        need(bundle.get("watermark") and len(bundle["records"]) == 3, "the export is incomplete")
-        copying(cfg, bundle)
+        corrected = correcting(cfg)
+        bundle = ct.invoke(cfg, "export", {"history": True})[0]
+        whole = len(bundle["records"]) == (5 if corrected else 4)
+        need(bundle.get("watermark") and whole, "the export is incomplete")
+        apart = copying(cfg, bundle)
+        for kept in (bundle, ct.invoke(apart, "export", {"history": True})[0]):
+            said = BEFORE.encode() in copies.dump(kept)
+            need(said, "a copy loses what a note said before it was corrected")
         found = not cfg["mcp"] and fields(str(repo))
         same = public(str(repo), cfg["mcp"], found)
         out = {"mcp": cfg["mcp"], "tools": tools(lambda: ct.server(cfg)), "fields": found}
@@ -339,6 +344,25 @@ def reading(cfg, ident):
         need(ident in [r["record_id"] for r in whole] and len(whole) == 2, "no reading in full")
 
 
+BEFORE = "The cup is blue."
+
+
+def correcting(cfg):
+    """Whether this edition can correct a note as Cortex does, which keeps what it said before.
+
+    Savia2 corrects otherwise, but its copies hold everything that the memory has.
+    """
+    old = ct.invoke(cfg, "batch", batch([BEFORE]))[0]["observe"][0]
+    new = batch(["The cup is white."])
+    new["observe"][0]["replaces"] = [{"record_id": old["record_id"], "expected_version": 1}]
+    try:
+        ct.invoke(cfg, "batch", new)
+    except Stop as e:
+        need("INVALID_INPUT" in str(e), f"a note cannot be corrected. {e}")
+        return False
+    return True
+
+
 def refusal(code, call, *args):
     """Whether the call fails with this code. Savia2 decides by it."""
     try:
@@ -378,6 +402,7 @@ def copying(cfg, bundle):
         else:
             respected = False
     need(respected, "the lock of a recovery is not respected")
+    return apart
 
 
 def batch(texts, retire=()):

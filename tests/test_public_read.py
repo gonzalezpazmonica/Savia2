@@ -14,12 +14,12 @@ from unittest.mock import patch
 
 from test_fields import EDITION, Projected
 from test_memory import needs_node
-from test_savia import Fresh, saved
+from test_savia import HANG, Fresh, saved
 
 from s2 import components, contracts, kept, recall, setup, start
 from s2 import memory as mem
 from s2 import transport as ct
-from s2.base import ROOT, Refused, Stop
+from s2.base import ROOT, Refused, Stop, encode
 
 PUBLIC = bool(EDITION) and (Path(EDITION) / "src/start.ts").is_file()
 needs_public = unittest.skipUnless(PUBLIC, "SAVIA2_TEST_CORTEX is not a Cortex with `cortex read`")
@@ -75,15 +75,21 @@ class ThroughMcp(unittest.TestCase):
                     self.ask(Server(ANSWERS, version), *CALLS[1])[0]["truncated"], False
                 )
 
-    def test_an_unknown_version_is_refused_and_says_so(self):
+    def test_an_unknown_version_is_judged_by_what_the_answer_holds(self):
         for op, args in (*CALLS, ("find", {"query": "fig", "limit": 1})):
-            for version in ("4", "x" * 500, 2):
-                with self.subTest(op=op, version=version), self.assertRaises(Stop) as caught:
-                    self.ask(Server(ANSWERS, version), op, args)
-                said = str(caught.exception)
-                self.assertIn(f"cortex_{op}", said)
-                self.assertIn("does not know", said)
-                self.assertLess(len(said), 300)
+            for version in ("4", "x" * 500, 2, None):
+                with self.subTest(op=op, version=version):
+                    self.assertTrue(self.ask(Server(ANSWERS, version), op, args)[0])
+                for wrong in (None, [], "fig"):
+                    broken = Server({**ANSWERS, f"cortex_{op}": wrong}, version)
+                    with self.subTest(op=op, version=version, data=wrong):
+                        with self.assertRaises(Stop) as caught:
+                            self.ask(broken, op, args)
+                        said = str(caught.exception)
+                        self.assertIn(f"cortex_{op}", said)
+                        self.assertIn("Incompatible", said)
+                        self.assertNotIn("fig is ripe", said)
+                        self.assertLess(len(said), 300)
 
     def test_the_warnings_reach_the_caller(self):
         warned = [{"code": "WITHDRAWN_BY_LEDGER", "count": 2}]
@@ -105,6 +111,44 @@ class ThroughMcp(unittest.TestCase):
         self.assertIn("older than its withdrawal ledger", said)
         self.assertIn("ledger is damaged", said)
         self.assertNotIn("fig", said)
+
+
+class ByItsNumber(unittest.TestCase):
+    """What `cortex read` and `cortex where` answer counts by what it holds."""
+
+    def read(self, answer):
+        with patch("s2.transport.run", return_value=(answer, [])):
+            return ct.read_steps({"kind": "own", "repo": "edition", "dir": "d"}, [{"op": "get"}])
+
+    def test_an_unknown_number_of_cortex_read_is_read(self):
+        for version in (1, 2, "next", None):
+            with self.subTest(version=version):
+                answer = {"schema_version": version, "steps": [{"op": "get"}]}
+                self.assertEqual(self.read(answer)[0], [{"op": "get"}])
+
+    def test_another_shape_is_refused_whatever_its_number(self):
+        for version in (1, "next"):
+            for steps in (None, "get", [], ["get"], [{"op": "list"}]):
+                with self.subTest(version=version, steps=steps):
+                    with self.assertRaisesRegex(
+                        Stop, "Incompatible Cortex answer to `cortex read`"
+                    ):
+                        self.read({"schema_version": version, "steps": steps})
+
+    def where(self, answer):
+        done = subprocess.CompletedProcess([], 0, encode(answer), b"")
+        with patch("s2.transport.subprocess.run", return_value=done), patch("s2.transport.node"):
+            return ct.where({"repo": "edition", "where": True})
+
+    def test_cortex_where_too(self):
+        parts = ("identity", "database", "ledger", "mirror", "key")
+        answer = {name: {"path": f"/nowhere/{name}", "exists": False} for name in parts}
+        answer.update(schema_version="next", exists=False, home="/nowhere")
+        self.assertIs(self.where(answer)["exists"], False)
+        for part in (*parts, "exists", "home"):
+            broken = {k: v for k, v in answer.items() if k != part}
+            with self.subTest(part), self.assertRaisesRegex(Stop, "`cortex where`"):
+                self.where(broken)
 
 
 class Refusing(Server):
@@ -306,7 +350,7 @@ class BuiltIn(Fresh):
 
     def test_the_help_names_the_option(self):
         done = subprocess.run(
-            [str(ROOT / "savia"), "memory", "read", "--help"], capture_output=True, timeout=30
+            [str(ROOT / "savia"), "memory", "read", "--help"], capture_output=True, timeout=HANG
         )
         self.assertEqual(done.returncode, 0)
         self.assertIn(b"--history", done.stdout)
@@ -440,7 +484,7 @@ class Public(Projected):
             capture_output=True,
             text=True,
             env=ct.environment(cfg),
-            timeout=30,
+            timeout=HANG,
         )
         self.assertEqual(done.returncode, 0, done.stderr[-400:])
         return done.stdout.strip()

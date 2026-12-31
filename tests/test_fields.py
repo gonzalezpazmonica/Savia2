@@ -8,9 +8,12 @@ import itertools
 import json
 import os
 import shutil
+import subprocess
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
+import test_savia
 from test_memory import needs_node
 from test_savia import Fresh, must, yes
 
@@ -133,12 +136,14 @@ class AsToday(Projected):
             self.assertEqual(len(out["notes"]), 1)
             self.assertNotIn("labels_in_text", out)
 
-    def test_every_known_version_of_the_export_is_genuine(self):
-        # 4 is the one of a Cortex that keeps history.
-        for version, good in ((1, False), (2, True), (3, True), (4, True), (5, False)):
+    def test_an_export_is_genuine_by_its_seal_and_not_by_its_number(self):
+        for version in (1, 2, 3, 4, 5, 99, "next"):
             data = {"schema_version": version, "watermark": "0:" + "0" * 64}
             data["sha256"] = sha(copies.dump(data))
-            self.assertEqual(bool(copies.genuine(data)), good, version)
+            with self.subTest(version=version):
+                self.assertTrue(copies.genuine(data))
+                self.assertFalse(copies.genuine({**data, "records": []}), "the seal is another")
+                self.assertFalse(copies.genuine({**data, "watermark": None}), "no mark")
 
 
 class Forms(Projected):
@@ -242,6 +247,49 @@ class Meanwhile(Projected):
 
 @needs_node
 class Rehearsal(Fresh):
+    BUNDLE = "const bundle = {schema_version: 2, namespace, records,"
+
+    def numbered(self, name, number, *changes):
+        """The built-in Cortex with another number in its export, and the changes asked."""
+        copy = self.root / name
+        shutil.copytree(ct.ENGINE, copy)
+        store = copy / "src/store.ts"
+        code = store.read_text()
+        renumbered = (
+            (self.BUNDLE, self.BUNDLE.replace("2", str(number))),
+            (
+                "const version = data.schema_version;",
+                f"const version = data.schema_version === {number} ? 2 : data.schema_version;",
+            ),
+            (
+                "{schema_version: 2, namespace, records, record_hashes, withdrawals:",
+                "{schema_version: data.schema_version as number, namespace, records, "
+                "record_hashes, withdrawals:",
+            ),
+        )
+        for old, new in (*changes, *renumbered):
+            self.assertEqual(code.count(old), 1, old)
+            code = code.replace(old, new)
+        store.write_text(code)
+        return copy
+
+    def test_an_edition_with_an_unknown_number_that_behaves_well_is_adopted(self):
+        self.assertIs(contracts.cortex(self.numbered("next", 99))["mcp"], False)
+
+    def test_an_edition_whose_export_does_not_hold_is_refused_whatever_its_number(self):
+        sealed = "const result = {...bundle, sha256: sha(bundle)};"
+        marked = ", watermark: this.currentWatermark(namespace)};"
+        broken = {
+            "the export is incomplete": (marked, "};"),
+            "the seal of the export is another": (sealed, sealed.replace("sha(bundle)", "sha(1)")),
+        }
+        for number in (2, 99):
+            for why, (old, new) in broken.items():
+                with self.subTest(number=number, why=why):
+                    repo = self.numbered(f"{number}-{len(why)}", number, (old, new))
+                    with self.assertRaisesRegex(Stop, why):
+                        contracts.cortex(repo)
+
     def test_the_built_in_cortex_has_no_fields(self):
         self.assertIs(contracts.cortex(ct.ENGINE)["fields"], False)
 
@@ -261,6 +309,89 @@ class Rehearsal(Fresh):
     @needs_fields
     def test_the_rehearsal_finds_them(self):
         self.assertIs(contracts.cortex(EDITION)["fields"], True)
+
+
+# Another program says that a note was drawn from another one: Cortex then withdraws both together.
+CONCLUDES = """
+const [src, scope, db, source, drawn] = process.argv.slice(1);
+const {Store} = await import(src + '/store.ts');
+const {loadIdentity} = await import(src + '/identity.ts');
+const store = new Store(db);
+const support = [{record_id: source}, {record_id: drawn, derived_from: source}];
+store.execute(loadIdentity(scope).scope, 'claim_add',
+  {statement: 'A claim', support, idempotency_key: drawn});
+store.close();
+"""
+
+
+def concluded(cfg, source, drawn):
+    src = str(Path(cfg["repo"]) / "src")
+    subprocess.run(
+        [*ct.node(), "--input-type=module", "-e", CONCLUDES, src, *ct.paths(cfg), source, drawn],
+        env=ct.environment(cfg),
+        capture_output=True,
+        check=True,
+        timeout=test_savia.HANG,
+    )
+
+
+@needs_node
+class Concluded(Projected):
+    """What a program concluded from a note leaves with it, and does not come back either."""
+
+    PHRASE = "The spare key is in the blue jar"
+    # More labels than the memory is asked about, as in typed_and_withdrawn().
+    TYPED_AS = "[project:garden][shared][fact][fact] " + PHRASE
+
+    def concluded(self):
+        with self.project("garden"):
+            source, drawn = self.outside(
+                {"text": "The jar is blue and holds a key"}, {"text": self.TYPED_AS}
+            )
+        concluded(ct.configuration(), source, drawn)
+        return source
+
+    def gone(self):
+        self.assertEqual(self.texts(), [])
+        self.stopped(self.PHRASE)
+        self.stopped(self.PHRASE.upper(), "lesson")
+
+    def test_it_does_not_come_back_after_its_source_is_withdrawn(self):
+        source = self.concluded()
+        with self.project("garden"):
+            self.withdraw(source)
+            self.gone()
+
+    def test_nor_after_its_source_is_corrected(self):
+        source = self.concluded()
+        with self.project("garden"):
+            must(mem.change([{"text": "The jar is red", "source": "t"}], source, 1, "New"))
+            self.assertEqual(self.texts(), ["[project:garden] The jar is red"])
+            self.stopped(self.PHRASE)
+
+    def test_nor_when_the_answer_of_the_withdrawal_was_lost(self):
+        source = self.concluded()
+        real = ct.invoke
+
+        def lost(cfg, op, args):
+            out = real(cfg, op, args)
+            if op == "batch":
+                raise Stop("Cortex · UNAVAILABLE")
+            return out
+
+        with self.project("garden"):
+            with patch("s2.transport.invoke", side_effect=lost):
+                self.assertTrue(yes(mem.change([], source, 1, "wrong"))["queued"])
+            mem.flush()
+            self.gone()
+
+    def test_the_profile_keeps_no_text_of_it(self):
+        source = self.concluded()
+        with self.project("garden"):
+            self.withdraw(source)
+        for path in (home() / "receipts").rglob("*.json"):
+            self.assertNotIn("blue jar", path.read_text().lower())
+            self.assertNotIn('"others"', path.read_text())
 
 
 @needs_node

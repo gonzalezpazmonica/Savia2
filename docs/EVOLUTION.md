@@ -19,9 +19,9 @@ On 26 December 2026 the catalogue merged semantic search and a typed graph. The 
 **Savia2 depends on what a component does, never on its version.** All the coupling is in [`s2/contracts.py`](../s2/contracts.py), written as a rehearsal with synthetic data:
 
 - **Catalogue**: it has active Capabilities, search finds, the map places, a method loads and every file can be pinned.
-- **Cortex**: it understands a database written by the edition in use, searches, reads and adds; what was withdrawn stays unreadable and the export is sealed.
+- **Cortex**: it understands a database written by the edition in use, searches, reads and adds; what was withdrawn stays unreadable, the export is sealed and a copy brings back what a note said before it was corrected.
 
-A component can change anything else.
+A component can change anything else. Two version numbers of Cortex were still compared until 0.7.1: when they changed, on 29 December 2026, a good edition was refused. Now only what it does counts, in the export, in the answers of its MCP server and in those of `cortex read` and `cortex where`.
 
 ```mermaid
 flowchart LR
@@ -69,7 +69,7 @@ The last row is the limit. Savia2 has to change only when a component stops doin
 
 - No daemon and no dependency to install. A session start takes about 0.2 seconds, with one process for memory.
 - Ranking, methods, storage, consolidation and hybrid search belong to the components. Savia2 keeps judgement, mandates and the thread between sessions.
-- Tools are listed only when needed, so 4,000 methods and any future tool add nothing to each request.
+- Tools are listed only when needed, so 11,000 methods and any future tool add nothing to each request.
 
 A change that does not serve one of those three belongs in a component. That is the test before adding a line here.
 

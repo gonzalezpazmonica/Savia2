@@ -11,6 +11,7 @@ import re
 import secrets
 import unicodedata
 from datetime import datetime, timezone
+from pathlib import Path
 from uuid import uuid4
 
 from . import brains, components, projects
@@ -323,6 +324,7 @@ def apply(entry):
                     tool = kept.card_of(old["text"], old.get("project"))
                 if old["text"] and cfg["kind"] != "dome":
                     prev["phrases"] = phrases(cfg, target, old["text"], observations)
+                    prev["others"] = others(cfg, target, observations)
                 if tool:
                     prev["tool"] = {**tool, "since": old["observed_at"]}
             elif entry.get("attempted") and not again:
@@ -357,6 +359,53 @@ def apply(entry):
     }
 
 
+# Cortex also withdraws what a program concluded from a note, and does not say which notes those
+# were: they are found by looking at every note before and after.
+UNSEEN = (
+    "This memory is too large to read whole: Savia2 could not note what else Cortex withdrew with "
+    "it, so a conclusion drawn from it could be saved again under other labels."
+)
+
+
+def every_text(cfg):
+    """Every text the memory holds, history included, by note. Read here and written nowhere. None
+    when it is over the limit of one reading.
+    """
+    cmd = [str(Path(cfg["repo"]) / "src/cli.ts"), "export", *ct.paths(cfg)]
+    try:
+        out, _ = ct.run(cfg, cmd, {"history": True} if cfg.get("history") else {})
+    except Stop as e:
+        if "LIMIT_EXCEEDED" not in str(e):
+            raise
+        return None
+    return {r["id"]: r["text"] for r in out["records"] if r["text"] is not None}
+
+
+def others(cfg, target, observations):
+    """The phrase of every other note, as a digest, to know afterwards which left with these."""
+    found = every_text(cfg)
+    if found is None:
+        return None
+    ours = {ident for ident, _ in targets(target)}
+    left = {"", *(phrase(item["text"]) for item in observations)}
+    said = {i: phrase(t) for i, t in found.items() if i not in ours}
+    return {i: seal(cfg, s) for i, s in said.items() if s not in left}
+
+
+def note_cascade(cfg, prev):
+    """Note the phrases of the notes that are no longer there, and forget the rest."""
+    if "others" not in prev:
+        return []
+    before, found = prev["others"], None
+    if before is not None:
+        found = every_text(cfg)
+    if found is not None:
+        for ident in before.keys() - found.keys():
+            save(phrase_file(cfg, before[ident]), {"date": prev["date"]})
+    del prev["others"]
+    return [] if found is not None else [UNSEEN]
+
+
 def send(cfg, path, prev, body, withdrawn):
     """Ask the memory and write down its receipt. From the moment the note of a tool is withdrawn
     until what waits to say it again is set aside, `stopping` says when: cut, asking again ends it.
@@ -366,6 +415,7 @@ def send(cfg, path, prev, body, withdrawn):
     if withdrawn:
         # An earlier try withdrew it, whatever becomes of this one.
         note_phrases(cfg, prev, gone)
+        note_cascade(cfg, prev)
     try:
         if any(held(cfg, item) for item in body["observe"]):
             ct.fail("WITHDRAWN_BEFORE")
@@ -387,6 +437,7 @@ def send(cfg, path, prev, body, withdrawn):
         raise
     # Before the receipt: cut between the two, asking again comes back here.
     note_phrases(cfg, prev, gone)
+    w = [*w, *note_cascade(cfg, prev)]
     prev.update(receipt=result, warnings=w, state="applied_unverified")
     prev.pop("warning", None)
     if prev.get("tool"):

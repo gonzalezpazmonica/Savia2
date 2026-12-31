@@ -44,13 +44,6 @@ FINAL = set(
 READS = ("get", "search", "find", "recall")
 # What only a Cortex with `cortex read` or with its tool gives. `history` is never read unasked.
 MORE = ("start", "history")
-# The versions of the answer of each MCP tool that Savia2 reads.
-KNOWN = {
-    "get": ("1", "2", "3"),
-    "search": ("1", "2", "3"),
-    "find": ("1", "2", "3"),
-    "history": ("2",),
-}
 # The limits of one request of `cortex read`, and the largest `start` it gives.
 MOST_STEPS, MOST_ROWS, MOST_IDS, PAGE, START_BYTES = 32, 2000, 500, 500, 4 * 1024 * 1024
 # A database smaller than this cannot be near the limit of a backup: 80 % of 4096 records or of
@@ -130,10 +123,16 @@ def where(using=None, seconds=18):
     if proc.returncode:
         fail(*said(proc.stderr)[:2])
     found = parse(proc.stdout)
-    need(found.get("schema_version") == 1, "Incompatible Cortex answer.")
     parts = ("identity", "database", "ledger", "mirror", "key")
+    wrong = "Incompatible Cortex answer to `cortex where`."
+    need(
+        type(found) is dict
+        and {"exists", "home"} <= set(found)
+        and all(type(found.get(k)) is dict and {"path", "exists"} <= set(found[k]) for k in parts),
+        wrong,
+    )
     files = {k: Path(found[k]["path"]) for k in parts}
-    need(all(p.is_absolute() for p in files.values()), "Incompatible Cortex answer.")
+    need(all(p.is_absolute() for p in files.values()), wrong)
     there = found["exists"] is True
     return {
         "exists": there,
@@ -638,10 +637,11 @@ def read_steps(cfg, steps):
     """One request of `cortex read`: the answer of each step, all from one snapshot."""
     cmd = [str(Path(cfg["repo"]) / "src/cli.ts"), "read", *paths(cfg)]
     out, warnings = run(cfg, cmd, {"schema_version": 1, "steps": steps})
+    given = out.get("steps") if type(out) is dict else None
     need(
-        out.get("schema_version") == 1
-        and [s.get("op") for s in out["steps"]] == [s["op"] for s in steps],
-        "Incompatible Cortex answer.",
+        type(given) is list
+        and [s.get("op") if type(s) is dict else None for s in given] == [s["op"] for s in steps],
+        "Incompatible Cortex answer to `cortex read`.",
     )
     told = [safe_code(w.get("warning")) for w in out.get("warnings", [])]
     return out["steps"], list(dict.fromkeys([*warnings, *told]))
@@ -868,16 +868,11 @@ def asked(session, cfg, tool, arguments):
     ok, value = session.call("cortex_" + tool, arguments)
     if not ok:
         fail(*reported(value), cfg)
-    version = value.get("schema_version")
-    if version not in KNOWN[tool]:
-        # What a server says is not repeated unless it is a short number.
-        shown = version if isinstance(version, str) and re.fullmatch(r"\d{1,4}", version) else "?"
-        raise Stop(
-            f"This Cortex answers cortex_{tool} with version {shown}, which Savia2 does not know "
-            f"(it reads {', '.join(KNOWN[tool])}). Nothing was read: update Savia2."
-        )
     warned = value.get("warnings", [])
-    need(value.get("status") == "ok" and type(warned) is list, "Incompatible Cortex answer.")
+    need(
+        value.get("status") == "ok" and type(value.get("data")) is dict and type(warned) is list,
+        f"Incompatible Cortex answer to cortex_{tool}.",
+    )
     codes = [safe_code(w.get("code") if isinstance(w, dict) else w) for w in warned]
     return value["data"], codes
 
