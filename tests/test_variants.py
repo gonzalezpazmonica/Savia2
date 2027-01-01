@@ -112,6 +112,24 @@ class Chosen(Base):
         self.assertEqual(out["way"], "review")
         self.assertIn("source note", out["why"])
 
+    def test_c4_a_withdrawn_note_takes_the_whole_chain_with_it(self):
+        first = self.lesson_note("North pads parts.")
+        middle = self.approved(from_note=first)
+        other = {"origin": "south", "format": "v1"}
+        last = self.approved(scope=other, from_note=middle)
+        task = self.task(because="x", variant=last, scope=other)
+        j.delegate(task)
+        j.deliver(task, self.dest)
+        digest = j.load(task)["delivery"]["sha256"]
+        must(j.review(task, digest, "s2-reviewer", ["c1=L1 ok", "c2=L1 ok"])["learned"])
+        self.assertEqual(self.choice(other)["variant"], last)
+        self.withdraw(first)
+        out = self.choice(other)
+        self.assertEqual(out["way"], "review")
+        self.assertIn(f"{last} a note it rests on was withdrawn", out["why"])
+        self.assertRaisesRegex(Stop, "rests on", self.task, because="x", variant=last, scope=other)
+        self.assertIn("lost its source", json.dumps(mem.experience("meeting-agreements")))
+
     def test_c4_nothing_kept_here_revives_a_withdrawn_one(self):
         ident = self.approved()
         self.assertEqual(self.choice()["variant"], ident)
