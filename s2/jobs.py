@@ -30,6 +30,10 @@ PACKET = 6144
 # Said when a bound criterion no longer stands. It asks, and repeats nothing of the old one.
 ASK = "Ask the person: what matters to you now for this choice?"
 CHANGED = "A criterion this task rests on has changed. " + ASK
+UNBOUND = (
+    "Not fully bound: a mandate carries three references at most. Correcting or withdrawing a "
+    "criterion left unbound does not stop this task."
+)
 FACTS = "The facts stay readable. To compare them alone, create a new task with --decided-by none."
 # All that is shown of such a task. Any free text of it may derive from the old criterion.
 IN_SIGHT = ("id", "project", "state", "until", "inputs", "sources", "bound")
@@ -111,6 +115,14 @@ def rests_on(job):
     return job["sources"] + job.get("bound", [])
 
 
+def unbound(job):
+    """What the views of a task say about the criteria it could not carry: identifiers only."""
+    ids = [u["id"] for u in job.get("unbound", [])]
+    if not ids:
+        return {}
+    return {"unbound": {"count": len(ids), "ids": ids}, "bound_in_full": False, "note": UNBOUND}
+
+
 def standing(job):
     """Each bound criterion is still as it was. A task without them has nothing to check."""
     bound = job.get("bound")
@@ -190,7 +202,9 @@ def create(
         chosen, view = basis.decide(decided_by, refs)
         if view:
             return view
+        chosen, left = basis.split(chosen, refs)
         bound = memory.revalidated([c["id"] for c in chosen], CHANGED) if chosen else []
+        scope = memory.space(ct.configuration()) if left else None
         job = {
             "id": "t-" + uuid4().hex[:16],
             "project": projects.active(),
@@ -217,27 +231,23 @@ def create(
             "attempts": 0,
             "events": [],
         }
-        if not bound:
-            return record(job, "ready")
-        # It grants nothing: it is only one more thing that can stop the task.
-        job["bound"] = [{**b, "applies_to": c["applies_to"]} for b, c in zip(bound, chosen)]
+        # Neither grants anything: a bound note is only one more thing that can stop the task.
+        if bound:
+            job["bound"] = [{**b, "applies_to": c["applies_to"]} for b, c in zip(bound, chosen)]
+        if left:
+            job["unbound"] = [{"id": c["id"], "scope": scope} for c in left]
         out = record(job, "ready")
-        out["bound"] = [{k: b[k] for k in ("id", "version", "applies_to")} for b in job["bound"]]
-        if carried(job)[-1].startswith("set-"):
-            out["note"] = (
-                "More than three references and criteria: the bound ones are held as one set, "
-                "revalidated note by note. Direct references stay at three."
-            )
-        return out
+        if bound:
+            out["bound"] = [
+                {k: b[k] for k in ("id", "version", "applies_to")} for b in job["bound"]
+            ]
+        return {**out, **unbound(job)}
 
 
 def carried(job):
-    """The references of the package. Over three, the bound ones travel as one set."""
+    """The references of the package: notes the memory resolves, three at most."""
     direct = [r["id"] for r in job["sources"]]
-    bound = [b["id"] for b in job.get("bound", []) if b["id"] not in direct]
-    if bound and len(direct + bound) > 3:
-        bound = ["set-" + sha(encode(job["bound"]))[:12]]
-    return direct + bound
+    return direct + [b["id"] for b in job.get("bound", []) if b["id"] not in direct]
 
 
 def packet_for(job):
@@ -413,7 +423,9 @@ def show(ident):
             "blocked": str(exc) if isinstance(exc, Stop) else "Revalidation unavailable.",
             "ask": ASK,
             "facts": FACTS,
+            **unbound(job),
         }
+    job = {**job, **unbound(job)}
     if job["state"] == "cancelled":
         return {**job, "valid": False}
     try:

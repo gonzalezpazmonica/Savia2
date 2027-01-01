@@ -8,7 +8,7 @@ Being bound gives a note no authority; the task only stops when it changes.
 
 from datetime import datetime, timedelta
 
-from . import brains, projects
+from . import brains, memory, projects
 from . import transport as ct
 from .base import Damaged, Stop, encode, home, lock, need, read, save, sha, utc
 from .recall import bare, note_class, owner
@@ -98,7 +98,8 @@ def decide(given, sources):
     """The criteria to bind and, if the person has to say first, what to show instead of a task.
 
     `given` holds references from that view, or "none". `sources` are the direct references: a
-    criterion among them is bound, read before or not.
+    criterion among them is bound, read before or not. The criteria come back in the order in
+    which they take the room of a mandate: those among the sources, then as `given`.
     """
     none = list(given) == ["none"]
     need(none or "none" not in given, "Give --decided-by none alone.")
@@ -112,17 +113,41 @@ def decide(given, sources):
     )
     unsaid = gone or any(c["id"] not in sources for c in found)
     if not given and unsaid:
-        return None, preview(found, gone)
-    return direct + [c for c in found if c["ref"] in given and c["id"] not in sources], None
+        return None, preview(found, gone, sources)
+    by_ref = {c["ref"]: c for c in found}
+    named = [by_ref[r] for r in dict.fromkeys(given) if r != "none"]
+    return direct + [c for c in named if c["id"] not in sources], None
 
 
-def preview(found, gone):
+def split(chosen, sources):
+    """The criteria a mandate can carry and those it cannot, in the order of `decide`.
+
+    A source already has its place among the references, so a criterion given as one is always in.
+    """
+    extra = [c for c in chosen if c["id"] not in sources]
+    left = extra[memory.REFERENCES - len(sources) :]
+    return [c for c in chosen if c not in left], left
+
+
+def preview(found, gone, sources):
     out = {
         "created": False,
         "would_bind": [{k: v for k, v in c.items() if k != "id"} for c in found],
         "next": "Show these to the person. Create again with --decided-by REF for each one that "
         "decided the choice, or --decided-by none if none did. Facts are never bound.",
     }
+    left = split(found, sources)[1]
+    if left:
+        out["left_unbound"] = {
+            "count": len(left),
+            "refs": [c["ref"] for c in left],
+            "ids": [c["id"] for c in left],
+        }
+        out["next"] += (
+            f" A mandate carries {memory.REFERENCES} references at most, --source included: the "
+            f"first {memory.REFERENCES - len(sources)} you name are bound, in your order, and the "
+            "rest stay unbound. left_unbound is what stays out if all decided, named as listed."
+        )
     if gone:
         out["changed_since_read"] = gone
         out["next"] = "A criterion read before has changed: read the memory again. " + out["next"]

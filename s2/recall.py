@@ -541,8 +541,10 @@ def lost_sources(rows):
         try:
             # Where no program checks the yes, the source also says who stated it.
             job = jobs.load(source.removeprefix("savia2:").removesuffix(consent.SUFFIX))
-            if jobs.rests_on(job):
-                used.setdefault(job["memory"], {})[source] = jobs.rests_on(job)
+            # A criterion left unbound does not stop the task, and its lesson may still quote it.
+            notes = jobs.rests_on(job) + job.get("unbound", [])
+            if notes:
+                used.setdefault(job["memory"], {})[source] = notes
         except unreadable:
             # A task of another profile: nothing is known.
             continue

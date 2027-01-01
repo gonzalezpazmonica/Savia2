@@ -29,7 +29,17 @@ Give `--decided-by` once for each one that decided the choice, or `--decided-by 
 
 When a bound criterion is corrected or withdrawn, the task can no longer be assigned, delivered or reviewed. `task show` then gives only its state, its files and its references, without goal, criteria or proofs, and asks what matters to the person now. The facts stay readable, and a new task with `--decided-by none` compares them alone.
 
-Three is still the limit of `--source`. When direct references and bound criteria add up to more than three, the bound ones are held as one set: the package carries one reference to it, and each note in it is revalidated. A review lesson proposed by such a task is not quoted once one of its notes is withdrawn.
+### Three references at most
+
+A mandate carries three references at most, `--source` and bound criteria together. Savia2 fills them in this order: first what you gave with `--source`, then the criteria in the order of your `--decided-by`. Name first the ones that weigh most.
+
+If more criteria decided the choice, the rest stay unbound and the task is not fully bound:
+
+- Before creating anything, `left_unbound` counts and names those that would stay out if all of them decided, named as listed.
+- The answer of `task create` and `task show` give `bound_in_full: false` and, under `unbound`, how many there are and their identifiers.
+- Correcting or withdrawing one of them does not stop the task: it can still be assigned, delivered and reviewed, and it may still say what that criterion said. Check it yourself. A review lesson proposed by the task is not quoted once one of them is withdrawn.
+
+Holding more of them through one reference would need Cortex to resolve a set of notes. Its contract cannot today.
 
 What this does not cover:
 
