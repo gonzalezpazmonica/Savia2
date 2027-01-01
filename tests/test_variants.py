@@ -373,6 +373,19 @@ class Chosen(Base):
         self.assertIn("withdrawal approved", str(stop.exception))
         self.assertNotIn("zebrascope", str(stop.exception))
 
+    def test_c3_a_damaged_local_file_is_not_blamed_on_the_memory(self):
+        self.approved()
+        self.run_it()
+        for file in (variants.SEEN, variants.REFUSED):
+            path = home() / file
+            before = path.read_bytes() if path.exists() else None
+            path.write_bytes(b"{not json")
+            path.chmod(0o600)
+            why = self.choice()["why"]
+            self.assertIn(f"{file} of your profile is damaged", why, file)
+            self.assertNotIn("memory did not answer", why, file)
+            path.write_bytes(before) if before else path.unlink()
+
     def test_public_commands(self):
         ident = self.approved()
         args = ["--scope", "origin=north", "--scope", "format=v1"]
