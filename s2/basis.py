@@ -15,9 +15,9 @@ from .recall import bare, note_class, owner
 
 FILE = "consulted.json"
 CRITERIA = ("preference", "decision")
-# How long a reading counts, and how many criteria are remembered.
+# How long a reading counts. Nothing read within it is left out: a criterion dropped in silence would
+# not stop the task when it changes.
 HOURS = 24
-MOST = 20
 
 
 def noted(notes):
@@ -30,35 +30,53 @@ def noted(notes):
     with lock():
         file = home() / FILE
         try:
-            rows = read(file) or []
+            rows = record()
         except Damaged:
             file.rename(file.with_suffix(".damaged"))
             rows = []
-        again = [(r["id"], r["memory"], r["project"]) for r in new]
+        again = {(r["id"], r["memory"], r["project"]) for r in new}
         rows = [r for r in rows if (r["id"], r["memory"], r["project"]) not in again]
-        save(file, (rows + new)[-10 * MOST :])
+        save(file, [r for r in rows if recent(r)] + new)
+
+
+def record():
+    """The rows of what was read. Anything else in that file means it is damaged."""
+    rows = read(home() / FILE, default=[])
+    try:
+        for row in rows:
+            need(type(row["id"]) is str and type(row["memory"]) is str, "Unexpected content.")
+            need(row["project"] is None or type(row["project"]) is str, "Unexpected content.")
+            need(datetime.fromisoformat(row["at"]).tzinfo, "Unexpected content.")
+        need(type(rows) is list, "Unexpected content.")
+    except (KeyError, TypeError, ValueError, Stop):
+        raise Damaged("The record of what was read is damaged.") from None
+    return rows
+
+
+def recent(row):
+    since = datetime.fromisoformat(utc()) - timedelta(hours=HOURS)
+    return datetime.fromisoformat(row["at"]) >= since
 
 
 def candidates():
     """The criteria read lately that still stand, and how many of them do not."""
     try:
-        rows = read(home() / FILE) or []
+        rows = record()
     except Damaged:
         raise Stop(
             "The record of what was read is damaged. Read the memory again, or give "
             "--decided-by none."
         ) from None
-    since = datetime.fromisoformat(utc()) - timedelta(hours=HOURS)
     here = (brains.current(), projects.active())
-    ids = [
-        r["id"]
-        for r in rows
-        if (r["memory"], r["project"]) == here and datetime.fromisoformat(r["at"]) >= since
-    ][-MOST:]
+    return criteria([r["id"] for r in rows if (r["memory"], r["project"]) == here and recent(r)])
+
+
+def criteria(ids):
+    """Which of these notes are criteria that still stand, and how many of them are gone."""
     if not ids:
         return [], 0
     found, gone = [], 0
-    for row in ct.records(ct.configuration(), ids)[0]:
+    for row in ct.by_parts(ct.configuration(), list(ids))[0]:
         if row["text"] is None:
             gone += 1
         elif note_class(row) in CRITERIA:
@@ -79,22 +97,23 @@ def candidates():
 def decide(given, sources):
     """The criteria to bind and, if the person has to say first, what to show instead of a task.
 
-    `given` holds references from that view, or "none". `sources` are the direct references.
+    `given` holds references from that view, or "none". `sources` are the direct references: a
+    criterion among them is bound, read before or not.
     """
     none = list(given) == ["none"]
     need(none or "none" not in given, "Give --decided-by none alone.")
-    if none and not sources:
-        return [], None
+    direct = criteria(sources)[0]
+    if none:
+        return direct, None
     found, gone = candidates()
-    refs = {c["ref"] for c in found}
     need(
-        none or set(given) <= refs,
+        set(given) <= {c["ref"] for c in found},
         "That reference is not among what was read. Create without --decided-by to see the list.",
     )
     unsaid = gone or any(c["id"] not in sources for c in found)
     if not given and unsaid:
         return None, preview(found, gone)
-    return [c for c in found if c["ref"] in given or c["id"] in sources], None
+    return direct + [c for c in found if c["ref"] in given and c["id"] not in sources], None
 
 
 def preview(found, gone):

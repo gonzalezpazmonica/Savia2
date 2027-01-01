@@ -79,7 +79,7 @@ def revalidated(ids, gone):
     """
     cfg = ct.configuration()
     refs = []
-    rows, w = ct.records(cfg, [rid(i) for i in ids])
+    rows, w = ct.by_parts(cfg, [rid(i) for i in ids])
     for ident, row in zip(ids, rows):
         need(row["text"] is not None and not w, gone)
         refs.append(

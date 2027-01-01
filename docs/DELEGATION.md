@@ -16,7 +16,7 @@ A mandate here allows a draft or a proposed patch. It gives no permission to app
 
 ## The criteria that decided the choice
 
-Reading a note and creating a mandate are two commands. Savia2 joins them. `how`, `memory recall` and `memory read` note which preferences and decisions they showed: their identifiers, never their text, and for 24 hours. The next `task create` of that project and memory shows them and creates nothing yet (`created: false`, exit code 3):
+Reading a note and creating a mandate are two commands. Savia2 joins them. `how`, `memory recall` and `memory read` note which preferences and decisions they showed: their identifiers, never their text. A reading counts for 24 hours and its row is removed at the first reading after that. `how` shows three notes at most, criteria first: only those count as read. The next `task create` of that project and memory shows them and creates nothing yet (`created: false`, exit code 3):
 
 ```bash
 ./savia memory recall 'lamp'
@@ -25,11 +25,11 @@ Reading a note and creating a mandate are two commands. Savia2 joins them. `how`
 ./savia task create meeting-agreements 'Choose a lamp' --criterion 'One offer' --decided-by r1a2b3c4
 ```
 
-Give `--decided-by` once for each one that decided the choice, or `--decided-by none` if none did. Only those are bound, with identifier, version and scope. Facts are never bound. A consulted note already given with `--source` is bound too. Being bound grants nothing: it does not widen the effect of the mandate.
+Give `--decided-by` once for each one that decided the choice, or `--decided-by none` if none did. Only those are bound, with identifier, version and scope. Facts are never bound. A preference or decision given with `--source` is bound too, read before or not. Being bound grants nothing: it does not widen the effect of the mandate.
 
 When a bound criterion is corrected or withdrawn, the task can no longer be assigned, delivered or reviewed. `task show` then gives only its state, its files and its references, without goal, criteria or proofs, and asks what matters to the person now. The facts stay readable, and a new task with `--decided-by none` compares them alone.
 
-Three is still the limit of `--source`. More than three bound criteria are held as one set: the package carries one reference to it, and each note in it is revalidated.
+Three is still the limit of `--source`. When direct references and bound criteria add up to more than three, the bound ones are held as one set: the package carries one reference to it, and each note in it is revalidated. A review lesson proposed by such a task is not quoted once one of its notes is withdrawn.
 
 What this does not cover:
 

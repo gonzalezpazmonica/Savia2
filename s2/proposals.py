@@ -385,6 +385,16 @@ def waiting():
     return [{k: r[k] for k in keys} for r in stored()[0]]
 
 
+def withhold(rows):
+    """A review lesson whose task used a withdrawn note is not quoted, nor offered for a yes."""
+    told = [{"source_ref": r["source"], "text": r["text"]} for r in rows if "text" in r]
+    lost = recall.lost_sources(told)
+    for row in rows:
+        if row.get("source") in lost:
+            row.pop("digest", None)
+            row.update(text=recall.LOST, blocked=recall.LOST + " Reject it.")
+
+
 def pending():
     """What waits for the person, since when, with its exact text and its digest."""
     gather()
@@ -406,6 +416,7 @@ def pending():
                 down.add(rec["memory"])
                 why = memory.reason_of(e)
         rows.append({**shown(rec, texts), **({"blocked": why} if why else {})})
+    withhold(rows)
     out = {"proposals": rows}
     if rows:
         out["next"] = guide(recs)

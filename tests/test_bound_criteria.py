@@ -317,7 +317,9 @@ class Case:
 
     def test_a_saved_lesson_is_not_quoted_after_withdrawal(self):
         yes(self.reviewed())
-        self.assertIn("sin internet", encode(mem.recall("meeting-agreements passed review")).decode())
+        self.assertIn(
+            "sin internet", encode(mem.recall("meeting-agreements passed review")).decode()
+        )
         self.withdraw(self.preference)
         out = self.cli("memory", "recall", "meeting-agreements passed review")
         self.assertNotIn("sin internet", encode(out).decode())
