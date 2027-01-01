@@ -849,6 +849,10 @@ class TaskContext(unittest.TestCase):
             "nothing asked": claim("c1", support_groups=0, threshold=0),
             "origin without notes": claim("c1", support=[one, {"group": "b", "sources": []}]),
             "only unstated origins": claim("c1", support=[{"group": None, "sources": source}]),
+            # Two stated, of which Cortex counts one.
+            "fewer counted than asked": claim(
+                "c1", support=[one, {**one, "group": "b"}], support_groups=1, threshold=2
+            ),
             "fewer origins than counted": claim("c1", support_groups=2, threshold=2),
         }
         for name, item in broken.items():
@@ -903,7 +907,9 @@ class TaskContext(unittest.TestCase):
         self.assertIn(f"first 1024 of {len(words.strip())} bytes", out["intent_cut"])
         self.assertEqual(len(self.requests[0]["intent"].encode()), 1023)
         # In bytes, not in characters, and never half of one.
-        self.assertIn("first 1024 of 1200 bytes", self.given(full_packet(), "ñ" * 600)["intent_cut"])
+        self.assertIn(
+            "first 1024 of 1200 bytes", self.given(full_packet(), "ñ" * 600)["intent_cut"]
+        )
         self.assertNotIn("intent_cut", self.given(full_packet(), "a" * 1024))
 
     def test_what_waits_is_given_as_its_first_line_which_may_be_cut(self):
