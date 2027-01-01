@@ -824,6 +824,78 @@ class TaskContext(unittest.TestCase):
         self.assertEqual([(n["id"], n["more"]) for n in out["notes"]], [("n1", True)])
         self.assertNotIn("omitted", out)
 
+    def test_omitted_is_what_is_really_not_shown(self):
+        # Notes that are both in the packet and found by the words, one only found, and a claim.
+        texts = {f"n{i}": f"{i}" * 294 for i in range(6)}
+        data = packet(
+            claims=[claim("c1", objections=["o1"])],
+            objections=[element("o1", "July.", disputes=["c1"])],
+            notes=[element(k, v) for k, v in texts.items()],
+        )
+        self.found = [row(k, text=v, project="kitchen") for k, v in texts.items()]
+        self.found.append(row("s1", text="S" * 294))
+        every = {"c1", "o1", "s1", *texts}
+        for limit in (1, 5):
+            for budget in (0, 100, 300, 700, 1600, 2500, 9000):
+                with self.subTest(limit=limit, budget=budget):
+                    out = self.given(data, limit=limit, budget=budget)
+                    shown = [x for k in ("claims", "notes", "objections") for x in out.get(k, [])]
+                    left = len(every - {x["id"] for x in shown})
+                    said = out.get("omitted", {"elements": 0, "by_budget": 0})
+                    self.assertEqual((said["elements"], said["by_budget"]), (left, left))
+
+    def test_what_cortex_left_out_is_a_bound_when_the_words_bring_notes(self):
+        # Cortex does not name what it left out: the words may show it, or count it again.
+        data = packet(notes=[element("n1", "C" * 90)])
+        data["coverage"]["left_out"] = 3
+        self.found = [row("s1", text="S" * 90), row("s2", text="T" * 90)]
+        out = self.given(data, budget=0)
+        self.assertEqual(out["omitted"], {"elements": "at most 6", "by_cortex": 3, "by_budget": 3})
+        out = self.given(data)
+        self.assertEqual(out["omitted"], {"elements": "at most 3", "by_cortex": 3, "by_budget": 0})
+
+    def test_what_the_start_shows_is_not_counted_as_omitted(self):
+        rows = {k: [] for k in recall.CLASSES}
+        rows["fact"] = [row("n1", text="E" * 500)]
+        started = (rows, {"n1"}, set(), None, False, [], 0)
+        data = packet(notes=[element("n1", "E" * 500)])
+        with patch("s2.recall.known_notes", lambda *_: started):
+            out = self.given(data, budget=100)
+            self.assertEqual([(n["id"], n["found_by"]) for n in out["notes"]], [("n1", "start")])
+            self.assertNotIn("omitted", out)
+            data["coverage"]["left_out"] = 2
+            out = self.given(data, budget=100)
+        self.assertEqual(out["omitted"], {"elements": "at most 2", "by_cortex": 2, "by_budget": 0})
+
+    def test_did_not_fit_is_not_said_when_nothing_is_missing(self):
+        notes = [element(f"n{i}", f"Fig {i}.") for i in range(3)]
+        self.found = [row("n2", text="Fig 2.", project="kitchen")]
+        out = self.given(packet(notes=notes), limit=1)
+        self.assertEqual([n["id"] for n in out["notes"]], ["n0", "n1", "n2"])
+        self.assertNotIn("omitted", out)
+        self.assertEqual(out["context"], {"state": "sufficient", "reasons": []})
+
+    def test_did_not_fit_stays_when_it_is_still_true(self):
+        # A note that comes back cut did not fit: its rest may hold a condition or a negation.
+        self.found = [row("n1", text="E" * 2000, project="kitchen")]
+        out = self.given(packet(notes=[element("n1", "E" * 2000)]))
+        self.assertTrue(out["notes"][0]["more"])
+        self.assertEqual(out["context"]["reasons"], ["did_not_fit"])
+        # What Cortex says of its own packet is not taken back.
+        self.found = [row("n2", project="kitchen")]
+        data = packet(notes=[element("n2")], state="insufficient", reasons=["did_not_fit"])
+        self.assertEqual(self.given(data)["context"]["reasons"], ["did_not_fit"])
+
+    def test_the_words_do_not_push_a_dispute_out(self):
+        against = [element(f"o{i}", f"{i}" * 550, disputes=["c1"]) for i in (1, 2)]
+        data = packet(claims=[claim("c1", objections=["o1", "o2"])], objections=against)
+        self.found = [row(f"s{i}", text=f"shared {i} " * 40) for i in range(4)]
+        out = self.given(data)
+        self.assertEqual([c["id"] for c in out["claims"]], ["c1"])
+        self.assertEqual([o["id"] for o in out["objections"]], ["o1", "o2"])
+        shown = [o["text"] for o in out["objections"]] + [n["text"] for n in out["notes"]]
+        self.assertLessEqual(len(out["claims"][0]["claim"]) + sum(map(len, shown)), 1600)
+
     def test_an_error_of_the_second_reading_is_an_error(self):
         for code in ("UNAUTHORIZED", "INVALID_INPUT", "Incompatible Cortex answer"):
             with self.subTest(code=code):
@@ -903,6 +975,36 @@ class TaskContext(unittest.TestCase):
         self.assertEqual(out["known"], [{"id": f"a{i}", "text": f"Fig {i}."} for i in range(3)])
         self.assertNotIn("unsettled", out)
         self.assertEqual(out["next"], "Use the first that fits.")
+
+    def test_how_says_that_the_memory_could_not_be_read(self):
+        for code in ("UNAUTHORIZED", "IDENTITY_EXPIRED"):
+            with self.subTest(code=code):
+                self.found = Stop(code)
+                out = self.how(self.trial())
+                self.assertIn(code, out["unread"]["memory"])
+                self.assertIn("could not be read", out["next"])
+                self.assertTrue(out["tools"])
+        self.found = []
+        self.assertNotIn("unread", self.how(self.trial()))
+
+    def test_how_says_what_else_could_not_be_read(self):
+        def refuse(*_):
+            raise Stop("BROKEN")
+
+        with (
+            patch("s2.ways.own", lambda *_: []),
+            patch("s2.ways.programs", lambda _: []),
+            patch("s2.kept.offered", lambda: {}),
+            patch("s2.kept.elsewhere", refuse),
+            patch("s2.catalog.search", refuse),
+        ):
+            out = ways.how("when are figs picked")
+        self.assertEqual(out["unread"], {"tools": "BROKEN", "catalogue": "BROKEN"})
+
+    def test_how_does_not_repeat_what_a_failure_holds(self):
+        self.found = OSError("/somewhere/private")
+        out = self.how(self.trial())
+        self.assertEqual(out["unread"], {"memory": "Unavailable."})
 
     def test_a_fragment_says_that_it_is_not_the_whole_note(self):
         cut = element("n1", "The ladder is in the shed.", text_bytes=900)
