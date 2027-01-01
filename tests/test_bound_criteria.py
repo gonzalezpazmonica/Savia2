@@ -6,10 +6,11 @@ from unittest.mock import patch
 from test_memory import needs_node
 from test_savia import Fresh, must, yes
 
+from s2 import basis, setup
 from s2 import jobs as j
 from s2 import memory as mem
-from s2 import setup
-from s2.base import Stop, encode, home, read, save
+from s2 import transport as ct
+from s2.base import ROOT, Stop, encode, home, read, save
 
 PREFERENCE = "quiero que la lámpara funcione sin internet"
 OFFERS = [
@@ -227,7 +228,136 @@ class Case:
         for key in ("effect", "budget", "checks", "inputs", "sources"):
             self.assertEqual(bound[key], plain[key])
 
+    # Nothing read is left out in silence
+    def test_every_criterion_read_is_offered(self):
+        ids = [self.note(f"La lámpara, manía {i}", "preference") for i in range(25)]
+        self.consult("[preference]")
+        rows = self.create(rc=3)["would_bind"]
+        self.assertEqual(len(rows), len(ids) + 1)
+        for i in (0, 24):
+            self.assertTrue(any(r["text"] == f"La lámpara, manía {i}" for r in rows), i)
+
+    def test_the_record_drops_nothing_for_being_long(self):
+        notes = [{"id": f"n{i}.md", "text": "[shared] [preference] x"} for i in range(250)]
+        basis.noted(notes)
+        self.assertEqual(len(read(home() / "consulted.json")), 250)
+
+    def test_many_criteria_are_asked_of_the_memory_by_parts(self):
+        ids = [self.note(f"La lámpara, manía {i}", "preference") for i in range(8)]
+        self.consult("[preference]")
+        asked = []
+
+        def counting(cfg, idents, real=ct.records):
+            asked.append(len(idents))
+            return real(cfg, idents)
+
+        with patch("s2.transport.PART", 3), patch("s2.transport.records", counting):
+            rows = j.create("meeting-agreements", GOAL, ["One offer"])["would_bind"]
+            args = [r["ref"] for r in rows]
+            made = j.create("meeting-agreements", GOAL, ["One offer"], decided_by=args)
+            j.delegate(made["id"])
+        self.assertEqual(len(made["bound"]), len(ids) + 1)
+        self.assertLessEqual(max(asked), 3)
+
+    # C5, up to the delivery, for the two ways of binding
+    def test_the_rehearsal_delivers_nothing_after_withdrawal(self):
+        self.consult()
+        explicit = self.create("--source", self.preference)["id"]
+        ref = self.create(rc=3)["would_bind"][0]["ref"]
+        tied = self.create("--decided-by", ref)["id"]
+        for ident in (explicit, tied):
+            self.cli("task", "delegate", ident)
+        self.withdraw(self.preference)
+        for ident in (explicit, tied):
+            with self.subTest(ident):
+                self.cli("task", "deliver", ident, str(self.dest), rc=2)
+                self.assertEqual(j.load(ident)["state"], "assigned")
+
+    # A criterion given as a source is bound, read before or not
+    def test_a_criterion_given_as_a_source_is_bound_without_having_been_read(self):
+        goal = "Choose a lamp: " + PREFERENCE
+        for more in ([], ["--decided-by", "none"]):
+            with self.subTest(more=more):
+                made = self.create("--source", self.preference, *more, goal=goal)
+                self.assertEqual(self.bound(made["id"]), [self.preference])
+        self.withdraw(self.preference)
+        for job in list(j.every()):
+            out = self.cli("task", "show", job["id"], rc=3)
+            self.assertIn("what matters", out["ask"].lower())
+            self.assertNotIn("sin internet", encode(out).decode())
+
+    def test_a_fact_given_as_a_source_is_not_bound(self):
+        offer = self.note("Oferta de lámpara Eco: 40 euros", "fact")
+        self.assertNotIn("bound", j.load(self.create("--source", offer)["id"]))
+
+    def test_none_with_a_source_does_not_need_the_record(self):
+        (home() / "consulted.json").write_text("{")
+        made = self.create("--source", self.preference, "--decided-by", "none")
+        self.assertEqual(self.bound(made["id"]), [self.preference])
+
+    def test_a_set_is_said_whenever_the_package_carries_one(self):
+        offers = [self.note(f"Oferta de lámpara extra {i}", "fact") for i in range(3)]
+        self.consult()
+        ref = self.create(rc=3)["would_bind"][0]["ref"]
+        args = [x for i in offers for x in ("--source", i)]
+        made = self.create(*args, "--decided-by", ref)
+        self.assertIn("one set", made.get("note", ""))
+        packet = self.cli("task", "delegate", made["id"])["package"]
+        self.assertTrue(packet["references"][-1].startswith("set-"))
+
+    # Lessons of a task that quotes the criterion
+    def reviewed(self):
+        self.consult()
+        ref = self.create(rc=3)["would_bind"][0]["ref"]
+        goal = "Choose a lamp: " + PREFERENCE
+        ident = self.create("--decided-by", ref, goal=goal)["id"]
+        self.deliver(ident)
+        digest = j.load(ident)["delivery"]["sha256"]
+        return j.review(ident, digest, "someone", ["c1=L1 one offer"])["learned"]
+
+    def test_a_saved_lesson_is_not_quoted_after_withdrawal(self):
+        yes(self.reviewed())
+        self.assertIn("sin internet", encode(mem.recall("meeting-agreements passed review")).decode())
+        self.withdraw(self.preference)
+        out = self.cli("memory", "recall", "meeting-agreements passed review")
+        self.assertNotIn("sin internet", encode(out).decode())
+        self.assertIn("lost its source", encode(out).decode())
+        said = mem.experience("meeting-agreements")
+        self.assertNotIn("sin internet", encode(said).decode())
+        self.assertIn("lost its source", encode(said).decode())
+
+    def test_a_proposed_lesson_is_not_quoted_after_withdrawal(self):
+        self.reviewed()
+        self.assertIn("sin internet", encode(self.cli("memory", "pending")).decode())
+        self.withdraw(self.preference)
+        out = self.cli("memory", "pending")
+        self.assertNotIn("sin internet", encode(out).decode())
+        (row,) = out["proposals"]
+        self.assertNotIn("digest", row)
+        self.assertIn("lost its source", row["blocked"])
+        self.cli("memory", "reject", row["id"])
+
     # State that is damaged or made before
+    def test_readings_that_no_longer_count_are_removed(self):
+        before = (datetime.now(timezone.utc) - timedelta(days=2)).isoformat()
+        with patch("s2.basis.utc", return_value=before):
+            basis.noted([{"id": "old.md", "text": "[shared] [preference] x"}])
+        self.consult()
+        self.assertNotIn("old.md", (home() / "consulted.json").read_text())
+
+    def test_a_record_with_another_shape_does_not_stop_reading(self):
+        row = {"id": "a", "memory": "main", "project": None}
+        for bad in ('{"a": 1}', "[1]", encode([row]).decode(), encode([{**row, "at": 5}]).decode()):
+            with self.subTest(bad):
+                (home() / "consulted.json").write_text(bad)
+                self.create(rc=2)
+                self.consult()
+                self.create(rc=3)
+
+    def test_security_says_what_the_record_of_readings_keeps(self):
+        text = (ROOT / "SECURITY.md").read_text()
+        self.assertIn("consulted.json", text.split("## What it stores")[1].split("\n## ")[0])
+
     def test_a_damaged_record_of_what_was_read_is_told(self):
         self.consult()
         (home() / "consulted.json").write_text("{")
@@ -241,6 +371,8 @@ class Case:
         ident = self.create("--source", self.preference)["id"]
         file = j.path(ident)
         job = read(file)
+        # As main saves it: a criterion given as a source is only among the sources.
+        job.pop("bound", None)
         self.assertNotIn("bound", job)
         save(file, job)
         self.deliver(ident)
