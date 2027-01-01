@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- After `how`, `memory recall` or `memory read` show a preference or a decision, `task create` shows it and asks which of them decided the choice (`--decided-by REF`, or `none`) before creating anything. Those are bound to the mandate with their version and scope: correcting or withdrawing one blocks the task, which then shows no text of it and asks what matters now. A task made without reading the memory behaves as before. [The criteria that decided the choice](docs/DELEGATION.md#the-criteria-that-decided-the-choice)
+
 ## 0.8.0 · 2026-12-30
 
 **One memory for your programs, history for your notes and a full improvement cycle.**

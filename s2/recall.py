@@ -541,8 +541,8 @@ def lost_sources(rows):
         try:
             # Where no program checks the yes, the source also says who stated it.
             job = jobs.load(source.removeprefix("savia2:").removesuffix(consent.SUFFIX))
-            if job["sources"]:
-                used.setdefault(job["memory"], {})[source] = job["sources"]
+            if jobs.rests_on(job):
+                used.setdefault(job["memory"], {})[source] = jobs.rests_on(job)
         except unreadable:
             # A task of another profile: nothing is known.
             continue

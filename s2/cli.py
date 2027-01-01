@@ -9,6 +9,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 
 from . import (
+    basis,
     brains,
     brief,
     catalog,
@@ -65,6 +66,12 @@ def noted(given):
     return ident, int(version)
 
 
+def recalling(a):
+    out = memory.recall(a.query, a.limit)
+    basis.noted(out.get("notes", []))
+    return out
+
+
 def reading(a):
     out = memory.view(a.id, a.start, a.length, a.history)
     if out.get("state") == "withdrawn" and not a.history:
@@ -74,6 +81,9 @@ def reading(a):
             (row,) = ct.standing(cfg, [a.id])
             if row["status"] == "replaced":
                 out.update(state="replaced", now=row["current"])
+    # A note that no longer stands comes without text, so it is not noted.
+    row, _ = memory.get(ct.configuration(), a.id)
+    basis.noted([{**row, "id": a.id}])
     return out
 
 
@@ -261,7 +271,7 @@ def cortex(branch):
         c,
         "recall",
         "What is known about the project and a task.",
-        lambda a: memory.recall(a.query, a.limit),
+        recalling,
     )
     p.add_argument("query", nargs="?")
     limited(p, 5)
@@ -681,6 +691,7 @@ def tasks(branch):
             a.attempts,
             a.check,
             a.because,
+            a.decided_by,
         ),
     )
     p.add_argument("capability", help="Local or from the open catalogue")
@@ -692,6 +703,13 @@ def tasks(branch):
         "--check", action="append", default=[], help="c1=TOOL of yours that decides a criterion"
     )
     p.add_argument("--because", help="Why a tool in reach is not enough")
+    p.add_argument(
+        "--decided-by",
+        action="append",
+        default=[],
+        metavar="REF",
+        help="A criterion read from memory that decided the choice, as the preview names it, or none",
+    )
     p.add_argument("--minutes", type=int, default=90)
     p.add_argument("--attempts", type=int, choices=[1, 2], default=1)
 
@@ -785,7 +803,7 @@ def main():
             return 0
         sys.stdout.buffer.write(encode(result))
         if isinstance(result, dict) and (
-            False in (result.get("passed"), result.get("valid"), result.get("verified"))
+            False in (result.get(k) for k in ("passed", "valid", "verified", "created"))
         ):
             return 3
         return 0

@@ -10,8 +10,9 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from . import catalog, kept, memory, projects
+from . import basis, catalog, kept, memory, projects
 from .base import Stop, line
+from .recall import note_class
 
 # Program, what it solves and how it is usually called. Only those installed are offered.
 PROGRAMS = """
@@ -192,17 +193,25 @@ def quietly(work, *args):
         return None
 
 
-def known(intent):
-    found = quietly(memory.recall, intent, 3) or {}
-    rows = found.get("notes", []) if found.get("matched") else []
-    return [{"id": n["id"], "text": n["text"][:200]} for n in rows if "[tool:" not in n["text"]][:3]
+def known(intent, said=None):
+    """What matches the intent or, failing that, the words of the person. Criteria first."""
+    rows = []
+    for asked in filter(None, (intent, said)):
+        found = quietly(memory.recall, asked, 3) or {}
+        rows = found.get("notes", []) if found.get("matched") else []
+        if rows:
+            break
+    rows = [n for n in rows if "[tool:" not in n["text"]]
+    rows = sorted(rows, key=lambda n: note_class(n) not in basis.CRITERIA)[:3]
+    basis.noted(rows)
+    return [{"id": n["id"], "text": n["text"][:200]} for n in rows]
 
 
 def how(intent, said=None):
     """Every way in reach, cheapest first. No model takes part."""
     intent = line(intent, 300)
     asked, project = terms(intent), projects.active()
-    out = {"known": known(intent)}
+    out = {"known": known(intent, said)}
     catalogue = kept.offered()
     out["tools"] = own(asked, project, catalogue)[:4]
     if not out["tools"]:

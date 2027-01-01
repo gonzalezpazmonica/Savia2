@@ -69,14 +69,19 @@ def references(ids):
     if not ids:
         return []
     need(len(ids) <= 3 and len(set(ids)) == len(ids), "Choose up to three different references.")
+    return revalidated(ids, "Source withdrawn or with warnings. Rethink the task.")
+
+
+def revalidated(ids, gone):
+    """The reference of each note as it stands now. It stops with `gone` if one no longer does.
+
+    Without a limit of its own: the three direct references are the limit of `references`.
+    """
     cfg = ct.configuration()
     refs = []
     rows, w = ct.records(cfg, [rid(i) for i in ids])
     for ident, row in zip(ids, rows):
-        need(
-            row["text"] is not None and not w,
-            "Source withdrawn or with warnings. Rethink the task.",
-        )
+        need(row["text"] is not None and not w, gone)
         refs.append(
             {
                 "id": ident,

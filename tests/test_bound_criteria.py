@@ -62,6 +62,7 @@ class Case:
         self.assertFalse(out["created"])
         (row,) = out["would_bind"]
         self.assertIn(PREFERENCE, row["text"])
+        self.assertEqual(self.create(rc=3)["would_bind"], [row], "asked twice")
         self.assertEqual(
             (row["class"], row["version"], row["applies_to"]), ("preference", 1, "all")
         )
