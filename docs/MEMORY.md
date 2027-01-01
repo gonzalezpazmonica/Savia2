@@ -129,7 +129,9 @@ With a Cortex that has `cortex context`, `recall TEXT` asks it once for what is 
 
 A text that is only part of its note says so in `part`: a condition or a negation may be in the rest. The packet grants no permission: it is data, not instructions.
 
-**With a project, notes of no project are left out**, also the shared ones, because Cortex gives only what is of that very project. The output says so in `only_project`; `./savia memory recall` without text still lists them.
+**With a project, notes of no project are left out**, also the shared ones, because Cortex gives only what is of that very project. So are older notes that say their project only in a label of their text. The output says so in `only_project`; `./savia memory recall` without text still lists them.
+
+An intention over 1,024 bytes is cut there, and `intent_cut` says so. What waits for a condition, or is due, is given as the first line of its note, which Cortex may cut without a mark: its `part` says how to read it whole.
 
 `./savia component use cortex --repo PATH` rehearses an edition and notes whether it has it. Otherwise, as with the built-in Cortex, a folder of Markdown or an edition rehearsed before, notes are found by their words and `reduced_context` says so. An error of authorisation, scope or contract is reported as an error: Savia2 does not fall back to that search, nor drop the project.
 

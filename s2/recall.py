@@ -479,8 +479,9 @@ UNCONTEXT = (
     "./savia component use cortex --repo {}"
 )
 ONLY_PROJECT = (
-    "Only what is of project {}: notes of no project are not in this. ./savia memory recall "
-    "lists them."
+    "Only what the memory holds as of project {}: notes of no project, and older ones that say "
+    "their project only in a label of their text, are not in this. ./savia memory recall lists "
+    "them."
 )
 # The most of an intention that Cortex takes, in bytes.
 INTENT = 1024
