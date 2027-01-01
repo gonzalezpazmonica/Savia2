@@ -836,6 +836,21 @@ class TaskContext(unittest.TestCase):
                 self.answer = (0, encode(data), b"")
                 self.refused("Incompatible Cortex answer to `cortex context`")
 
+    def test_a_claim_with_less_support_than_it_asks_for_is_an_error(self):
+        source = [{"id": "s1", "source_ref": "diary"}]
+        one = {"group": "orchard", "sources": source}
+        broken = {
+            "fewer origins than asked": claim("c1", support_groups=0, threshold=2),
+            "nothing asked": claim("c1", support_groups=0, threshold=0),
+            "origin without notes": claim("c1", support=[one, {"group": "b", "sources": []}]),
+            "only unstated origins": claim("c1", support=[{"group": None, "sources": source}]),
+            "fewer origins than counted": claim("c1", support_groups=2, threshold=2),
+        }
+        for name, item in broken.items():
+            with self.subTest(name):
+                self.answer = (0, encode(packet(claims=[item])), b"")
+                self.refused("Incompatible Cortex answer to `cortex context`")
+
     def test_a_command_that_hangs_is_not_replaced(self):
         self.answer = subprocess.TimeoutExpired("node", 1)
         with self.assertRaises(subprocess.TimeoutExpired):
