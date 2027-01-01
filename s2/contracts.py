@@ -320,6 +320,8 @@ def packet(answer):
         return None
     try:
         need(set(answer) == HEAD and answer["layer"] == "summary", NOT_CONTEXT)
+        version = answer["schema_version"]
+        need(type(version) is int and version == 1, NOT_CONTEXT)
         need(answer["grants"] == "none", NOT_CONTEXT)
         need(answer["content_role"] == "untrusted_data", NOT_CONTEXT)
         coverage = answer["coverage"]
@@ -354,8 +356,12 @@ def packet(answer):
                     support = item["support"]
                     stated = sum(group["group"] is not None for group in support)
                     enough = 1 <= item["threshold"] <= item["support_groups"] <= stated
-                    need(item["state"] == "current" and enough, NOT_CONTEXT)
-                    need(all(group["sources"] for group in support), NOT_CONTEXT)
+                    need(enough and all(group["sources"] for group in support), NOT_CONTEXT)
+                    # Its sentence comes whole: half a rule may say the opposite.
+                    spans = [(p["start_byte"], p["end_byte"]) for p in item["fragments"]]
+                    need(spans == [(0, item["text_bytes"])], NOT_CONTEXT)
+                if section in ("claims", "notes", "objections"):
+                    need(item["state"] == "current", NOT_CONTEXT)
                 if section == "pending":
                     need(item["state"] in ("condition_not_met", "due"), NOT_CONTEXT)
                     need(type(item["first_line"]) in (str, type(None)), NOT_CONTEXT)
