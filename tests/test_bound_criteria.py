@@ -441,6 +441,23 @@ class Case:
             proposals.approve([(row["id"], row["digest"])])
         self.assertEqual(len(proposals.waiting()), 1)
 
+    def test_nor_does_it_save_one_when_the_withdrawn_one_was_left_unbound(self):
+        unbound, ident, out = self.delivered_unbound()
+        digest = out["sha256"]
+        (row,) = j.review(ident, digest, "someone", ["c1=L1 one offer"])["learned"]["proposals"]
+        self.withdraw(unbound)
+        with self.assertRaisesRegex(Stop, "lost its source"):
+            proposals.approve([(row["id"], row["digest"])])
+
+    def test_a_withdrawn_fact_does_not_refuse_the_yes_already_asked(self):
+        offer = self.note("Oferta de lámpara Eco: 40 euros", "fact")
+        ident = self.create("--source", offer)["id"]
+        digest = self.deliver(ident)["sha256"]
+        lesson = j.review(ident, digest, "someone", ["c1=L1 one offer"])["learned"]
+        self.withdraw(offer)
+        self.assertTrue(yes(lesson)["verified"])
+        self.assertIn("lost its source", encode(mem.experience("meeting-agreements")).decode())
+
     def test_a_lesson_read_by_its_identifier_is_not_quoted(self):
         ident = yes(self.reviewed())["observe"][0]["record_id"]
         self.assertIn("sin internet", mem.view(ident)["untrusted_text"])
