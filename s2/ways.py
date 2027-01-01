@@ -185,16 +185,21 @@ def programs(asked):
     return [r for _, r in sorted(rows, key=lambda x: -x[0])]
 
 
-def quietly(work, *args):
+def attempt(unread, name, work, *args):
+    """What `work` gives. If it fails, None, and `unread` says what could not be read."""
     try:
         return work(*args)
-    except (Stop, OSError, ValueError, KeyError, subprocess.TimeoutExpired):
-        return None
+    except Stop as e:
+        unread[name] = str(e)
+    except (OSError, ValueError, KeyError, subprocess.TimeoutExpired):
+        # Their words may hold a path or a command line of this computer.
+        unread[name] = "Unavailable."
+    return None
 
 
-def known(intent):
+def known(intent, unread):
     """What the memory knows of it, and what is still open about that."""
-    found = quietly(memory.recall, intent, 3) or {}
+    found = attempt(unread, "memory", memory.recall, intent, 3) or {}
     rows = found.get("notes", []) if found.get("matched") else []
     rows = [n for n in rows if "[tool:" not in n["text"]]
     if "context" not in found:
@@ -257,12 +262,13 @@ def how(intent, said=None):
     """Every way in reach, cheapest first. No model takes part."""
     intent = line(intent, 300)
     asked, project = terms(intent), projects.active()
-    rows, open_ = known(intent)
+    unread = {}
+    rows, open_ = known(intent, unread)
     out = {"known": rows, "unsettled": open_}
     catalogue = kept.offered()
     out["tools"] = own(asked, project, catalogue)[:4]
     if not out["tools"]:
-        away = quietly(kept.elsewhere, project) or {}
+        away = attempt(unread, "tools", kept.elsewhere, project) or {}
         out["recover"] = [
             {"run": f"./savia tool recover {k}", "does": v}
             for k, v in away.items()
@@ -272,7 +278,7 @@ def how(intent, said=None):
     out["programs"] = programs(asked)[:3]
     if not any(out.get(k) for k in ("tools", "recover", "catalogue", "programs")):
         # Search by meaning takes longer, so it is the last thing tried.
-        answer = quietly(catalog.search, intent, 3, said) or {}
+        answer = attempt(unread, "catalogue", catalog.search, intent, 3, said) or {}
         found = answer.get("results", [])
         out["translate"] = answer.get("hint") == catalog.TRANSLATE and catalog.TRANSLATE
         close = [h["id"] for h in found if h["id"] in (catalogue or {})]
@@ -282,7 +288,10 @@ def how(intent, said=None):
             for h in found
             if h["id"] not in close
         ]
+    out["unread"] = unread
     out["next"] = advice(out)
+    if unread:
+        out["next"] += f" The {' and the '.join(unread)} could not be read: see unread."
     if open_:
         out["next"] += " What is known is not settled: see unsettled before relying on it."
     return {k: v for k, v in out.items() if v}

@@ -621,9 +621,9 @@ def element(section, item, lost, most):
 
 
 def delivered(packet, project, limit, budget):
-    """The packet of a task within the room there is, and the room that is left. What does not fit
-    is counted, and a unit is shown whole or not at all. That an objection is in force is said even
-    when it does not fit.
+    """The packet of a task within the room there is, the room that is left and the identifiers of
+    what did not fit. A unit is shown whole or not at all. That an objection is in force is said
+    even when it does not fit.
     """
     every = [x for s in contracts.PACKET for x in packet[s]]
     refs = {x["source_ref"] for x in every} | {s["source_ref"] for x in every for s in sources(x)}
@@ -631,7 +631,7 @@ def delivered(packet, project, limit, budget):
     lost = lost_sources(rows) if rows else set()
     hidden = {x["id"] for x in every if foreign(opening(x), project)}
     shown_ = {s: [] for s in contracts.PACKET}
-    left, out_of_room = budget, 0
+    left, missed = budget, set()
     for unit in units(packet):
         if any(x["id"] in hidden or hidden & {s["id"] for s in sources(x)} for _, x in unit):
             continue
@@ -646,7 +646,7 @@ def delivered(packet, project, limit, budget):
                     shown_[section].append(item)
                 break
         else:
-            out_of_room += len(unit)
+            missed |= {x["id"] for _, x in unit}
     by_cortex = packet["coverage"]["left_out"]
     said = {x["id"] for x in shown_["objections"]}
     unshown = [
@@ -656,22 +656,51 @@ def delivered(packet, project, limit, budget):
     ]
     disputed = bool(said or unshown)
     reasons = [r for r in packet["reasons"] if disputed or r != "objection_in_force"]
-    if out_of_room and "did_not_fit" not in reasons:
+    if missed and "did_not_fit" not in reasons:
         reasons.append("did_not_fit")
     matched = any(shown_.values())
     if not matched and not reasons:
         reasons = ["nothing_relevant"]
-    state = "disputed" if disputed else "insufficient" if reasons else "sufficient"
     out = {"notes": shown_["notes"], **{s: v for s, v in shown_.items() if v}}
-    out.update(context={"state": state, "reasons": reasons}, matched=matched)
-    if by_cortex or out_of_room:
-        total = by_cortex + out_of_room
-        out["omitted"] = {"elements": total, "by_cortex": by_cortex, "by_budget": out_of_room}
+    out.update(context=stated(disputed, reasons), matched=matched)
+    if by_cortex or missed:
+        out["omitted"] = omission(by_cortex, len(missed))
     if packet["coverage"]["terms_not_searched"]:
         out["terms_not_searched"] = packet["coverage"]["terms_not_searched"]
     if unshown:
         out["disputes_left_out"] = unshown
-    return out, left
+    return out, left, missed
+
+
+def stated(disputed, reasons):
+    state = "disputed" if disputed else "insufficient" if reasons else "sufficient"
+    return {"state": state, "reasons": reasons}
+
+
+def omission(by_cortex, by_budget, bound=False):
+    """What is not shown. Cortex does not name what it left out, so with `bound`, when more was
+    read than its packet, the sum is only the most that may be missing.
+    """
+    total = by_cortex + by_budget
+    elements = f"at most {total}" if bound and by_cortex else total
+    return {"elements": elements, "by_cortex": by_cortex, "by_budget": by_budget}
+
+
+def recounted(packet, out, missed, extra, added):
+    """`omitted` and `did_not_fit` once `added`, notes of the search or of the start, are shown.
+    `missed` is what of the packet did not fit, and `extra` what only the search found.
+    """
+    back = {n["id"]: n for n in added}
+    gone = (missed | {r["record_id"] for r in extra}) - set(back)
+    by_cortex = packet["coverage"]["left_out"]
+    out.pop("omitted", None)
+    if by_cortex or gone:
+        out["omitted"] = omission(by_cortex, len(gone), bool(extra or added))
+    # A note that comes back cut did not fit, even if it is no longer missing.
+    cut = any(back[i].get("more") for i in missed & set(back))
+    if missed and not gone and not cut and "did_not_fit" not in packet["reasons"]:
+        reasons = [r for r in out["context"]["reasons"] if r != "did_not_fit"]
+        out["context"] = stated(out["context"]["state"] == "disputed", reasons)
 
 
 def held(packet, out):
@@ -680,7 +709,7 @@ def held(packet, out):
     """
     alone = {u[0][1]["id"] for u in units(packet) if len(u) == 1 and u[0][0] == "notes"}
     shown_ = {x["id"] for s in contracts.PACKET for x in out.get(s, [])}
-    return {x["id"] for s in contracts.PACKET for x in packet[s]} - (alone - shown_), alone
+    return {x["id"] for s in contracts.PACKET for x in packet[s]} - (alone - shown_)
 
 
 def nothing(out):
@@ -733,9 +762,13 @@ def with_words(cfg, query, project, packet, limit, budget):
     new = [len(r["text"][:SHOWN]) for r in found if r["record_id"] not in every]
     # Half of the room at most is kept for what only the words bring.
     reserve = min(sum(new[: 2 * limit]), budget // 2)
-    out, left = delivered(packet, project, limit, budget - reserve)
+    out, left, missed = delivered(packet, project, limit, budget - reserve)
     left += reserve
-    known, alone = held(packet, out)
+    whole_packet = delivered(packet, project, limit, budget)
+    # The room kept for the words never takes that of a dispute.
+    if len(out.get("objections", [])) < len(whole_packet[0].get("objections", [])):
+        out, left, missed = whole_packet
+    known = held(packet, out)
     # The same note under another identifier, if the packet shows it whole.
     whole = {(project, bare(n["text"])) for n in out["notes"] if "part" not in n}
     extra = [
@@ -749,6 +782,7 @@ def with_words(cfg, query, project, packet, limit, budget):
         notes = [{**n, "found_by": "start"} for n in start.pop("notes")]
         out.update(start, notes=out["notes"] + notes, matched=False)
         out["by_search"] = "Nothing matched the words: notes with found_by start are the start."
+        recounted(packet, out, missed, extra, notes)
         return out, warned
     cut = min(SHOWN, max(80, left // max(len(extra[: 2 * limit]), 1)))
     chosen = []
@@ -762,14 +796,7 @@ def with_words(cfg, query, project, packet, limit, budget):
         out["notes"] = out["notes"] + notes
         out["matched"] = True
     out["by_search"] = BY_SEARCH.format(project)
-    # A note that did not fit whole and now comes cut was not left out.
-    back = sum(n["id"] in alone for n in notes)
-    missed = len(extra) - len(chosen)
-    omitted = out.pop("omitted", {"elements": 0, "by_cortex": 0, "by_budget": 0})
-    omitted["by_budget"] += missed - back
-    omitted["elements"] += missed - back
-    if omitted["elements"]:
-        out["omitted"] = omitted
+    recounted(packet, out, missed, extra, notes)
     return out, warned
 
 
