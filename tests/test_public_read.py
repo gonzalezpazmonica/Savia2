@@ -782,7 +782,7 @@ class TaskContext(unittest.TestCase):
             row("n1", text="The ladder is in the shed.", project="kitchen"),
             row("n9", text="[project:kitchen] The ladder is in the shed."),
             row("l1", text="[project:kitchen] [lesson] The fig needs sun."),
-            row("g1", text="[project:garden] Secret hose."),
+            row("x1", text="[project:garden] Secret hose."),
         ]
         out = self.given(full_packet())
         self.assertEqual((len(self.commands), len(self.old)), (1, 1))
@@ -793,6 +793,19 @@ class TaskContext(unittest.TestCase):
         self.assertTrue(out["matched"])
         self.assertNotIn("Secret", json.dumps(out))
         self.assertNotIn("reduced_context", out)
+
+    def test_what_the_packet_already_gives_is_not_repeated(self):
+        cases = {
+            # The same identifier with other words: a note that waits, whole by the search.
+            "identifier": row("p1", text="Water the fig at dawn. Never in winter."),
+            # The same words with their old label, under another identifier.
+            "labelled": row("n9", text="[project:kitchen] The ladder is in the shed."),
+        }
+        for name, found in cases.items():
+            with self.subTest(name):
+                self.found = [found]
+                out = self.given(full_packet())
+                self.assertEqual([n["id"] for n in out["notes"]], ["n1"])
 
     def test_what_the_search_adds_keeps_the_budget_and_says_what_it_cuts(self):
         self.found = [row(f"s{i}", text=f"{i}" * 500) for i in range(4)]
