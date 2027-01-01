@@ -21,7 +21,7 @@ import subprocess
 
 from . import brains, brief, consent, kept, memory, projects, proposals, recall
 from . import transport as ct
-from .base import Stop, encode, home, line, lock, name, need, read, save, sha, utc, visible
+from .base import Damaged, Stop, encode, home, line, lock, name, need, read, save, sha, utc, visible
 
 SEEN = "variants/seen.json"
 REFUSED = "variants/refused.json"
@@ -138,8 +138,17 @@ def propose(
     return proposals.propose([{"text": text, "source": source, "kind": "decision"}], project)
 
 
+def own(file):
+    """One of the two files above. The setup does not set them aside, so the message says to."""
+    try:
+        return read(home() / file, {})
+    except Damaged:
+        why = f"the private file {file} of your profile is damaged: move it away"
+        raise Damaged(why) from None
+
+
 def seen(space):
-    return read(home() / SEEN, {}).get(space, {})
+    return own(SEEN).get(space, {})
 
 
 def mark(space, task):
@@ -150,7 +159,7 @@ def mark(space, task):
 def remember(space, found):
     """Which identifiers were variants, and of what. It only helps to say what became of them."""
     with lock():
-        data = read(home() / SEEN, {})
+        data = own(SEEN)
         now = {**data.get(space, {}), **found}
         if now != data.get(space):
             save(home() / SEEN, {**data, space: now})
@@ -188,13 +197,13 @@ def environment(code):
 
 
 def refused(key):
-    return read(home() / REFUSED, {}).get(key, {}).get("reason")
+    return own(REFUSED).get(key, {}).get("reason")
 
 
 def refuse(key, ident, reason):
     """Write down why, without anything of the task: it is not tried again until something changes."""
     with lock():
-        data = read(home() / REFUSED, {})
+        data = own(REFUSED)
         save(home() / REFUSED, {**data, key: {"variant": ident, "reason": reason, "date": utc()}})
 
 
@@ -396,6 +405,8 @@ def pick(task, scope, skip=()):
         usable, others = looked(task, scope, project, skip)
         out += others
         trouble = None
+    except Damaged as e:
+        trouble = f"{e}. No variant could be checked"
     except kept.SILENT:
         trouble = "the memory did not answer, so no variant could be checked"
     older = [f"{u[1]} older, kept as the fallback" for u in usable[1:]]
