@@ -27,7 +27,7 @@ Reading a note and creating a mandate are two commands. Savia2 joins them. `how`
 
 Give `--decided-by` once for each one that decided the choice, or `--decided-by none` if none did. Only those are bound, with identifier, version and scope. Facts are never bound. A preference or decision given with `--source` is bound too, read before or not. Being bound grants nothing: it does not widen the effect of the mandate.
 
-When a bound criterion is corrected or withdrawn, the task can no longer be assigned, delivered or reviewed. `task show` then gives only its state, its files and its references, without goal, criteria or proofs, and asks what matters to the person now. The facts stay readable, and a new task with `--decided-by none` compares them alone.
+When a bound criterion is corrected or withdrawn, the task can no longer be assigned, delivered or reviewed. `task show` then gives only its state, its files and its references, without goal, criteria or proofs, and asks what matters to the person now. The same holds for the review lessons of that task when the note is withdrawn. If a criterion changed between reading it and creating, `task create` says so (`changed_since_read`) until you read the memory again. The facts stay readable, and a new task with `--decided-by none` compares them alone.
 
 ### Three references at most
 
@@ -37,7 +37,7 @@ If more criteria decided the choice, the rest stay unbound and the task is not f
 
 - Before creating anything, `left_unbound` counts and names those that would stay out if all of them decided, named as listed.
 - The answer of `task create` and `task show` give `bound_in_full: false` and, under `unbound`, how many there are and their identifiers.
-- Correcting or withdrawing one of them does not stop the task: it can still be assigned, delivered and reviewed, and it may still say what that criterion said. Check it yourself. A review lesson proposed by the task is not quoted once one of them is withdrawn.
+- Correcting or withdrawing one of them does not stop the task: it can still be assigned, delivered and reviewed, and it may still say what that criterion said. Check it yourself. A review lesson of the task is not quoted once one of them is withdrawn: not when `task review` or a check proposes it, not in `memory pending`, `recall` or `read`, and an approval with a digest seen before is refused. `memory impact` and `memory maintenance` name the tasks that left it unbound (`unbound_in`, `review_unbound`).
 
 Holding more of them through one reference would need Cortex to resolve a set of notes. Its contract cannot today.
 

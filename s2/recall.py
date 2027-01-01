@@ -48,6 +48,8 @@ def view(ident, offset=0, limit=1200, history=False):
     if row["text"] is None:
         return {"id": ident, "version": row["version"], "state": "withdrawn", "warnings": w}
     text = row.pop("text")
+    if lost_sources([{**row, "text": text}]):
+        text, offset = LOST, 0
     need(offset <= len(text), "Start is past the end of the text.")
     return {
         "data": row,
@@ -60,10 +62,16 @@ def view(ident, offset=0, limit=1200, history=False):
 def versions(cfg, ident, offset, limit):
     """What a note said before, oldest first. Only when the person asks for it."""
     found, w = ct.invoke(cfg, "history", {"record_id": rid(ident)})
+    # A version does not say its source: the note does.
+    source = get(cfg, ident)[0].get("source_ref")
+    told = [{"source_ref": source, "text": v["text"]} for v in found["versions"] if source]
+    lost = lost_sources(told)
     out = []
     for row in found["versions"]:
         text = row.pop("text")
         if text is not None:
+            if lost:
+                text = LOST
             row["untrusted_text"] = text[offset : offset + limit]
             row["next"] = offset + limit if len(text) > offset + limit else None
         out.append(row)
@@ -560,7 +568,7 @@ def lost_sources(rows):
                     for source, found in tasks.items()
                 }
                 asked = list(dict.fromkeys(i for ids in here.values() for i in ids))
-                records = ct.records(cfg, asked)[0] if asked else []
+                records = ct.by_parts(cfg, asked)[0]
             gone = {r["record_id"] for r in records if r["text"] is None}
             lost |= {source for source, ids in here.items() if gone.intersection(ids)}
         except unreadable:

@@ -23,8 +23,6 @@ HOURS = 24
 def noted(notes):
     """Remember which criteria were just shown."""
     ids = [n["id"] for n in notes if n.get("text") and note_class(n) in CRITERIA]
-    if not ids:
-        return
     here = {"memory": brains.current(), "project": projects.active()}
     new = [{"id": i, **here, "at": utc()} for i in dict.fromkeys(ids)]
     with lock():
@@ -32,8 +30,16 @@ def noted(notes):
         try:
             rows = record()
         except Damaged:
+            if not new:
+                # It stays to be told until there is something to put in its place.
+                return
             file.rename(file.with_suffix(".damaged"))
             rows = []
+        # A change already told ends with the next reading of that memory.
+        read_again = [r for r in rows if r.get("told") and here.items() <= r.items()]
+        if not new and not read_again:
+            return
+        rows = [r for r in rows if r not in read_again]
         again = {(r["id"], r["memory"], r["project"]) for r in new}
         rows = [r for r in rows if (r["id"], r["memory"], r["project"]) not in again]
         save(file, [r for r in rows if recent(r)] + new)
@@ -68,17 +74,24 @@ def candidates():
             "--decided-by none."
         ) from None
     here = (brains.current(), projects.active())
-    return criteria([r["id"] for r in rows if (r["memory"], r["project"]) == here and recent(r)])
+    mine = [r for r in rows if (r["memory"], r["project"]) == here and recent(r)]
+    found, gone = criteria([r["id"] for r in mine])
+    if gone:
+        # The lock is already taken: this is reached only from the creation of a task.
+        for row in mine:
+            row["told"] = row["id"] in gone
+        save(home() / FILE, rows)
+    return found, gone
 
 
 def criteria(ids):
-    """Which of these notes are criteria that still stand, and how many of them are gone."""
+    """Which of these notes are criteria that still stand, and which of them are gone."""
     if not ids:
-        return [], 0
-    found, gone = [], 0
+        return [], []
+    found, gone = [], []
     for row in ct.by_parts(ct.configuration(), list(ids))[0]:
         if row["text"] is None:
-            gone += 1
+            gone.append(row["record_id"])
         elif note_class(row) in CRITERIA:
             ident, version = row["record_id"], row["version"]
             found.append(
@@ -143,12 +156,17 @@ def preview(found, gone, sources):
             "refs": [c["ref"] for c in left],
             "ids": [c["id"] for c in left],
         }
+        room = memory.REFERENCES - len(sources)
+        named = (
+            f"the first {room} you name are bound, in your order, and the rest stay unbound"
+            if room
+            else "--source leaves no room, so none you name is bound"
+        )
         out["next"] += (
-            f" A mandate carries {memory.REFERENCES} references at most, --source included: the "
-            f"first {memory.REFERENCES - len(sources)} you name are bound, in your order, and the "
-            "rest stay unbound. left_unbound is what stays out if all decided, named as listed."
+            f" A mandate carries {memory.REFERENCES} references at most, --source included: "
+            f"{named}. left_unbound is what stays out if all decided, named as listed."
         )
     if gone:
-        out["changed_since_read"] = gone
+        out["changed_since_read"] = len(gone)
         out["next"] = "A criterion read before has changed: read the memory again. " + out["next"]
     return out

@@ -460,7 +460,14 @@ def impact(ident):
         for job in every()
         if any(f["id"] == ident and f["scope"] == domain for f in rests_on(job))
     ]
-    return {"dependencies": len(result), "revalidate": result[:10]}
+    left = [
+        job["id"]
+        for job in every()
+        if any(u["id"] == ident and u["scope"] == domain for u in job.get("unbound", []))
+    ]
+    out = {"dependencies": len(result), "revalidate": result[:10]}
+    # They do not stop with it, and may quote it.
+    return {**out, **({"unbound_in": left[:10]} if left else {})}
 
 
 def maintenance():
@@ -484,7 +491,14 @@ def maintenance():
         if job["state"] != "cancelled"
         and any(ref["scope"] == domain and ref["id"] in withdrawn for ref in rests_on(job))
     ]
+    left = sorted(
+        job["id"]
+        for job in every()
+        if job["state"] != "cancelled"
+        and any(u["scope"] == domain and u["id"] in withdrawn for u in job.get("unbound", []))
+    )
     return {
+        **({"review_unbound": left[:10]} if left else {}),
         "memory": status,
         "proposed": len(proposals.waiting()),
         "waiting_to_be_saved": len(list(private(home() / memory.OUTBOX).glob("*.json"))),
