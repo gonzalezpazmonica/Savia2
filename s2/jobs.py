@@ -331,8 +331,10 @@ def review(ident, digest, reviewer, proofs, failure=None, tools=False):
         need(name(reviewer) != job["producer"], "Producer and reviewer must be different.")
         need(job["delivery"]["sha256"] == digest, "The review belongs to another digest.")
         need(tools or reviewer != CHECKER, "That name belongs to your tools.")
+        # What the tools decided and is held back can still be refuted.
+        decided_all = failure is not None and job.get("review")
         need(
-            tools or not job.get("checks") or job.get("proven"),
+            tools or not job.get("checks") or job.get("proven") or decided_all,
             "A tool still has to decide. Deliver the file again to repeat the check.",
         )
         evidence = dict(job.get("proven") or {})
@@ -414,18 +416,46 @@ def why(exc):
     return str(exc) if isinstance(exc, Stop) else "Revalidation unavailable."
 
 
-def signalled(job, out):
-    """What `task show` says, with the constraints as they are now."""
+def standing(job):
+    """What holds a result back now, for any output that tells of the task: nothing, its
+    constraints, or why they could not be asked.
+    """
     try:
         found = constraints(job)
     except UNCHECKED as exc:
-        return {**out, "valid": False, "viable": False, "blocked": out.get("blocked") or why(exc)}
-    if not found:
-        return out
-    out = {**out, "viable": False, "constraints": found}
-    if job["state"] == "reviewed" or (job["state"] == "delivered" and job.get("review")):
-        out.update(state=HELD, criteria_met=True)
-    return out
+        return {"viable": False, "blocked": why(exc)}
+    return {"viable": False, "constraints": found} if found else {}
+
+
+def passed(job):
+    """Whether the task was found to meet its criteria."""
+    return job["state"] == "reviewed" or (job["state"] == "delivered" and bool(job.get("review")))
+
+
+def signalled(job, out):
+    """What `task show` says, with the constraints as they are now."""
+    held = standing(job)
+    if "blocked" in held:
+        return {**out, **held, "valid": False, "blocked": out.get("blocked") or held["blocked"]}
+    if held and passed(job):
+        held.update(state=HELD, criteria_met=True)
+    return {**out, **held}
+
+
+def told(job):
+    """The signal for an output that is not the task itself: never the text, never whom."""
+    held = standing(job)
+    if not held:
+        return {}
+    if "blocked" in held:
+        return {"state": "constraints_not_checked", "viable": False}
+    refs = [{"reference": c["reference"]} for c in held["constraints"]]
+    return {"state": HELD, "viable": False, "constraints": refs}
+
+
+def state_of(job):
+    """The state to list: a task that passed and is held back is not listed as if it had not."""
+    return HELD if passed(job) and standing(job) else job["state"]
 
 
 def pending(limit=3):
@@ -435,7 +465,8 @@ def pending(limit=3):
         if project and job.get("project") != project:
             continue
         if job["state"] not in ("cancelled", "reviewed"):
-            out.append({k: job[k] for k in ("id", "project", "state", "until")})
+            row = {k: job[k] for k in ("id", "project", "until")}
+            out.append({**row, "state": state_of(job)})
             if len(out) == limit:
                 break
     return out
@@ -445,11 +476,12 @@ def impact(ident):
     ident = memory.rid(ident)
     domain = memory.space(ct.configuration())
     result = [
-        {"task": job["id"], "last_state": job["state"]}
+        job
         for job in every()
         if any(f["id"] == ident and f["scope"] == domain for f in job["sources"])
     ]
-    return {"dependencies": len(result), "revalidate": result[:10]}
+    rows = [{"task": job["id"], "last_state": state_of(job)} for job in result[:10]]
+    return {"dependencies": len(result), "revalidate": rows}
 
 
 def maintenance():

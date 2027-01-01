@@ -59,15 +59,18 @@ printf '%s' '[constraint:p-b] Not available the afternoon of 2027-01-08' |
   ./savia memory save --kind fact --source rota
 ```
 
-Do not write why, and do not ask. The reason is not part of the constraint.
+Do not write why, and do not ask. The reason is not part of the constraint. A note that mentions the mark and does not begin with it (after its labels) holds no task: the proposal says so before you approve it.
 
 While one of the people named has a current constraint, `task review` does not answer `reviewed`. It answers `unresolved_constraint`, with `viable` false and the reference of each constraint. The evidence is kept and `criteria_met` is reported apart: meeting the criteria and being viable are two things. `task show` says the same, also of a task reviewed before the constraint was saved. A refuted delivery stays refuted and carries the signal too.
+
+What else tells of the task says it as well. The lesson of its review, read by `memory recall`, `how`, `start`, `cap show` or `memory read`, or still waiting in `memory pending`, carries `unresolved_constraint` with the reference and never the text, or `constraints_not_checked` if they cannot be asked. It is asked each time and only for tasks kept on this computer. `start` and `task open` list a held task as `unresolved_constraint`, and `memory impact` gives it as its last state.
 
 - The text of the constraint and whom it is about are shown only where `memory recall` would show the note: the memory of the task in use, and a note of the active project or shared. Elsewhere only the reference appears.
 - When it no longer holds, [withdraw or correct the note](MEMORY.md). Then review the same delivery again. If your tools decide every criterion, deliver the file again.
 - Only the people named with `--affects` count. Nobody is deduced from the goal, the delivery or a note. Only notes of the task's project and shared ones apply.
-- The signal gives and removes no permission: a review never authorises publishing. It does not stop you from looking for another solution: refute with `--failure`, or create another task.
-- If the memory cannot be read, a task that names people is not passed.
+- The signal gives and removes no permission: a review never authorises publishing. It does not stop you from looking for another solution: refute with `--failure`, also when your tools decided every criterion, or create another task.
+- If the memory cannot be read, a task that names people is neither passed nor refuted.
+- If there are more constraint notes than one search reaches, the memory is read in full. Where it cannot be, and none of a person named is found, nothing is passed.
 
 ## When to continue and when to stop
 

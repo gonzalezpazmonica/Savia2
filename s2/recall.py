@@ -43,18 +43,26 @@ def view(ident, offset=0, limit=1200, history=False):
     need(0 <= offset <= 65536 and 1 <= limit <= 5000, "Range out of bounds.")
     cfg = ct.configuration()
     if history:
-        return versions(cfg, ident, offset, limit)
+        return {**versions(cfg, ident, offset, limit), **of_task(get(cfg, ident)[0])}
     row, w = get(cfg, ident)
     if row["text"] is None:
         return {"id": ident, "version": row["version"], "state": "withdrawn", "warnings": w}
+    task = of_task(row)
     text = row.pop("text")
     need(offset <= len(text), "Start is past the end of the text.")
     return {
+        **task,
         "data": row,
         "untrusted_text": text[offset : offset + limit],
         "warnings": w,
         "next": offset + limit if len(text) > offset + limit else None,
     }
+
+
+def of_task(row):
+    """Beside a lesson read whole: whether its task is held back."""
+    signal = held_back([row]).get(row.get("source_ref")) if row["text"] else None
+    return {"task": signal} if signal else {}
 
 
 def versions(cfg, ident, offset, limit):
@@ -441,12 +449,14 @@ def shown(row, cut=SHOWN):
 
 def present(chosen):
     """The notes as they are shown. A lesson without its source keeps only its reference."""
-    lost = lost_sources([row for row, _ in chosen])
+    rows = [row for row, _ in chosen]
+    lost, held = lost_sources(rows), held_back(rows)
     out = []
     for row, cut in chosen:
         note = shown(row, cut)
         if row["source_ref"] in lost:
             note = {"id": note["id"], "text": LOST, "source": note["source"]}
+        note["text"] = headed(held.get(row["source_ref"]), note["text"])
         out.append(note)
     return out
 
@@ -530,7 +540,21 @@ def recall(query=None, limit=5, budget=1600):
 
 # A constraint is a note like any other. After its labels, it says whom it is about with this mark,
 # and then what it prevents. Never why: there is no place for a reason.
-CONSTRAINT = re.compile(r"\[constraint:\s*([a-z0-9-]+)\s*\]", re.IGNORECASE)
+CONSTRAINT = re.compile(
+    r"\s*(?:\[(?:shared|project:[^\]]*|decision|preference|lesson|fact|hypothesis)\]\s*)*"
+    r"\[constraint\s*:\s*([a-z0-9-]+)\s*\]",
+    re.IGNORECASE,
+)
+MENTIONED = re.compile(r"\[\s*constraint\b", re.IGNORECASE)
+UNMARKED = (
+    "It mentions a constraint mark that will not count: no task is held by it. A constraint begins "
+    "with [constraint:ID]."
+)
+
+
+def unmarked(text):
+    """Whether a note looks meant as a constraint and would not be read as one."""
+    return bool(MENTIONED.search(text)) and not CONSTRAINT.match(bare(text))
 
 
 def constraints(people, project):
@@ -538,42 +562,85 @@ def constraints(people, project):
     cfg = ct.configuration()
     if ct.is_new(cfg):
         return []
-    # Each one by name first: then the mark however it is spaced, as far as one search reaches.
-    queries = [f"[constraint:{p}]" for p in people] + ["[constraint:"]
-    found, left_out = {}, []
-    for asked, (rows, more) in zip([*people, None], gather(cfg, queries, 0)[0]):
-        left_out += [asked] if more else []
+    # Each one by name first, then the mark however it is written. When a search leaves notes out,
+    # the memory is read in full, if it can be.
+    queries = [f"[constraint:{p}]" for p in people] + ["[constraint"]
+    searches, whole, *_ = gather(cfg, queries, len(queries))
+    found, left_out = {}, set()
+
+    def named(text):
+        mark = CONSTRAINT.match(bare(text))
+        who = mark and mark[1].lower()
+        return who if who in people else None
+
+    def keep(rows):
         for row in rows:
-            mark = CONSTRAINT.match(bare(row["text"]).lstrip())
-            who = mark and mark[1].lower()
-            if who in people and not foreign(row["text"], project, row.get("project")):
+            who = row["text"] and named(row["text"])
+            if who and not foreign(row["text"], project, row.get("project")):
                 found[row["record_id"]] = (who, row)
+
+    for asked, (rows, more) in zip([*people, None], searches):
+        # The search of the mark alone may leave out a note of any of them.
+        if more:
+            left_out |= {asked} if asked else set(people)
+        keep(rows)
+    if whole is not None:
+        # What is read in full has no fields: the notes that count are read again.
+        rest = [r["record_id"] for r in whole if named(r["text"]) and r["record_id"] not in found]
+        for first in range(0, len(rest), WINDOW):
+            keep(ct.records(cfg, rest[first : first + WINDOW])[0])
+        left_out = set()
     # A search that left notes out and gave none of theirs cannot say that there is none.
     need(
-        {p for p in left_out if p} <= {who for who, _ in found.values()},
+        left_out <= {who for who, _ in found.values()},
         "There are too many constraint notes to check them all. Nothing is passed.",
     )
     return sorted(found.values(), key=lambda pair: (pair[0], pair[1]["record_id"]))
 
 
-def lost_sources(rows):
-    """The sources of the lessons whose task used a note that has since been withdrawn."""
+UNREADABLE = (Stop, OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired)
+
+
+def lesson_tasks(rows):
+    """The task that each lesson among these notes tells of, by the source of the note."""
     # Tasks are built on the memory, so they are only reached from here when asked.
     from . import jobs
 
-    unreadable = (Stop, OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired)
-    used = {}
+    out = {}
     for source in {r["source_ref"] for r in rows if "[method:" in (r["text"] or "")[:240]}:
         if not source.startswith("savia2:"):
             continue
         try:
             # Where no program checks the yes, the source also says who stated it.
-            job = jobs.load(source.removeprefix("savia2:").removesuffix(consent.SUFFIX))
-            if job["sources"]:
-                used.setdefault(job["memory"], {})[source] = job["sources"]
-        except unreadable:
+            out[source] = jobs.load(source.removeprefix("savia2:").removesuffix(consent.SUFFIX))
+        except UNREADABLE:
             # A task of another profile: nothing is known.
             continue
+    return out
+
+
+def held_back(rows):
+    """The signal of the lessons whose task is held back by a constraint, by their source."""
+    from . import jobs
+
+    found = {source: jobs.told(job) for source, job in lesson_tasks(rows).items()}
+    return {source: signal for source, signal in found.items() if signal}
+
+
+def headed(signal, text):
+    """The signal goes before the text: whoever cuts it short still reads it."""
+    if not signal:
+        return text
+    refs = ", ".join(c["reference"] for c in signal.get("constraints", ()))
+    return f"{signal['state']}, not viable{': ' + refs if refs else ''}. {text}"
+
+
+def lost_sources(rows):
+    """The sources of the lessons whose task used a note that has since been withdrawn."""
+    used = {}
+    for source, job in lesson_tasks(rows).items():
+        if job.get("sources"):
+            used.setdefault(job["memory"], {})[source] = job["sources"]
     lost = set()
     # One read for each memory, however many lessons it left.
     for name, tasks in used.items():
@@ -589,7 +656,7 @@ def lost_sources(rows):
                 records = ct.records(cfg, asked)[0] if asked else []
             gone = {r["record_id"] for r in records if r["text"] is None}
             lost |= {source for source, ids in here.items() if gone.intersection(ids)}
-        except unreadable:
+        except UNREADABLE:
             # A memory that does not answer: nothing is known.
             continue
     return lost
@@ -606,15 +673,15 @@ def experience(method):
         return ["Memory unavailable."]
     out, project = [], projects.active()
     rows = [r for r in rows if f"[method:{method}]" in r["text"]]
-    lost = lost_sources(rows)
+    lost, held = lost_sources(rows), held_back(rows)
     for row in rows:
-        text = row["text"]
+        text, signal = row["text"], held.get(row["source_ref"])
         if row["source_ref"] in lost:
-            out.append(LOST)
+            out.append(headed(signal, LOST))
             continue
         if owner(text, row.get("project")) not in (None, project):
             # The verdict helps anywhere. What the work was about stays in its project.
             verdict = re.search(r"\[method:[^]]*\] \[(\w+)\]", text)
             text = f"[{verdict[1] if verdict else 'used'}] in another project"
-        out.append(text[:240])
+        out.append(headed(signal, text[:240]))
     return out
