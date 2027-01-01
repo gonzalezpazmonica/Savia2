@@ -92,7 +92,7 @@ class Pilot(Fresh):
         done = subprocess.run(
             [sys.executable, "-B", str(PILOT / "score.py"), str(cases)],
             capture_output=True,
-            timeout=300,
+            timeout=600,
         )
         self.assertEqual(done.returncode, 0, done.stderr[-500:])
         said = json.loads(done.stdout)

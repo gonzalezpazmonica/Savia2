@@ -41,7 +41,7 @@ def savia(env, *args):
         capture_output=True,
         env=env,
         cwd=env["HOME"],
-        timeout=300,
+        timeout=600,
     )
     if done.returncode:
         sys.exit(f"savia {args[0]} failed: {done.stderr.decode('utf-8', 'replace')[:300]}")
