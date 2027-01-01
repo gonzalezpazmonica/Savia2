@@ -15,10 +15,10 @@ from unittest.mock import patch
 
 import test_upgrade
 from test_memory import needs_node
-from test_savia import HANG, Fresh, must
+from test_savia import HANG, Fresh, must, yes
 
+from s2 import catalog, kept, projects, proposals, recall, setup, start, ways
 from s2 import jobs as j
-from s2 import kept, projects, setup, start
 from s2 import memory as mem
 from s2 import transport as ct
 from s2.base import Stop, encode, parse
@@ -216,6 +216,150 @@ class Constrained(Fresh):
                 self.assertNotIn(IMPEDES, raw)
                 self.assertNotIn(HELD, raw)
                 self.assertNotIn('"constraints"', raw)
+
+    def lesson(self, failure=None, **more):
+        """A task reviewed with nothing against it, and what it proposes to learn."""
+        ident, digest = self.delivered(**more)
+        return ident, self.review(ident, digest, failure)["learned"]
+
+    def said_of_the_task(self):
+        """Every way a lesson can be read back. A new one belongs in this list."""
+        words = "split of two shifts review"
+        found = {
+            "recall": mem.recall(words)["notes"],
+            "class": mem.recall("[other]")["notes"],
+            "start": start.start()["memory"],
+            "how": ways.how(words)["known"],
+            "experience": mem.experience("meeting-agreements"),
+            "method": catalog.show("meeting-agreements")["experience"],
+        }
+        row = next(n for n in found["class"] if "[method:" in n["text"])
+        found["read"] = mem.view(row["id"])
+        # History needs a newer Cortex: what it would answer is stood in for.
+        with patch.object(recall, "versions", return_value={"id": row["id"], "versions": []}):
+            found["history"] = mem.view(row["id"], history=True)
+        return {name: encode(value).decode() for name, value in found.items()}
+
+    def test_a_lesson_says_it_too(self):
+        for failure in (None, "One shift was left empty"):
+            with self.subTest(failure=failure):
+                _, learned = self.lesson(failure, budget=2)
+                must(learned)
+        note, version = self.note()
+        for name, raw in self.said_of_the_task().items():
+            with self.subTest(output=name):
+                self.assertIn(HELD, raw)
+                self.assertIn(note, raw)
+        self.withdraw(note, version)
+        for name, raw in self.said_of_the_task().items():
+            with self.subTest(withdrawn=name):
+                self.assertNotIn(HELD, raw)
+                self.assertNotIn(IMPEDES, raw)
+
+    def test_a_lesson_never_carries_the_text_of_the_constraint(self):
+        with self.project("alpha"):
+            _, learned = self.lesson()
+            must(learned)
+            self.note()
+        with self.project("beta"):
+            (said,) = mem.experience("meeting-agreements")
+            self.assertIn(HELD, said)
+            self.assertNotIn(IMPEDES, said)
+            self.assertNotIn(GOAL, said)
+
+    def test_a_lesson_waiting_for_a_yes_says_it_too(self):
+        self.lesson()
+        note, _ = self.note()
+        (row,) = proposals.pending()["proposals"]
+        self.assertEqual((row["task"]["state"], row["task"]["viable"]), (HELD, False))
+        self.assertEqual(row["task"]["constraints"], [{"reference": note}])
+
+    def test_a_lesson_whose_constraints_cannot_be_asked(self):
+        _, learned = self.lesson()
+        must(learned)
+        with patch.object(mem, "constraints", side_effect=Stop("away")):
+            (said,) = mem.experience("meeting-agreements")
+        self.assertIn("constraints_not_checked", said)
+
+    def test_a_held_task_is_not_listed_as_delivered(self):
+        note, version = self.note()
+        ident, digest = self.delivered()
+        self.assertEqual(self.states(ident), ("delivered", "delivered", "delivered"))
+        self.review(ident, digest)
+        self.assertEqual(self.states(ident), (HELD, HELD, HELD))
+        self.withdraw(note, version)
+        self.assertEqual(self.states(ident), ("delivered", "delivered", "delivered"))
+
+    def test_impact_of_a_task_reviewed_before_the_constraint(self):
+        source, _ = self.note("The rota has two shifts")
+        ident, digest = self.delivered(refs=[source])
+        self.review(ident, digest)
+        self.note()
+        self.assertEqual(j.impact(source)["revalidate"][0]["last_state"], HELD)
+
+    def states(self, ident):
+        rows = (start.start()["open_tasks"], self.cli("task", "open"), j.pending())
+        return tuple(r["state"] for found in rows for r in found if r["id"] == ident)
+
+    def test_more_constraint_notes_than_one_search_reaches(self):
+        note, _ = self.note("[constraint: p-b] " + IMPEDES)
+        others = [{"text": f"[constraint:p-{n}x] Away", "source": "rota"} for n in range(51)]
+        for first in range(0, len(others), 10):
+            must(mem.remember(others[first : first + 10]))
+        ident, digest = self.delivered()
+        out = self.review(ident, digest)
+        self.assertEqual(out["state"], HELD)
+        self.assertEqual([c["reference"] for c in out["constraints"]], [note])
+
+    def test_when_they_cannot_all_be_read_nothing_passes(self):
+        """A memory that stops at its window and gives no way further back."""
+        ident, digest = self.delivered()
+        cut = [([], False), ([], False), ([], True)]
+        with patch.object(recall, "gather", return_value=(cut, None, None, None, [])):
+            with self.assertRaisesRegex(Stop, "too many constraint notes"):
+                self.review(ident, digest)
+        self.assertEqual(j.load(ident)["state"], "delivered")
+
+    def test_marks_after_labels_and_with_spaces(self):
+        for text in ("[lesson] [fact] [constraint:p-b] ", "[constraint :p-b] "):
+            with self.subTest(text):
+                note, version = self.note(text + IMPEDES)
+                ident, digest = self.delivered()
+                self.assertEqual(self.review(ident, digest)["constraints"][0]["reference"], note)
+                self.withdraw(note, version)
+
+    def test_a_mark_that_will_not_count_is_warned_of(self):
+        for text, warned in (
+            ("Note: [constraint:p-b] " + IMPEDES, True),
+            ("[constraint p-b] " + IMPEDES, True),
+            (NOTE, False),
+            ("An ordinary note", False),
+        ):
+            with self.subTest(text):
+                done = mem.remember([{"text": text, "source": "rota"}])
+                (row,) = done["proposals"]
+                self.assertEqual("warning" in row, warned)
+                self.assertNotIn(IMPEDES, row.get("warning", ""))
+                yes(done)
+
+    def test_a_task_that_tools_decided_and_is_held_can_be_refuted(self):
+        self.note()
+        script = self.root / "cover.sh"
+        script.write_text('#!/bin/sh\ngrep -q morning "$1" && echo covered\n')
+        kept.keep("cover", script, "Check both shifts", sample=[str(self.dest)])
+        ident = j.create(
+            "meeting-agreements",
+            GOAL,
+            [CRITERION],
+            checks=["c1=cover"],
+            affects=["p-b"],
+            budget=2,
+        )["id"]
+        j.delegate(ident)
+        digest = j.deliver(ident, self.dest)["sha256"]
+        out = self.review(ident, digest, "B was given a shift they cannot work")
+        self.assertEqual((out["state"], out["viable"]), ("refuted", False))
+        self.assertEqual(j.delegate(ident, change="Swap the shifts")["package"]["attempts"], 2)
 
     def test_the_text_only_where_the_note_can_be_read(self):
         with self.project("alpha"):
