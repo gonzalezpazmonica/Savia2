@@ -432,7 +432,11 @@ def capabilities(branch):
         lambda a: open_catalog.outcome(a.plan, a.result),
     )
     p.add_argument("plan")
-    p.add_argument("result", choices=list(open_catalog.RESULTS))
+    p.add_argument(
+        "result",
+        nargs="+",
+        help=f"One of {', '.join(open_catalog.RESULTS)}; with several methods, METHOD=RESULT",
+    )
     p = add(c, "show", "Load one guide.", guide)
     p.add_argument("id", help="Identifier, or a Savia command such as /sprint-status")
     p.add_argument("--arguments", default="", help="Text for a guide that takes arguments")

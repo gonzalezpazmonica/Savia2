@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- `./savia cap outcome` takes one result for each method of a plan, `ID=RESULT`, and adds `blocked` (something around the method did not let it run) and `unused`. Each one is sent to the catalogue on its own, and the screen you approve says which are counted. With several methods, a single `worked` or `failed` now sends nothing and asks whose it is; with one method the command works as before. A send that is only partly accepted says so, and repeating it counts nothing twice. An older catalogue is sent no result for one method: it is noted in Savia2 only. [How a result is counted](docs/TOOLS.md#how-a-result-is-counted)
+
 ## 0.8.0 · 2026-12-30
 
 **One memory for your programs, history for your notes and a full improvement cycle.**

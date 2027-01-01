@@ -56,7 +56,8 @@ It only looks: nothing is activated or chosen, and the state of the catalogue st
 ./savia cap choose g-1a2b3c4d 1 savia-skill-finance-cash-flow-analyst   # or: none
 ./savia cap show savia-skill-finance-cash-flow-analyst --plan g-1a2b3c4d
 ./savia cap check g-1a2b3c4d
-./savia cap outcome g-1a2b3c4d worked                                   # failed, partly
+./savia cap outcome g-1a2b3c4d worked                                   # failed, blocked, unused, partly
+./savia cap outcome g-1a2b3c4d ID=worked OTHER-ID=failed                # with several methods
 ```
 
 `choose` takes one candidate for one job of that plan, by its number, or `none` to do that job without a method. The first time it changes nothing: it gives the exact text of the choice, with the marks of the candidate (`unconfirmed source` included). The assistant asks you with that text under three options, ✓, ✎ and ✗, the same question and the same check as for [a proposal of memory](MEMORY.md). Only after your ✓ does the same command make the choice.
@@ -66,7 +67,19 @@ It only looks: nothing is activated or chosen, and the state of the catalogue st
 - **`none`** is noted by Savia2. The catalogue is not called and counts nothing.
 - **`show --plan`** tells the catalogue that the method was read. It only counts a result for methods that were read.
 - **`check`** shows your finish line and what the catalogue asks to see. It decides nothing: you say whether it worked.
-- **`outcome`** needs your ✓ too. The catalogue knows `ok` and `fail`, and notes them as seen by a person, once for each state. `partly` stays in Savia2 only.
+- **`outcome`** needs your ✓ too. The screen says, method by method, what the catalogue will count and what it will not. [How a result is counted](#how-a-result-is-counted).
+
+### How a result is counted
+
+| You say | The catalogue |
+|---|---|
+| `worked`, `failed` | Counts it for that method, as seen by a person, if it was read |
+| `blocked` | Is told, and counts nothing: something around the method did not let it run. It can be noted later |
+| `unused`, `partly` | Is not called. Savia2 notes it |
+
+With one method, `cap outcome PLAN RESULT` is enough. With several, `worked` and `failed` send nothing and ask whose result it is: name each one as `ID=RESULT`. A method you do not name is not counted, and can be said later. Only the identifier of the method, the result and who saw it are sent; the catalogue knows which edition was read.
+
+If the catalogue gets one result and refuses another, the answer says `partial`, and only what says `counted` is there. Run the same command again: it asks for your ✓ again and sends what is missing, never twice what was confirmed. A catalogue from before it took a result for one method gets no such result: Savia2 notes it and says so. With a single method it still counts `worked` and `failed`.
 
 `check` also shows the trail: what was chosen, when, the text you said yes to, and which methods the catalogue was told were read (`unconfirmed` if that was cut, or if the catalogue does not show it as read, for instance because the method did not fit in its budget). If an earlier choice was cut, the text of the next one names the method that the catalogue may still follow. Each command asks the catalogue for one fixed action, and `./savia call catalog evolve` is refused, so Savia2 cannot undo or forget anything there. You can, by hand, with the catalogue's own client, where the project is the folder `evolve/PLAN` of your Savia2 profile (`./savia doctor` shows it):
 

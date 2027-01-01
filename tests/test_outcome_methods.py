@@ -15,7 +15,7 @@ from s2.base import Stop, home
 
 # Like the catalogue since it takes `--of` and `blocked`. "old" in trouble.txt makes it the one
 # before, which argparse refuses on its own. "disk:ID" makes it fail for the result of one method.
-PARSER = '    o = p.parse_args(rest)\n'
+PARSER = "    o = p.parse_args(rest)\n"
 EACH = """
     word = root / "trouble.txt"
     older = word.exists() and "old" in word.read_text()
@@ -147,7 +147,9 @@ class Each(Picking):
         _, out = self.approve(plan, f"{A}=worked", f"{B}=failed")
         self.assertEqual(self.sent_results(), [("ok", [A]), ("fail", [B])])
         self.assertEqual(out["state"], "done")
-        self.assertEqual({k: v["state"] for k, v in out["methods"].items()}, {A: "counted", B: "counted"})
+        self.assertEqual(
+            {k: v["state"] for k, v in out["methods"].items()}, {A: "counted", B: "counted"}
+        )
         self.assertIn("already", self.say(plan, f"{A}=failed", rc=2)["error"])
 
     def test_a_loaded_method_that_did_not_run_gets_no_success(self):
@@ -358,9 +360,7 @@ class RealEach(Fresh):
             return
         self.assertEqual(states, ["counted", "counted"])
         kept = json.loads(seen.read_text())
-        self.assertEqual(
-            [(kept[m]["ok"], kept[m]["fail"]) for m in picks], [(1, 0), (0, 1)]
-        )
+        self.assertEqual([(kept[m]["ok"], kept[m]["fail"]) for m in picks], [(1, 0), (0, 1)])
 
 
 # Their own tests run in their file.
