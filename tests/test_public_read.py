@@ -874,6 +874,27 @@ class TaskContext(unittest.TestCase):
                     self.assertNotIn("reduced_context", out)
         self.assertEqual(self.commands, [])
 
+    def test_an_intention_that_was_cut_says_so(self):
+        words = "fig " * 300
+        out = self.given(full_packet(), words)
+        self.assertIn(f"first 1024 of {len(words.strip())} bytes", out["intent_cut"])
+        self.assertEqual(len(self.requests[0]["intent"].encode()), 1023)
+        # In bytes, not in characters, and never half of one.
+        self.assertIn("first 1024 of 1200 bytes", self.given(full_packet(), "ñ" * 600)["intent_cut"])
+        self.assertNotIn("intent_cut", self.given(full_packet(), "a" * 1024))
+
+    def test_what_waits_is_given_as_its_first_line_which_may_be_cut(self):
+        note = element("p1", state="condition_not_met", first_line="Water the fig", kind="note")
+        untold = element("p2", state="condition_not_met", first_line=None, kind="claim")
+        due = element("p3", state="due", first_line="Prune the fig", kind="intention")
+        out = self.given(packet(pending=[note, untold, due]))
+        for number, ident in ((0, "p1"), (2, "p3")):
+            part = out["pending"][number]["part"]
+            self.assertIn("first line", part)
+            self.assertIn("may be cut", part)
+            self.assertIn(f"./savia memory read {ident}", part)
+        self.assertNotIn("part", out["pending"][1])
+
     def test_a_claim_and_its_objection_go_together_or_not_at_all(self):
         data = packet(
             claims=[claim("c1", "A" * 90, objections=["o1"])],
