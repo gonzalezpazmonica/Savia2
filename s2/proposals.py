@@ -546,6 +546,9 @@ def gather():
 
     What waited in the outbox without a yes becomes a proposal, one for each note.
     """
+    from . import variants  # which uses this module
+
+    variants.scrub()
     box, out = private(home() / memory.OUTBOX), {}
     cut = [p for d in (box, folder()) for p in d.glob("tmp*")]
     if not cut and not any(box.glob("*.json")) and not any(folder().glob("p-*.json")):

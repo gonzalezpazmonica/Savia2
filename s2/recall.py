@@ -530,23 +530,24 @@ def recall(query=None, limit=5, budget=1600):
 
 def lost_sources(rows):
     """The sources of the lessons whose task used a note that has since been withdrawn."""
-    # Tasks are built on the memory, so they are only reached from here when asked.
-    from . import jobs
+    # Tasks and variants are built on the memory, so they are only reached from here when asked.
+    from . import jobs, variants
 
     unreadable = (Stop, OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired)
-    used = {}
+    used, lost = {}, set()
     for source in {r["source_ref"] for r in rows if "[method:" in (r["text"] or "")[:240]}:
         if not source.startswith("savia2:"):
             continue
         try:
             # Where no program checks the yes, the source also says who stated it.
             job = jobs.load(source.removeprefix("savia2:").removesuffix(consent.SUFFIX))
-            if job["sources"]:
+            if variants.gone(job):
+                lost.add(source)
+            elif job["sources"]:
                 used.setdefault(job["memory"], {})[source] = job["sources"]
         except unreadable:
             # A task of another profile: nothing is known.
             continue
-    lost = set()
     # One read for each memory, however many lessons it left.
     for name, tasks in used.items():
         try:

@@ -45,7 +45,7 @@ If only a part can be transferred, keep that part. Knowing which cases need a sp
 
 ## What Savia2 may change by itself
 
-- **During a task**, it may reorder steps, leave out context that does not help, bring a tool or change executor, within its mandate. That arrangement is discarded when the task ends. What stays on your computer about variants is which identifiers were variants, to tell you later what became of them, and which ones failed.
+- **During a task**, it may reorder steps, leave out context that does not help, bring a tool or change executor, within its mandate. That arrangement is discarded when the task ends. What stays on your computer about variants is which identifiers were variants and a digest of the task of each, to tell you later what became of them, and which ones failed.
 - **Between tasks**, it may *propose* a lasting variant, with its scope, the evidence compared, the previous version and the condition that withdraws it. You decide, with an independent check.
 - **If its code has to change**, it may prepare an isolated patch that can be undone.
 
@@ -73,7 +73,7 @@ During a task Savia2 takes, on its own, the newest approved variant in force for
 
 Before every use the note is read by its identifier: still in force, same scope key by key, tool at the digest it names. A search only finds it. A scope with no variant goes to review, however similar another one is, and so does a task when the memory cannot say whether a variant is still in force. A note withdrawn on this computer, or approved to be withdrawn or replaced, no longer counts even if the memory still shows it: that goes for the variant, its source and the note of its tool.
 
-A mandate takes a variant with `task create --variant ID --scope KEY=VALUE`, one `--scope` per key: the same check, and its package carries the settings.
+A mandate takes a variant with `task create --variant ID --scope KEY=VALUE`, one `--scope` per key: the same check, and its package carries the settings. The mandate keeps only identifiers and digests of the variant; the rest is read from its note when it is needed. A lesson names the evidence: once its variant no longer counts, a lesson that waits for you loses those words, and one already saved is not repeated.
 
 What it does not do:
 

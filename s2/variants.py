@@ -8,6 +8,9 @@ A note retired here does not count, whatever the memory still says: see retired(
 
 Two private files help and can never enable one: the identifiers seen, to say what became of them,
 and the combinations that failed, so that they are not tried again. Neither holds data of a task.
+
+What a card says stays in its note. A mandate records HELD and reads the rest again when it needs it,
+so that nothing of a retired variant is left in it. A lesson names the evidence: see scrub().
 """
 
 import contextlib
@@ -16,7 +19,7 @@ import re
 import shlex
 import subprocess
 
-from . import brains, brief, kept, memory, projects, proposals, recall
+from . import brains, brief, consent, kept, memory, projects, proposals, recall
 from . import transport as ct
 from .base import Stop, encode, home, line, lock, name, need, read, save, sha, utc, visible
 
@@ -26,6 +29,9 @@ REFUSED = "variants/refused.json"
 UNDECIDED = 3
 # The most one search returns.
 WINDOW = 50
+# All that a mandate records of its variant: identifiers and digests, no word of its card.
+HELD = ("id", "version", "key", "sources")
+EVIDENCED = ", evidence: "
 VALUE = re.compile(r"[A-Za-z0-9._+-]{1,60}")
 EVIDENCE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/#-]{0,119}")
 HEAD = re.compile(r"\[variant:([a-z0-9-]+)((?: [a-z0-9-]+=[A-Za-z0-9._+-]+)+)\] ")
@@ -136,6 +142,11 @@ def seen(space):
     return read(home() / SEEN, {}).get(space, {})
 
 
+def mark(space, task):
+    """How seen() tells the task of a variant: by a digest, not by its words."""
+    return sha(encode([space, task]))
+
+
 def remember(space, found):
     """Which identifiers were variants, and of what. It only helps to say what became of them."""
     with lock():
@@ -157,8 +168,8 @@ def noting(given, approve):
             if card and row["verified"]:
                 with brains.using(memory.destination(rec)):
                     ident = row["observe"][0]["record_id"]
-                    what = {"task": card["task"], "scope": card["scope"]}
-                    remember(ct.space(ct.configuration()), {ident: what})
+                    space = ct.space(ct.configuration())
+                    remember(space, {ident: mark(space, card["task"])})
     return out
 
 
@@ -210,7 +221,8 @@ def found(cfg, task, scope, project):
         queries += [("search", m, {"project": project}) for m in marks]
     rows = [] if ct.is_new(cfg) else ct.recall(cfg, queries, WINDOW)["records"]
     idents = [r["record_id"] for r in rows if (parse(r["text"]) or {}).get("task") == task]
-    before = [i for i, what in seen(ct.space(cfg)).items() if what["task"] == task]
+    space = ct.space(cfg)
+    before = [i for i, what in seen(space).items() if what == mark(space, task)]
     return list(dict.fromkeys(idents + before))
 
 
@@ -243,17 +255,72 @@ def tool_note(rec):
     return None
 
 
-def unfit(cfg, row, card, project, failed=True):
-    """Why this variant, read just now, cannot be used. None if it can, with its tool."""
-    source = card["source_note"]
-    why = retired(row["record_id"])
+def lapsed(cfg, ident, source):
+    """Why a variant no longer counts, by its note or by the one it rests on, or None. Nothing of
+    its card is told before this is asked.
+    """
+    why = retired(ident)
     if why:
-        return why, None
+        return why
     gone = source and retired(source)
     if gone:
-        return f"its source note {gone}", None
+        return f"its source note {gone}"
     if source and not live(cfg, [source])[source]:
-        return "its source note was withdrawn", None
+        return "its source note was withdrawn"
+    return None
+
+
+def rests_on(card):
+    return [card["source_note"]] if card["source_note"] else []
+
+
+def gone(job):
+    """Whether the variant of a task, or a note it rests on, no longer counts. False if nothing
+    can be known: a memory that does not answer.
+    """
+    held = job.get("variant")
+    if not held:
+        return False
+    idents = [held["id"], *held.get("sources", ())]
+    if any(retired(i) for i in idents):
+        return True
+    with contextlib.suppress(*kept.SILENT):
+        with brains.using(job["memory"]):
+            return not all(live(ct.configuration(), idents).values())
+    return False
+
+
+def scrub():
+    """A lesson that waits for the person names the evidence of its variant, in the words of its
+    card. Once the variant is retired, they leave the profile: the lesson keeps the identifiers.
+    """
+    from . import jobs  # which imports this module
+
+    for rec in proposals.stored()[0]:
+        note = rec["notes"][0] if rec["notes"] else {}
+        source = note.get("source", "")
+        if EVIDENCED not in note.get("text", "") or not source.startswith("savia2:"):
+            continue
+        job = None
+        with contextlib.suppress(*kept.SILENT):
+            job = jobs.load(source.removeprefix("savia2:").removesuffix(consent.SUFFIX))
+        if not job or not gone(job):
+            continue
+        with lock():
+            now = read(proposals.place(rec["id"]))
+            if not now:
+                continue
+            had = [*now.pop("before", []), now["notes"][0]["text"]]
+            now["notes"][0]["text"] = now["notes"][0]["text"].rsplit(EVIDENCED, 1)[0]
+            proposals.erase(had)
+            save(proposals.place(rec["id"]), now)
+
+
+def unfit(cfg, row, card, project, failed=True):
+    """Why this variant, read just now, cannot be used. None if it can, with its tool."""
+    why = lapsed(cfg, row["record_id"], card["source_note"])
+    if why:
+        return why, None
     try:
         rec = kept.find(card["tool"], recall.owner(row["text"], row.get("project")) or None)
     except Stop:
@@ -268,9 +335,9 @@ def unfit(cfg, row, card, project, failed=True):
     if state == "silent":
         return "the note of its tool could not be checked", None
     note = tool_note(rec)
-    gone = note and retired(note)
-    if gone:
-        return f"the note of its tool {gone}", None
+    left = note and retired(note)
+    if left:
+        return f"the note of its tool {left}", None
     why = failed and refused(combination(ct.space(cfg), row, card))
     if why:
         return f"rejected before ({why}), and nothing has changed since", None
@@ -297,7 +364,11 @@ def looked(task, scope, project, skip):
             if ident in before:
                 out.append(f"{ident} no longer a variant of this task")
             continue
-        noted[ident] = {"task": task, "scope": card["scope"]}
+        noted[ident] = mark(space, task)
+        why = lapsed(cfg, ident, card["source_note"])
+        if why:
+            out.append(f"{ident} {why}")
+            continue
         if card["scope"] != scope:
             out.append(f"{ident} other scope ({written(card['scope'])})")
             continue
@@ -384,16 +455,19 @@ def run(task, scope, args, extra=b""):
 
 
 def usable(ident, scope, again=True):
-    """What a mandate records of the variant it uses, if it is in force now and of the scope that
-    the mandate declares. With `again`, one that failed its check is not taken.
+    """The variant a mandate uses, if it is in force now and of the scope that the mandate
+    declares. With `again`, one that failed its check is not taken. A mandate records only HELD:
+    its scope is not among them, and the key tells that the card has not changed, scope included.
     """
     cfg = ct.configuration()
     row = live(cfg, [memory.rid(ident)])[ident]
     need(row and not kept.withdrawn_here(ident), f"The variant {ident} was withdrawn.")
     card = parse(row["text"])
     need(card, "That note is not a variant.")
+    why = lapsed(cfg, ident, card["source_note"])
+    need(not why, f"The variant {ident} cannot be used: {why}.")
     need(
-        card["scope"] == declared(scope),
+        scope is None or card["scope"] == declared(scope),
         f"The variant {ident} is of another scope ({written(card['scope'])}).",
     )
     project = projects.active()
@@ -407,5 +481,6 @@ def usable(ident, scope, again=True):
         "id": ident,
         "version": row["version"],
         "key": combination(ct.space(cfg), row, card),
+        "sources": rests_on(card),
         **{k: card[k] for k in ("task", "scope", "tool", "digest", "settings", "evidence")},
     }
