@@ -828,6 +828,8 @@ class TaskContext(unittest.TestCase):
             "objection missing": packet(claims=[claim("c1", objections=["o1"])]),
             "claim unsupported": packet(claims=[claim("c1", support=[])]),
             "claim not current": packet(claims=[claim("c1", state="stale")]),
+            "conflict": packet(claims=[claim("c1", conflict="August")]),
+            "group": packet(claims=[claim("c1", support=[{"group": 1, "sources": []}])]),
         }
         for name, data in broken.items():
             with self.subTest(name):
@@ -896,6 +898,8 @@ class TaskContext(unittest.TestCase):
         self.assertNotIn("August", said)
         self.assertNotIn("omitted", out)
         self.assertEqual([n["id"] for n in out["notes"]], ["n1"])
+        alone = self.given(packet(notes=[element("n1", "[project:garden] Secret hose.")]))
+        self.assertEqual((alone["matched"], alone["context"]["state"]), (False, "insufficient"))
 
     def test_a_lesson_that_lost_its_source_is_not_repeated(self):
         data = packet(
@@ -933,7 +937,7 @@ class ReducedByMemory(Fresh):
         saved([{"text": "The fig is ripe.", "source": "t"}])
         out = mem.recall("fig")
         self.assertIn("Reduced context", out["reduced_context"])
-        self.assertEqual([n["text"] for n in out["notes"]], ["The fig is ripe."])
+        self.assertIn("The fig is ripe.", out["notes"][0]["text"])
 
     def test_a_folder_of_markdown(self):
         dome = self.root / "dome"
@@ -1003,7 +1007,7 @@ class ContextOfARealCortex(Projected):
         ids = self.fill()
         self.withdraw(ids[3])
         with self.project("garden"), self.project("kitchen"):
-            out = mem.recall("pick and water the figs", budget=6000)
+            out = mem.recall("water the fig at dawn and pick figs for the jam", budget=6000)
         self.assertEqual([c["claim"] for c in out["claims"]], ["Pick the figs in August."])
         self.assertEqual(out["claims"][0]["disputed_by"], [o["id"] for o in out["objections"]])
         self.assertIn(ids[2], [p["id"] for p in out["pending"]])

@@ -96,7 +96,8 @@ def cortex(repo):
         out = {"mcp": cfg["mcp"], "tools": tools(lambda: ct.server(cfg)), "fields": found}
         # Both are used together with the fields and with `cortex read`.
         kept, told = (same and found and gain(str(repo)) for gain in (history, where))
-        return {**out, "read": same, "history": kept, "where": told}
+        gains = {"history": kept, "where": told, "context": context(str(repo))}
+        return {**out, "read": same, **gains}
 
 
 def where(repo):
@@ -298,6 +299,90 @@ def correcting(cfg):
     except Stop as e:
         need("INVALID_INPUT" in str(e), f"a note cannot be corrected. {e}")
         return False
+    return True
+
+
+# The lists of a context packet, and all that its head may hold.
+PACKET = ("claims", "notes", "objections", "pending", "gaps")
+HEAD = {"schema_version", "layer", "content_role", "grants", "snapshot", "state", "reasons"}
+HEAD |= {"coverage", *PACKET}
+NOT_CONTEXT = "Incompatible Cortex answer to `cortex context`."
+
+
+def packet(answer):
+    """The context packet in its summary layer, checked. None for an answer of an older shape,
+    which says nothing of itself. A packet that breaks its contract stops: it grants nothing, and
+    a head with more in it than is known may.
+    """
+    if answer is None or (
+        type(answer) is dict and not {"layer", "grants", "content_role"} & set(answer)
+    ):
+        return None
+    try:
+        need(set(answer) == HEAD and answer["layer"] == "summary", NOT_CONTEXT)
+        need(answer["grants"] == "none", NOT_CONTEXT)
+        need(answer["content_role"] == "untrusted_data", NOT_CONTEXT)
+        coverage = answer["coverage"]
+        numbers = [coverage["left_out"], coverage["terms_not_searched"]]
+        need(all(type(n) is int for n in numbers), NOT_CONTEXT)
+        strings = [answer["state"], *answer["reasons"]]
+        named = []
+        for section in PACKET:
+            need(type(answer[section]) is list, NOT_CONTEXT)
+            for item in answer[section]:
+                strings += [item["id"], item["source_ref"], item["state"]]
+                strings.append(item["observed_at"])
+                need(type(item.get("conflict", {})) is dict, NOT_CONTEXT)
+                named += [*item.get("objections", []), *item.get("disputes", [])]
+                links = item.get("rests_on", [])
+                strings += [v for link in links for v in (link["id"], link["kind"])]
+                need(all(type(link["met"]) is bool for link in links), NOT_CONTEXT)
+                if section in ("claims", "notes", "objections"):
+                    need(item["fragments"] and type(item["text_bytes"]) is int, NOT_CONTEXT)
+                    for part in item["fragments"]:
+                        strings.append(part["text"])
+                        need(type(part["start_byte"]) is type(part["end_byte"]) is int, NOT_CONTEXT)
+                if section in ("claims", "gaps"):
+                    counted = (item["support_groups"], item["threshold"])
+                    need(all(type(n) is int for n in counted), NOT_CONTEXT)
+                    for group in item["support"]:
+                        need(type(group["group"]) in (str, type(None)), NOT_CONTEXT)
+                        strings += [s[k] for s in group["sources"] for k in ("id", "source_ref")]
+                # A rule without support is never one in force.
+                if section == "claims":
+                    need(item["state"] == "current" and item["support"], NOT_CONTEXT)
+                if section == "pending":
+                    need(item["state"] in ("condition_not_met", "due"), NOT_CONTEXT)
+                    need(type(item["first_line"]) in (str, type(None)), NOT_CONTEXT)
+        need(all(type(s) is str for s in (*strings, *named)), NOT_CONTEXT)
+        ids = [item["id"] for section in PACKET for item in answer[section]]
+        # An objection and what it disputes come together.
+        need(len(set(ids)) == len(ids) and set(named) <= set(ids), NOT_CONTEXT)
+    except (KeyError, TypeError, AttributeError):
+        raise Stop(NOT_CONTEXT) from None
+    return answer
+
+
+def context(repo):
+    """Whether it gives the context of a task, within a project and without what was withdrawn.
+    A gain, never a condition: without it, notes are found by their words.
+    """
+    with components.sandbox() as tmp:
+        cfg = ct.synthetic(tmp, repo)
+        (tmp / "scope.json").write_bytes(encode({"principal": "rehearsal", "namespace": "test"}))
+        try:
+            ct.invoke(cfg, "init", {})
+            sent = batch(["The fig is ripe.", "The fig is sour.", "The fig is gone."])
+            for note, project in zip(sent["observe"], ("one", "two", "one")):
+                note["project"] = project
+            rows = ct.invoke(cfg, "batch", sent)[0]["observe"]
+            ripe, _, gone = (r["record_id"] for r in rows)
+            ct.invoke(cfg, "batch", batch([], [(gone, 1)]))
+            asked = {"intent": "fig", "project": "one", "layer": "summary"}
+            found = packet(ct.context(cfg, asked)[0])
+            need(found and [n["id"] for n in found["notes"]] == [ripe], "context")
+        except NO_GAIN:
+            return False
     return True
 
 

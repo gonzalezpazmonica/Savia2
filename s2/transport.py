@@ -71,7 +71,7 @@ def verify_builtin():
 def engine():
     entry = components.ready("cortex")
     if entry:
-        gains = {k: True for k in ("history", "where") if entry.get(k)}
+        gains = {k: True for k in ("history", "where", "context") if entry.get(k)}
         read = entry.get("read", False)
         return {"repo": entry["path"], "mcp": entry["mcp"], "read": read, **gains}
     verify_builtin()
@@ -615,8 +615,19 @@ def invoke(cfg, op, args):
     return run(cfg, cmd, args)
 
 
-def run(cfg, cmd, args, most=12 * 1024 * 1024):
-    """One command of Cortex: what it answered and its warnings."""
+def context(cfg, asked):
+    """The context of a task, as `cortex context` writes it. None when this Cortex does not know
+    the command. Any other failure stops: nothing else is read instead.
+    """
+    cmd = [str(Path(cfg["repo"]) / "src/cli.ts"), "context", *paths(cfg), "--json"]
+    return run(cfg, cmd, asked, optional=True)
+
+
+def run(cfg, cmd, args, most=12 * 1024 * 1024, optional=False):
+    """One command of Cortex: what it answered and its warnings.
+
+    With `optional`, None for a command that it does not know: it only answers how it is used.
+    """
     src = Path(cfg["repo"]) / "src"
     proc = subprocess.run(
         node() + cmd,
@@ -626,6 +637,8 @@ def run(cfg, cmd, args, most=12 * 1024 * 1024):
         cwd=src.parent,
         timeout=18,
     )
+    if optional and proc.returncode == 2 and proc.stderr.startswith(b"Usage:"):
+        return None, []
     error, detail, warnings = said(proc.stderr)
     if proc.returncode:
         fail(error, detail, cfg)
