@@ -1,0 +1,258 @@
+"""A task created from what was read in the memory stays tied to the criteria that decided it."""
+
+from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
+
+from test_memory import needs_node
+from test_savia import Fresh, must, yes
+
+from s2 import jobs as j
+from s2 import memory as mem
+from s2 import setup
+from s2.base import Stop, encode, home, read, save
+
+PREFERENCE = "quiero que la lámpara funcione sin internet"
+OFFERS = [
+    "Oferta de lámpara Alba: 20 euros, mando con cable",
+    "Oferta de lámpara Brisa: 35 euros, necesita internet",
+    "Oferta de lámpara Cima: 28 euros, botón en la base",
+    "Oferta de lámpara Duna: 31 euros, necesita internet",
+]
+DRAFT = "Elijo la lámpara Alba porque quiero que la lámpara funcione sin internet.\n"
+GOAL = "Choose one of the four lamp offers"
+
+
+class Case:
+    """The rehearsal, for each kind of memory."""
+
+    def setUp(self):
+        super().setUp()
+        self.choose()
+        self.preference = self.note(PREFERENCE, "preference")
+        for offer in OFFERS:
+            self.note(offer, "fact")
+        self.dest.write_text(DRAFT)
+
+    def note(self, text, kind):
+        done = yes(mem.remember([{"text": text, "source": "test", "kind": kind}]))
+        return done["observe"][0]["record_id"]
+
+    def withdraw(self, ident):
+        must(mem.change([], ident, 1, "Not any more"))
+
+    def consult(self, query="lámpara"):
+        return self.cli("memory", "recall", query)
+
+    def create(self, *more, goal=GOAL, rc=0):
+        return self.cli(
+            "task", "create", "meeting-agreements", goal, "--criterion", "One offer", *more, rc=rc
+        )
+
+    def bound(self, ident):
+        return [r["id"] for r in j.load(ident).get("bound", [])]
+
+    def deliver(self, ident, rc=0):
+        self.cli("task", "delegate", ident)
+        return self.cli("task", "deliver", ident, str(self.dest), rc=rc)
+
+    # C1, C2
+    def test_what_would_be_bound_is_shown_before_the_task_exists(self):
+        self.consult()
+        out = self.create(rc=3)
+        self.assertFalse(out["created"])
+        (row,) = out["would_bind"]
+        self.assertIn(PREFERENCE, row["text"])
+        self.assertEqual(
+            (row["class"], row["version"], row["applies_to"]), ("preference", 1, "all")
+        )
+        self.assertEqual(list(j.every()), [])
+        made = self.create("--decided-by", row["ref"])
+        self.assertEqual(
+            made["bound"], [{"id": self.preference, "version": 1, "applies_to": "all"}]
+        )
+        self.assertEqual(self.bound(made["id"]), [self.preference])
+        self.assertEqual(j.load(made["id"])["sources"], [])
+
+    def test_only_what_decided_is_bound(self):
+        other = self.note("La lámpara del pasillo, decidido, es blanca", "decision")
+        self.consult()
+        rows = self.create(rc=3)["would_bind"]
+        self.assertEqual(len(rows), 2)
+        ref = next(r["ref"] for r in rows if PREFERENCE in r["text"])
+        made = self.create("--decided-by", ref)
+        self.assertEqual(self.bound(made["id"]), [self.preference])
+        self.assertNotIn(other, str(j.load(made["id"])["bound"]))
+
+    def test_a_reference_that_was_not_read_is_refused(self):
+        self.consult()
+        for bad in (["--decided-by", "r00000000"], ["--decided-by", "none", "--decided-by", "x"]):
+            self.create(*bad, rc=2)
+        self.assertEqual(list(j.every()), [])
+
+    def test_how_and_read_consult_too(self):
+        for args in (
+            ("how", "choose lamp", "--said", "la lámpara"),
+            ("memory", "read", self.preference),
+        ):
+            with self.subTest(args[0]):
+                (home() / "consulted.json").unlink(missing_ok=True)
+                self.cli(*args)
+                rows = self.create(rc=3)["would_bind"]
+                self.assertEqual([PREFERENCE in r["text"] for r in rows], [True])
+
+    # C5
+    def test_the_rehearsal_end_to_end(self):
+        self.consult()
+        explicit = self.create("--source", self.preference)["id"]
+        # The one without a link is no longer created the ordinary way.
+        ref = self.create(rc=3)["would_bind"][0]["ref"]
+        tied = self.create("--decided-by", ref)["id"]
+        self.assertEqual(self.bound(explicit), [self.preference])
+        self.withdraw(self.preference)
+        for ident in (explicit, tied):
+            with self.subTest(ident):
+                self.cli("task", "delegate", ident, rc=2)
+                self.assertFalse(j.show(ident)["valid"])
+        self.assertEqual({job["state"] for job in j.every()}, {"ready"})
+
+    def test_a_delivery_already_assigned_is_blocked(self):
+        self.consult()
+        ref = self.create(rc=3)["would_bind"][0]["ref"]
+        ident = self.create("--decided-by", ref)["id"]
+        self.cli("task", "delegate", ident)
+        self.withdraw(self.preference)
+        out = self.cli("task", "deliver", ident, str(self.dest), rc=2)
+        self.assertIn("what matters", out["error"].lower())
+        self.assertEqual(j.load(ident)["state"], "assigned")
+
+    def test_a_task_made_without_reading_behaves_as_before(self):
+        made = self.create()
+        self.assertEqual(
+            set(made), {"id", "state", "until", "attempts", "budget"}, "nothing new in the answer"
+        )
+        self.assertNotIn("bound", j.load(made["id"]))
+        self.withdraw(self.preference)
+        self.deliver(made["id"])
+        shown = j.show(made["id"])
+        self.assertTrue(shown["valid"])
+        self.assertEqual(shown["goal"], GOAL)
+
+    def test_the_start_of_a_session_is_not_a_consultation(self):
+        self.cli("start")
+        self.assertIn("id", self.create())
+
+    def test_a_consultation_does_not_last_for_ever(self):
+        self.consult()
+        later = (datetime.now(timezone.utc) + timedelta(days=2)).isoformat()
+        with patch("s2.basis.utc", return_value=later):
+            self.assertIn("id", j.create("meeting-agreements", GOAL, ["One offer"]))
+
+    # C4
+    def test_after_withdrawal_nothing_repeats_the_criterion(self):
+        self.consult()
+        ref = self.create(rc=3)["would_bind"][0]["ref"]
+        # The mandate itself may quote the criterion.
+        goal = "Choose a lamp: " + PREFERENCE
+        ident = self.create("--decided-by", ref, goal=goal)["id"]
+        self.cli("task", "delegate", ident)
+        self.cli("task", "cancel", ident, "--reason", PREFERENCE)
+        other = self.create("--decided-by", ref, goal=goal)["id"]
+        self.withdraw(self.preference)
+        said = [
+            self.cli("task", "show", ident, rc=3),
+            self.cli("task", "show", other, rc=3),
+            self.cli("task", "delegate", other, rc=2),
+            self.cli("start"),
+            self.cli("memory", "impact", self.preference),
+            self.cli("memory", "maintenance"),
+        ]
+        self.assertNotIn("sin internet", encode(said).decode())
+        self.assertIn("what matters", said[1]["ask"].lower())
+        # The offers are facts and stay; the tasks do not repeat what was concluded from them.
+        self.assertNotIn("Alba", encode(said[:3]).decode())
+        self.assertEqual(said[4]["dependencies"], 2)
+        self.assertEqual(said[5]["tasks_affected"], 1)
+
+    def test_the_facts_stay_and_a_comparison_of_facts_is_possible(self):
+        self.consult()
+        ref = self.create(rc=3)["would_bind"][0]["ref"]
+        self.create("--decided-by", ref)
+        self.withdraw(self.preference)
+        self.assertEqual(len([n for n in mem.recall("Oferta")["notes"]]), 4)
+        self.consult()
+        made = self.create("--decided-by", "none")
+        self.dest.write_text("Alba 20, Brisa 35, Cima 28, Duna 31 euros.\n")
+        self.deliver(made["id"])
+
+    def test_corrected_blocks_as_withdrawn_does(self):
+        self.consult()
+        ref = self.create(rc=3)["would_bind"][0]["ref"]
+        ident = self.create("--decided-by", ref)["id"]
+        new = [{"text": "[shared] [preference] quiero mando a distancia", "source": "test"}]
+        must(mem.change(new, self.preference, 1, "Changed my mind"))
+        self.assertFalse(j.show(ident)["valid"])
+
+    def test_withdrawn_between_reading_and_creating_is_told(self):
+        self.consult()
+        self.withdraw(self.preference)
+        out = self.create(rc=3)
+        self.assertEqual((out["would_bind"], out["changed_since_read"]), ([], 1))
+        self.assertNotIn("sin internet", encode(out).decode())
+        self.assertIn("id", self.create("--decided-by", "none"))
+
+    # C3
+    def test_more_than_three_are_held_as_one_set(self):
+        for i in range(4):
+            self.note(f"La lámpara, preferencia número {i}", "preference")
+        self.consult("[preference]")
+        rows = self.create(rc=3)["would_bind"]
+        self.assertEqual(len(rows), 5)
+        args = [x for r in rows for x in ("--decided-by", r["ref"])]
+        made = self.create(*args)
+        self.assertEqual(len(made["bound"]), 5)
+        self.assertIn("one set", made["note"])
+        packet = self.cli("task", "delegate", made["id"])["package"]
+        self.assertEqual(len(packet["references"]), 1)
+        self.assertRaises(Stop, mem.references, [r["id"] for r in made["bound"]])
+        self.withdraw(made["bound"][-1]["id"])
+        self.cli("task", "deliver", made["id"], str(self.dest), rc=2)
+
+    # C6
+    def test_a_bound_note_grants_nothing(self):
+        self.consult()
+        ref = self.create(rc=3)["would_bind"][0]["ref"]
+        bound = j.load(self.create("--decided-by", ref)["id"])
+        plain = j.load(self.create("--decided-by", "none")["id"])
+        for key in ("effect", "budget", "checks", "inputs", "sources"):
+            self.assertEqual(bound[key], plain[key])
+
+    # State that is damaged or made before
+    def test_a_damaged_record_of_what_was_read_is_told(self):
+        self.consult()
+        (home() / "consulted.json").write_text("{")
+        self.create(rc=2)
+        self.assertEqual(list(j.every()), [])
+        self.assertIn("id", self.create("--decided-by", "none"))
+        self.consult()
+        self.create(rc=3)
+
+    def test_a_task_saved_before_this_still_works(self):
+        ident = self.create("--source", self.preference)["id"]
+        file = j.path(ident)
+        job = read(file)
+        self.assertNotIn("bound", job)
+        save(file, job)
+        self.deliver(ident)
+
+
+class Dome(Case, Fresh):
+    def choose(self):
+        dome = self.root / "dome"
+        dome.mkdir()
+        setup.answer("memory", f"dome:{dome}")
+
+
+@needs_node
+class Cortex(Case, Fresh):
+    def choose(self):
+        setup.answer("memory", "own")
