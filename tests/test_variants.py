@@ -8,7 +8,7 @@ from test_fields import EDITION, needs_fields
 from test_memory import needs_node
 from test_savia import Fresh, must, yes
 
-from s2 import components, kept, projects, setup, variants, ways
+from s2 import components, kept, projects, proposals, setup, variants, ways
 from s2 import jobs as j
 from s2 import memory as mem
 from s2 import transport as ct
@@ -278,6 +278,101 @@ class Chosen(Base):
             Stop, "withdrawn", self.task, because="x", variant=ident, scope=SCOPE
         )
 
+    def marked(self, scope=None):
+        """A variant with a mark of its own in every field of its card that holds words."""
+        marks = {
+            "task": "zebratask",
+            "scope": "zebrascope",
+            "settings": "zebrasetting",
+            "evidence": "ev:zebraevidence",
+            "invalid_if": "Zebrainvalid changes.",
+        }
+        # The others are the name and digest of a kept tool, and identifiers of notes. A new field
+        # of the card has to take its side here.
+        self.assertEqual(set(marks) | {"tool", "digest", "source_note"}, set(variants.CARD))
+        scope = scope or {"origin": marks["scope"]}
+        out = must(
+            variants.propose(
+                marks["task"],
+                scope,
+                "echo-tool",
+                {"tag": marks["settings"]},
+                [marks["evidence"]],
+                marks["invalid_if"],
+                "test",
+            )
+        )
+        return out["observe"][0]["record_id"], scope, [*marks.values(), "Zebrainvalid"]
+
+    def kept_by_savia(self):
+        """Every byte that Savia2 keeps by itself, outside the files of the memory."""
+        theirs = (".sqlite", ".sqlite-wal", ".sqlite-shm", ".withdrawn", ".md")
+        return {
+            str(p.relative_to(home())): p.read_bytes().decode("utf-8", "replace")
+            for p in home().rglob("*")
+            if p.is_file() and not p.name.endswith(theirs)
+        }
+
+    def test_c4_nothing_of_a_retired_variant_stays_or_shows(self):
+        ident, scope, marks = self.marked()
+        ready = self.task(because="x", variant=ident, scope=scope)
+        gone = self.task(because="x", variant=ident, scope=scope)
+        j.cancel(gone, "not needed")
+        done = self.task(because="x", variant=ident, scope=scope)
+        j.delegate(done)
+        j.deliver(done, self.dest)
+        digest = j.load(done)["delivery"]["sha256"]
+        learned = j.review(done, digest, "s2-reviewer", ["c1=L1 ok", "c2=L1 ok"])["learned"]
+        self.assertIn("ev:zebraevidence", learned["proposals"][0]["text"])
+        shown = j.show(ready)
+        self.assertTrue(shown["valid"])
+        self.assertEqual(shown["variant"]["settings"], {"tag": "zebrasetting"})
+        variants.pick("zebratask", scope)
+        self.withdraw(ident)
+        outputs = {
+            "ready": j.show(ready),
+            "cancelled": j.show(gone),
+            "reviewed": j.show(done),
+            "pending": proposals.pending(),
+            "same scope": variants.pick("zebratask", scope)[1],
+            "other scope": variants.pick("zebratask", {"origin": "east"})[1],
+        }
+        # The scope asked for is the caller's own word, so the lines that say it are left aside.
+        outputs["same scope"] = outputs["same scope"].replace("origin=zebrascope", "")
+        for where, out in {**outputs, **self.kept_by_savia()}.items():
+            said = json.dumps(out).replace("zebratask with", "")
+            for mark in marks:
+                self.assertNotIn(mark, said, where)
+        (lesson,) = proposals.pending()["proposals"]
+        self.assertIn(ident, lesson["text"])
+
+    def test_c4_an_approved_lesson_of_a_retired_variant_is_not_repeated(self):
+        ident, scope, marks = self.marked()
+        task = self.task(because="x", variant=ident, scope=scope)
+        j.delegate(task)
+        j.deliver(task, self.dest)
+        digest = j.load(task)["delivery"]["sha256"]
+        must(j.review(task, digest, "s2-reviewer", ["c1=L1 ok", "c2=L1 ok"])["learned"])
+        self.assertIn(f"Variant {ident}", json.dumps(mem.recall("review for", 5)))
+        self.withdraw(ident)
+        told = mem.experience("meeting-agreements")
+        self.assertIn("lost its source", json.dumps(told))
+        for out in (told, mem.recall("review for", 5)):
+            self.assertNotIn("zebraevidence", json.dumps(out))
+            self.assertNotIn("echo-tool@", json.dumps(out))
+            self.assertNotIn(f"Variant {ident}", json.dumps(out))
+
+    def test_c4_a_withdrawal_that_waits_does_not_show_the_scope(self):
+        ident, scope, _ = self.marked()
+        self.waiting(ident)
+        why = variants.pick("zebratask", {"origin": "east"})[1]
+        self.assertIn(f"{ident} has a withdrawal approved", why)
+        self.assertNotIn("zebrascope", why)
+        with self.assertRaises(Stop) as stop:
+            self.task(because="x", variant=ident, scope={"origin": "east"})
+        self.assertIn("withdrawal approved", str(stop.exception))
+        self.assertNotIn("zebrascope", str(stop.exception))
+
     def test_public_commands(self):
         ident = self.approved()
         args = ["--scope", "origin=north", "--scope", "format=v1"]
@@ -320,6 +415,26 @@ class CameBack(Base):
         self.assertEqual(out["way"], "review")
         self.assertIn(f"{ident} its source note was withdrawn", out["why"])
         self.assertRaisesRegex(Stop, "not in force", self.propose, from_note=source)
+
+
+class WithdrawnOutside(Base):
+    """Another program takes the note out of the memory: nothing here is told."""
+
+    def test_c4_a_pending_lesson_loses_the_evidence(self):
+        before = set((self.root / "dome").rglob("*.md"))
+        ident = self.approved(evidence="ev:zebraevidence")
+        (note,) = set((self.root / "dome").rglob("*.md")) - before
+        task = self.task(because="x", variant=ident, scope=SCOPE)
+        j.delegate(task)
+        j.deliver(task, self.dest)
+        digest = j.load(task)["delivery"]["sha256"]
+        j.review(task, digest, "s2-reviewer", ["c1=L1 ok", "c2=L1 ok"])
+        (lesson,) = proposals.pending()["proposals"]
+        self.assertIn("ev:zebraevidence", lesson["text"])
+        note.unlink()
+        (lesson,) = proposals.pending()["proposals"]
+        self.assertNotIn("zebraevidence", lesson["text"])
+        self.assertIn(ident, lesson["text"])
 
 
 @needs_node
