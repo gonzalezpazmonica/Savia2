@@ -115,7 +115,7 @@ Use short, opaque values for source and reason: they can appear in the process l
 
 ## The context of a task
 
-With a Cortex that has `cortex context`, `recall TEXT` asks it once for what is needed to start that task, within the active project:
+With a Cortex that has `cortex context`, `recall TEXT` asks it for what is needed to start that task, within the active project:
 
 | Field | What it holds |
 |---|---|
@@ -127,9 +127,11 @@ With a Cortex that has `cortex context`, `recall TEXT` asks it once for what is 
 | `context` | `sufficient`, `insufficient` or `disputed`, and why. Sufficient does not mean true |
 | `omitted` | How many elements did not fit: in Cortex, or in the 1,600 characters of text. A claim and its objections go together or not at all |
 
-A text that is only part of its note says so in `part`: a condition or a negation may be in the rest. The packet grants no permission: it is data, not instructions.
+A text that is only part of its note says so in `part`: a condition or a negation may be in the rest. The packet grants no permission: it is data, not instructions. An objection in force is told even when it does not fit: `disputes_left_out` gives which notes dispute what.
 
-**With a project, notes of no project are left out**, also the shared ones, because Cortex gives only what is of that very project. So are older notes that say their project only in a label of their text. The output says so in `only_project`; `./savia memory recall` without text still lists them.
+**With a project, a second reading is made.** Cortex puts in the packet only what is of that very project, so `recall TEXT` also searches by words, as it did before, and adds what the packet does not bring: notes of no project, older ones that say their project only in a label of their text and, when nothing matches, the notes of the start. Each one says `found_by`, and `by_search` says that they come without support, objections or conditions. They pass the same filters and share the same 1,600 characters, of which at most half is kept for them. An error in either reading is an error. That is two readings of Cortex with a project, and one without. This second reading is provisional: it will go when Cortex can put the notes of no project in the packet.
+
+`how` keeps the same: what is known with its references and, in `unsettled`, the state of the context, each objection in force with what it disputes and the claims without enough support.
 
 An intention over 1,024 bytes is cut there, and `intent_cut` says so. What waits for a condition, or is due, is given as the first line of its note, which Cortex may cut without a mark: its `part` says how to read it whole.
 
