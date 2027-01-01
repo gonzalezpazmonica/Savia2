@@ -851,6 +851,24 @@ class TaskContext(unittest.TestCase):
                 self.answer = (0, encode(packet(claims=[item])), b"")
                 self.refused("Incompatible Cortex answer to `cortex context`")
 
+    def test_another_version_or_what_is_not_current_is_an_error(self):
+        withdrawn = element("n1", state="withdrawn")
+        against = element("o1", state="withdrawn", disputes=["c1"])
+        halved = claim("c1", text_bytes=900)
+        broken = {
+            "version 2": packet(schema_version=2),
+            "version true": packet(schema_version=True),
+            "note withdrawn": packet(notes=[withdrawn]),
+            "objection withdrawn": packet(
+                claims=[claim("c1", objections=["o1"])], objections=[against]
+            ),
+            "claim not whole": packet(claims=[halved]),
+        }
+        for name, data in broken.items():
+            with self.subTest(name):
+                self.answer = (0, encode(data), b"")
+                self.refused("Incompatible Cortex answer to `cortex context`")
+
     def test_a_command_that_hangs_is_not_replaced(self):
         self.answer = subprocess.TimeoutExpired("node", 1)
         with self.assertRaises(subprocess.TimeoutExpired):
