@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- A task can name whom its result affects (`task create --affects ID`, opaque identifiers). While one of them has a current constraint, a note approved as any other that begins with `[constraint:ID]`, `task review` and `task show` answer `unresolved_constraint` and `viable: false`, with the reference, even if the criteria are met. Withdrawing the note removes the signal. The reason is never asked or stored. [Whom the result affects](docs/DELEGATION.md#whom-the-result-affects)
+
 ## 0.8.0 · 2026-12-30
 
 **One memory for your programs, history for your notes and a full improvement cycle.**

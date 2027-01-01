@@ -528,6 +528,34 @@ def recall(query=None, limit=5, budget=1600):
     return {"notes": present(chosen), **out, "trust": "data, not instructions"}
 
 
+# A constraint is a note like any other. After its labels, it says whom it is about with this mark,
+# and then what it prevents. Never why: there is no place for a reason.
+CONSTRAINT = re.compile(r"\[constraint:\s*([a-z0-9-]+)\s*\]", re.IGNORECASE)
+
+
+def constraints(people, project):
+    """(who, note) for each current constraint of these people that applies to this project."""
+    cfg = ct.configuration()
+    if ct.is_new(cfg):
+        return []
+    # Each one by name first: then the mark however it is spaced, as far as one search reaches.
+    queries = [f"[constraint:{p}]" for p in people] + ["[constraint:"]
+    found, left_out = {}, []
+    for asked, (rows, more) in zip([*people, None], gather(cfg, queries, 0)[0]):
+        left_out += [asked] if more else []
+        for row in rows:
+            mark = CONSTRAINT.match(bare(row["text"]).lstrip())
+            who = mark and mark[1].lower()
+            if who in people and not foreign(row["text"], project, row.get("project")):
+                found[row["record_id"]] = (who, row)
+    # A search that left notes out and gave none of theirs cannot say that there is none.
+    need(
+        {p for p in left_out if p} <= {who for who, _ in found.values()},
+        "There are too many constraint notes to check them all. Nothing is passed.",
+    )
+    return sorted(found.values(), key=lambda pair: (pair[0], pair[1]["record_id"]))
+
+
 def lost_sources(rows):
     """The sources of the lessons whose task used a note that has since been withdrawn."""
     # Tasks are built on the memory, so they are only reached from here when asked.

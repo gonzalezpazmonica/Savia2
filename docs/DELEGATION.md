@@ -43,6 +43,32 @@ Each review proposes its outcome for the memory of the task's project. Once you 
 
 In a real assignment, use a real delivery and a person, test or reviewer able to refute it. `--source ID` checks an active reference in memory. You can give up to three files and three references. Goals and proofs are stored as written, so keep sensitive information out of them.
 
+## Whom the result affects
+
+A criterion can be met by a result that does not work for someone who bears it: two shifts are covered, and one of them cannot be worked by the person it was given to. Name those people when the task is created, with opaque identifiers, not with their names:
+
+```bash
+./savia task create meeting-agreements 'Propose a new split of two shifts' \
+  --criterion 'Cover both shifts' --affects p-a --affects p-b
+```
+
+A constraint is a note like any other, proposed and approved as always. It begins with `[constraint:ID]` and then says what it prevents, in operational terms:
+
+```bash
+printf '%s' '[constraint:p-b] Not available the afternoon of 2027-01-08' |
+  ./savia memory save --kind fact --source rota
+```
+
+Do not write why, and do not ask. The reason is not part of the constraint.
+
+While one of the people named has a current constraint, `task review` does not answer `reviewed`. It answers `unresolved_constraint`, with `viable` false and the reference of each constraint. The evidence is kept and `criteria_met` is reported apart: meeting the criteria and being viable are two things. `task show` says the same, also of a task reviewed before the constraint was saved. A refuted delivery stays refuted and carries the signal too.
+
+- The text of the constraint and whom it is about are shown only where `memory recall` would show the note: the memory of the task in use, and a note of the active project or shared. Elsewhere only the reference appears.
+- When it no longer holds, [withdraw or correct the note](MEMORY.md). Then review the same delivery again. If your tools decide every criterion, deliver the file again.
+- Only the people named with `--affects` count. Nobody is deduced from the goal, the delivery or a note. Only notes of the task's project and shared ones apply.
+- The signal gives and removes no permission: a review never authorises publishing. It does not stop you from looking for another solution: refute with `--failure`, or create another task.
+- If the memory cannot be read, a task that names people is not passed.
+
 ## When to continue and when to stop
 
 | Signal | Decision |

@@ -681,6 +681,7 @@ def tasks(branch):
             a.attempts,
             a.check,
             a.because,
+            a.affects,
         ),
     )
     p.add_argument("capability", help="Local or from the open catalogue")
@@ -692,6 +693,13 @@ def tasks(branch):
         "--check", action="append", default=[], help="c1=TOOL of yours that decides a criterion"
     )
     p.add_argument("--because", help="Why a tool in reach is not enough")
+    p.add_argument(
+        "--affects",
+        action="append",
+        default=[],
+        metavar="ID",
+        help="Someone the result affects, as an opaque identifier. Repeat it",
+    )
     p.add_argument("--minutes", type=int, default=90)
     p.add_argument("--attempts", type=int, choices=[1, 2], default=1)
 

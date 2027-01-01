@@ -129,7 +129,47 @@ def tied(checks, rules):
     return found
 
 
-def create(cap, goal, criteria, refs=(), inputs=(), minutes=90, budget=1, checks=(), because=None):
+# The criteria may be met and the result still not be viable for someone it affects.
+HELD = "unresolved_constraint"
+
+
+def affected(people):
+    """Whom the result affects, as the task names them: opaque identifiers, never read from a text."""
+    people = [name(p) for p in people]
+    need(len(people) == len(set(people)) <= 8, "Name up to eight different affected people.")
+    return people
+
+
+def constraints(job):
+    """The current constraints of those the task names. Asked each time: none is kept with the task.
+
+    The text goes only where `memory recall` would show the note now.
+    """
+    if not job.get("affects"):
+        return []
+    here, project = brains.current(), projects.active()
+    with brains.using(job["memory"]):
+        found = memory.constraints(job["affects"], job["project"])
+    return [
+        {"who": who, "reference": row["record_id"], "text": row["text"][:300]}
+        if job["memory"] == here and not memory.foreign(row["text"], project, row.get("project"))
+        else {"reference": row["record_id"], "note": "There is a constraint to resolve."}
+        for who, row in found
+    ]
+
+
+def create(
+    cap,
+    goal,
+    criteria,
+    refs=(),
+    inputs=(),
+    minutes=90,
+    budget=1,
+    checks=(),
+    because=None,
+    affects=(),
+):
     need(
         1 <= minutes <= 1440 and budget in (1, 2),
         "Duration from 1 to 1440 minutes, and one or two assignments.",
@@ -141,6 +181,7 @@ def create(cap, goal, criteria, refs=(), inputs=(), minutes=90, budget=1, checks
     rules = [line(c, 280) for c in criteria]
     need(len(rules) == len(set(rules)), "Repeated criteria.")
     rules = {"c" + str(i + 1): c for i, c in enumerate(rules)}
+    people = affected(affects)
     # A model is the last resort: a tool that may do this has to be ruled out in writing.
     rivals = [] if because else ways.before_a_model(line(goal, 500), projects.active())
     need(
@@ -178,6 +219,7 @@ def create(cap, goal, criteria, refs=(), inputs=(), minutes=90, budget=1, checks
             "budget": budget,
             "attempts": 0,
             "events": [],
+            **({"affects": people} if people else {}),
         }
         return record(job, "ready")
 
@@ -247,6 +289,7 @@ def deliver(ident, file):
         )
         job["delivery"] = out
         job.pop("proven", None)
+        job.pop("review", None)
         event = {**record(job, "delivered", **out), "sha256": out["sha256"]}
     return {**event, **decided(job)} if job.get("checks") else event
 
@@ -307,6 +350,8 @@ def review(ident, digest, reviewer, proofs, failure=None, tools=False):
             "Give evidence for each criterion, or document one concrete failure and its proof.",
         )
         guard(job)
+        found = constraints(job)
+        held = bool(found) and failure is None
         job["review"] = {
             "reviewer": reviewer,
             "sha256": digest,
@@ -316,11 +361,18 @@ def review(ident, digest, reviewer, proofs, failure=None, tools=False):
             if tools
             else "local statement without independent authentication",
         }
+        # Held back, it stays delivered: it is reviewed again once the constraint is resolved.
+        state = "refuted" if failure else "delivered" if held else "reviewed"
         out = {
-            **record(job, "refuted" if failure else "reviewed", **job["review"]),
+            **record(job, state, **job["review"]),
             "authorises_publication": False,
             "assurance": job["review"]["assurance"],
         }
+    if found:
+        out.update(viable=False, constraints=found)
+    if held:
+        # No outcome to learn yet.
+        return {**out, "state": HELD, "criteria_met": True}
     out["learned"] = lesson(job, failure)
     return out
 
@@ -350,13 +402,30 @@ def show(ident):
         return {**job, "valid": False}
     try:
         current = guard(job)
-    except (Stop, ValueError, OSError, KeyError, subprocess.TimeoutExpired) as exc:
-        return {
-            **job,
-            "valid": False,
-            "blocked": str(exc) if isinstance(exc, Stop) else "Revalidation unavailable.",
-        }
-    return {**job, "valid": True, **({} if current else {"newer_method": True})}
+    except UNCHECKED as exc:
+        return signalled(job, {**job, "valid": False, "blocked": why(exc)})
+    return signalled(job, {**job, "valid": True, **({} if current else {"newer_method": True})})
+
+
+UNCHECKED = (Stop, ValueError, OSError, KeyError, subprocess.TimeoutExpired)
+
+
+def why(exc):
+    return str(exc) if isinstance(exc, Stop) else "Revalidation unavailable."
+
+
+def signalled(job, out):
+    """What `task show` says, with the constraints as they are now."""
+    try:
+        found = constraints(job)
+    except UNCHECKED as exc:
+        return {**out, "valid": False, "viable": False, "blocked": out.get("blocked") or why(exc)}
+    if not found:
+        return out
+    out = {**out, "viable": False, "constraints": found}
+    if job["state"] == "reviewed" or (job["state"] == "delivered" and job.get("review")):
+        out.update(state=HELD, criteria_met=True)
+    return out
 
 
 def pending(limit=3):
