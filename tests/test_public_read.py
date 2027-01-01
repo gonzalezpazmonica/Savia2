@@ -896,6 +896,41 @@ class TaskContext(unittest.TestCase):
         shown = [o["text"] for o in out["objections"]] + [n["text"] for n in out["notes"]]
         self.assertLessEqual(len(out["claims"][0]["claim"]) + sum(map(len, shown)), 1600)
 
+    def test_room_is_kept_for_what_only_the_words_bring(self):
+        # Eight notes of the packet would take all the 1,600 characters.
+        data = packet(notes=[element(f"n{i}", f"{i}" * 200) for i in range(8)])
+        self.found = [row("s1", text="S" * 250)]
+        out = self.given(data)
+        self.assertEqual([n["text"] for n in out["notes"] if n.get("found_by")], ["S" * 250])
+
+    def test_a_lesson_that_the_words_bring_without_its_source_is_not_repeated(self):
+        self.found = [row("l1", text="[method:x] Withdrawn words.", source_ref="savia2:t1")]
+        with patch("s2.recall.lost_sources", return_value={"savia2:t1"}):
+            out = self.given(packet())
+        self.assertNotIn("Withdrawn words", json.dumps(out))
+        self.assertEqual([n["text"] for n in out["notes"]], [recall.LOST])
+
+    def test_a_dispute_of_another_project_is_not_named(self):
+        data = full_packet()
+        data["objections"] = [element("o1", "[project:garden] Secret hose.", disputes=["c1"])]
+        out = self.given(data, budget=0)
+        self.assertNotIn("disputes_left_out", out)
+        self.assertNotIn("o1", json.dumps(out))
+
+    def test_how_gives_what_waits_with_its_status(self):
+        waiting = element("p1", state="condition_not_met", first_line="Water the fig", kind="note")
+        out = self.how(packet(notes=[element("n1")], pending=[waiting]))
+        (said,) = [k for k in out["known"] if k["id"] == "p1"]
+        self.assertEqual(said["text"], "Water the fig")
+        self.assertIn("not operative", said["status"])
+
+    def test_how_says_what_is_in_conflict(self):
+        torn = claim("c1", conflict={"message": "Two proposals disagree."})
+        out = self.how(packet(claims=[torn], state="insufficient", reasons=["conflict"]))
+        self.assertEqual(
+            out["unsettled"]["conflicts"], [{"id": "c1", "conflict": "Two proposals disagree."}]
+        )
+
     def test_an_error_of_the_second_reading_is_an_error(self):
         for code in ("UNAUTHORIZED", "INVALID_INPUT", "Incompatible Cortex answer"):
             with self.subTest(code=code):
