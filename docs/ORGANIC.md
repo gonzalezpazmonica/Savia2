@@ -67,7 +67,7 @@ A variant is a note that says: for this task and this scope, use this kept tool 
 ./savia variant run sort-parts --scope origin=north --scope format=v1 -- ab-001 AB001
 ```
 
-`--from ID` names the note it rests on: withdraw that note and the variant goes with it. The tool receives `--settings=JSON` first and then the arguments after `--`. It exits 0 with its answer and 3 when it cannot decide that input. An exit of 126 or 127, or a signal, means that it could not run: nothing is held against the variant. Anything else means that the combination does not work.
+`--from ID` names the note it rests on: withdraw that note and the variant goes with it. If that note is a variant, the note it rests on counts too, and so on. The tool receives `--settings=JSON` first and then the arguments after `--`. It exits 0 with its answer and 3 when it cannot decide that input. An exit of 126 or 127, or a signal, means that it could not run: nothing is held against the variant. Anything else means that the combination does not work.
 
 During a task Savia2 takes, on its own, the newest approved variant in force for the exact scope. One that fails is set aside for the one before it that still holds, and why is written down without the data of the task, so that the same words and tool are not tried again.
 

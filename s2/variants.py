@@ -120,7 +120,7 @@ def propose(
     cfg = ct.configuration()
     if from_note:
         ident = memory.rid(from_note)
-        need(not retired(ident) and live(cfg, [ident])[ident], "The source note is not in force.")
+        need(not any(why for _, why in chain(cfg, ident)), "The source note is not in force.")
     card = {
         "task": task_name(task),
         "scope": declared(scope),
@@ -264,23 +264,33 @@ def tool_note(rec):
     return None
 
 
+def chain(cfg, source):
+    """(identifier, why it no longer counts or None) of the notes a variant rests on: its source and,
+    while that is a variant, the source of that one. It stops at the first that no longer counts.
+    """
+    passed = set()
+    while source and source not in passed:
+        passed.add(source)
+        why = retired(source)
+        row = None if why else live(cfg, [source])[source]
+        if not row:
+            yield source, why or "was withdrawn"
+            return
+        yield source, None
+        source = (parse(row["text"]) or {}).get("source_note")
+
+
 def lapsed(cfg, ident, source):
-    """Why a variant no longer counts, by its note or by the one it rests on, or None. Nothing of
+    """Why a variant no longer counts, by its note or by one it rests on, or None. Nothing of
     its card is told before this is asked.
     """
     why = retired(ident)
     if why:
         return why
-    gone = source and retired(source)
-    if gone:
-        return f"its source note {gone}"
-    if source and not live(cfg, [source])[source]:
-        return "its source note was withdrawn"
+    for note, why in chain(cfg, source):
+        if why:
+            return f"{'its source note' if note == source else 'a note it rests on'} {why}"
     return None
-
-
-def rests_on(card):
-    return [card["source_note"]] if card["source_note"] else []
 
 
 def gone(job):
@@ -492,6 +502,6 @@ def usable(ident, scope, again=True):
         "id": ident,
         "version": row["version"],
         "key": combination(ct.space(cfg), row, card),
-        "sources": rests_on(card),
+        "sources": [i for i, _ in chain(cfg, card["source_note"])],
         **{k: card[k] for k in ("task", "scope", "tool", "digest", "settings", "evidence")},
     }
