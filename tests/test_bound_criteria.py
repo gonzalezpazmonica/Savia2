@@ -6,11 +6,11 @@ from unittest.mock import patch
 from test_memory import needs_node
 from test_savia import Fresh, must, yes
 
-from s2 import basis, setup
+from s2 import basis, kept, proposals, setup
 from s2 import jobs as j
 from s2 import memory as mem
 from s2 import transport as ct
-from s2.base import ROOT, encode, home, read, save, sha
+from s2.base import ROOT, Stop, encode, home, read, save, sha
 
 PREFERENCE = "quiero que la lámpara funcione sin internet"
 OFFERS = [
@@ -399,6 +399,130 @@ class Case:
         self.assertNotIn("digest", row)
         self.assertIn("lost its source", row["blocked"])
         self.cli("memory", "reject", row["id"])
+
+    # A lesson is not quoted by any way out, whenever the criterion was withdrawn
+    def delivered_unbound(self, *more):
+        """A delivery of a task whose goal quotes the criterion it could not carry."""
+        ids = self.four()
+        goal = "Choose a lamp: La lámpara, preferencia número 2"
+        ident = self.create(*self.decided(ids), *more, goal=goal)["id"]
+        return ids[3], ident, self.deliver(ident)
+
+    def withheld(self, out):
+        self.assertNotIn("número 2", encode(out).decode())
+        (row,) = out["proposals"]
+        self.assertNotIn("digest", row)
+        self.assertIn("lost its source", row["blocked"])
+
+    def test_a_review_after_the_withdrawal_offers_no_lesson_to_approve(self):
+        unbound, ident, out = self.delivered_unbound()
+        self.withdraw(unbound)
+        said = self.cli(
+            "task", "review", ident, "--sha", out["sha256"], "--by", "me", "--proof", "c1=L1 one"
+        )
+        self.withheld(said["learned"])
+
+    def test_a_check_after_the_withdrawal_offers_no_lesson_to_approve(self):
+        script = self.root / "check"
+        script.write_text("#!/bin/sh\nexit 0\n")
+        kept.keep("fine", script, "Check", sample=[], shared=True)
+        ids = self.four()
+        goal = "Choose a lamp: La lámpara, preferencia número 2"
+        ident = self.create(*self.decided(ids), "--check", "c1=fine", goal=goal)["id"]
+        self.cli("task", "delegate", ident)
+        self.withdraw(ids[3])
+        said = self.cli("task", "deliver", ident, str(self.dest))
+        self.withheld(said["review"]["learned"])
+
+    def test_a_digest_seen_before_the_withdrawal_does_not_save_the_lesson(self):
+        (row,) = self.reviewed()["proposals"]
+        self.withdraw(self.preference)
+        with self.assertRaisesRegex(Stop, "lost its source"):
+            proposals.approve([(row["id"], row["digest"])])
+        self.assertEqual(len(proposals.waiting()), 1)
+
+    def test_a_lesson_read_by_its_identifier_is_not_quoted(self):
+        ident = yes(self.reviewed())["observe"][0]["record_id"]
+        self.assertIn("sin internet", mem.view(ident)["untrusted_text"])
+        self.withdraw(self.preference)
+        out = self.cli("memory", "read", ident)
+        self.assertNotIn("sin internet", encode(out).decode())
+        self.assertIn("lost its source", out["untrusted_text"])
+
+    def test_the_history_of_a_lesson_is_not_quoted(self):
+        ident = yes(self.reviewed())["observe"][0]["record_id"]
+        before = mem.view(ident)["untrusted_text"]
+        self.withdraw(self.preference)
+
+        def kept_history(cfg, command, args, real=ct.invoke):
+            if command != "history":
+                return real(cfg, command, args)
+            row = {"record_id": ident, "text": before, "state": "current"}
+            return {"versions": [row], "truncated": False}, []
+
+        with patch("s2.transport.invoke", kept_history):
+            out = mem.view(ident, history=True)
+        self.assertNotIn("sin internet", encode(out).decode())
+        self.assertIn("lost its source", out["versions"][0]["untrusted_text"])
+
+    def test_the_old_text_of_a_change_to_such_a_lesson_is_not_quoted(self):
+        (offered,) = self.reviewed()["proposals"]
+        self.withdraw(self.preference)
+        row = {**offered, "replaces": {"id": "a", "version": 1, "text": offered["text"]}}
+        proposals.withhold([row])
+        self.assertNotIn("sin internet", encode(row).decode())
+
+    def test_the_lessons_ask_the_memory_by_parts(self):
+        ids = [self.note(f"La lámpara, manía {i}", "preference") for i in range(8)]
+        self.consult("[preference]")
+        rows = self.create(rc=3)["would_bind"]
+        made = self.create(*[x for r in rows for x in ("--decided-by", r["ref"])])
+        self.deliver(made["id"])
+        digest = j.load(made["id"])["delivery"]["sha256"]
+        j.review(made["id"], digest, "someone", ["c1=L1 one offer"])
+        self.withdraw(ids[0])
+        asked = []
+
+        def counting(cfg, idents, real=ct.records):
+            asked.append(len(idents))
+            return real(cfg, idents)
+
+        with patch("s2.transport.PART", 3), patch("s2.transport.records", counting):
+            (row,) = proposals.pending()["proposals"]
+        self.assertNotIn("digest", row)
+        self.assertLessEqual(max(asked), 3)
+
+    # What the views of the limit and of a change say
+    def test_a_new_reading_ends_the_notice_of_a_change(self):
+        self.consult()
+        self.withdraw(self.preference)
+        self.assertEqual(self.create(rc=3)["changed_since_read"], 1)
+        self.consult()
+        self.assertIn("id", self.create())
+
+    def test_a_change_not_yet_told_outlives_a_new_reading(self):
+        self.consult()
+        self.withdraw(self.preference)
+        self.consult()
+        self.assertEqual(self.create(rc=3)["changed_since_read"], 1)
+
+    def test_with_the_room_taken_by_sources_none_is_said_to_be_bound(self):
+        offers = [self.note(f"Oferta de lámpara extra {i}", "fact") for i in range(3)]
+        self.consult()
+        out = self.create(*[x for i in offers for x in ("--source", i)], rc=3)
+        self.assertNotIn("first 0", out["next"])
+        self.assertIn("no room", out["next"])
+
+    def test_impact_and_maintenance_name_the_tasks_left_unbound(self):
+        ids = self.four()
+        made = self.create(*self.decided(ids))
+        self.assertEqual(
+            j.impact(ids[3]), {"dependencies": 0, "revalidate": [], "unbound_in": [made["id"]]}
+        )
+        self.assertNotIn("unbound_in", j.impact(ids[0]))
+        self.withdraw(ids[3])
+        out = j.maintenance()
+        self.assertEqual((out["tasks_affected"], out["review_unbound"]), (0, [made["id"]]))
 
     # State that is damaged or made before
     def test_readings_that_no_longer_count_are_removed(self):
