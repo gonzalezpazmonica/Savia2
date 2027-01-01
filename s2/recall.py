@@ -536,8 +536,10 @@ def recall(query=None, limit=5, budget=1600):
     return {"notes": present(chosen), **out, "trust": "data, not instructions"}
 
 
-def lost_sources(rows):
-    """The sources of the lessons whose task used a note that has since been withdrawn."""
+def lost_sources(rows, criteria=False):
+    """The sources of the lessons whose task used a note that has since been withdrawn. With
+    `criteria`, only when that note was one of its criteria, bound or left unbound.
+    """
     # Tasks are built on the memory, so they are only reached from here when asked.
     from . import jobs
 
@@ -550,7 +552,8 @@ def lost_sources(rows):
             # Where no program checks the yes, the source also says who stated it.
             job = jobs.load(source.removeprefix("savia2:").removesuffix(consent.SUFFIX))
             # A criterion left unbound does not stop the task, and its lesson may still quote it.
-            notes = jobs.rests_on(job) + job.get("unbound", [])
+            used_by = job.get("bound", []) if criteria else jobs.rests_on(job)
+            notes = used_by + job.get("unbound", [])
             if notes:
                 used.setdefault(job["memory"], {})[source] = notes
         except unreadable:

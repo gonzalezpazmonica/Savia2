@@ -451,9 +451,11 @@ def approve(pairs):
                 and hmac.compare_digest(memory.fingerprint(rec).encode(), digest.encode()),
                 f"{ident} is not what was approved. Show it again with ./savia memory pending.",
             )
-            # A digest seen before the withdrawal must not write the old criterion back.
+            # A digest seen before the withdrawal must not write the old criterion back. A lesson
+            # of a task whose fact was withdrawn is still saved, and not quoted.
             said = [{"source_ref": n["source"], "text": n["text"]} for n in rec["notes"]]
-            need(not recall.lost_sources(said), f"{recall.LOST} Reject {ident}.")
+            lost = recall.lost_sources(said, criteria=True)
+            need(not lost, f"{recall.LOST} Reject {ident}.")
             rec.pop("refused", None)
             if not checked:
                 rec = consent.declared(rec)
