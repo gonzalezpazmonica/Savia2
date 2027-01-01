@@ -762,6 +762,11 @@ class TaskContext(unittest.TestCase):
         self.assertNotIn("reduced_context", out)
         self.assertNotIn("omitted", out)
 
+    def test_the_project_warning_names_all_that_is_left_out(self):
+        said = self.given(full_packet())["only_project"]
+        self.assertIn("notes of no project", said)
+        self.assertIn("only in a label of their text", said)
+
     def test_a_fragment_says_that_it_is_not_the_whole_note(self):
         cut = element("n1", "The ladder is in the shed.", text_bytes=900)
         out = self.given(packet(notes=[cut, element("n2")]))
