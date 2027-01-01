@@ -10,7 +10,7 @@ from s2 import basis, setup
 from s2 import jobs as j
 from s2 import memory as mem
 from s2 import transport as ct
-from s2.base import ROOT, Stop, encode, home, read, save
+from s2.base import ROOT, encode, home, read, save, sha
 
 PREFERENCE = "quiero que la lámpara funcione sin internet"
 OFFERS = [
@@ -202,22 +202,93 @@ class Case:
         self.assertNotIn("sin internet", encode(out).decode())
         self.assertIn("id", self.create("--decided-by", "none"))
 
-    # C3
-    def test_more_than_three_are_held_as_one_set(self):
-        for i in range(4):
-            self.note(f"La lámpara, preferencia número {i}", "preference")
+    # C3: a mandate carries three references at most, and says what stayed out
+    def ref(self, ident):
+        """The reference under which the view offers a note at its first version."""
+        return "r" + sha(encode([ident, 1]))[:8]
+
+    def decided(self, ids):
+        return [x for i in ids for x in ("--decided-by", self.ref(i))]
+
+    def four(self):
+        more = [self.note(f"La lámpara, preferencia número {i}", "preference") for i in range(3)]
         self.consult("[preference]")
-        rows = self.create(rc=3)["would_bind"]
-        self.assertEqual(len(rows), 5)
-        args = [x for r in rows for x in ("--decided-by", r["ref"])]
-        made = self.create(*args)
-        self.assertEqual(len(made["bound"]), 5)
-        self.assertIn("one set", made["note"])
+        return [self.preference, *more]
+
+    def test_four_criteria_are_shown_with_what_would_stay_out(self):
+        ids = self.four()
+        out = self.create(rc=3)
+        refs = [r["ref"] for r in out["would_bind"]]
+        self.assertEqual(sorted(refs), sorted(self.ref(i) for i in ids))
+        left = out["left_unbound"]
+        self.assertEqual((left["count"], left["refs"]), (1, refs[3:]))
+        self.assertEqual([self.ref(i) for i in left["ids"]], refs[3:])
+        self.assertIn("first 3", out["next"])
+
+    def test_of_four_criteria_the_first_three_named_are_bound(self):
+        ids = self.four()
+        order = [ids[2], ids[0], ids[3], ids[1]]
+        made = self.create(*self.decided(order))
+        self.assertEqual([b["id"] for b in made["bound"]], order[:3])
+        self.assertEqual(made["unbound"], {"count": 1, "ids": order[3:]})
+        self.assertFalse(made["bound_in_full"])
+        self.assertIn("does not stop", made["note"])
+        shown = j.show(made["id"])
+        self.assertEqual(shown["unbound"], made["unbound"])
+        self.assertFalse(shown["bound_in_full"])
+        self.assertIn("does not stop", shown["note"])
         packet = self.cli("task", "delegate", made["id"])["package"]
-        self.assertEqual(len(packet["references"]), 1)
-        self.assertRaises(Stop, mem.references, [r["id"] for r in made["bound"]])
-        self.withdraw(made["bound"][-1]["id"])
+        self.assertEqual(packet["references"], order[:3])
+        self.assertEqual(len(mem.references(packet["references"])), 3)
+
+    def test_withdrawing_a_bound_one_of_four_stops_the_task(self):
+        ids = self.four()
+        made = self.create(*self.decided(ids))
+        self.cli("task", "delegate", made["id"])
+        self.withdraw(ids[2])
         self.cli("task", "deliver", made["id"], str(self.dest), rc=2)
+        shown = self.cli("task", "show", made["id"], rc=3)
+        self.assertFalse(shown["valid"])
+        self.assertEqual(shown["unbound"], {"count": 1, "ids": ids[3:]})
+        self.assertFalse(shown["bound_in_full"])
+
+    def test_withdrawing_an_unbound_one_of_four_does_not_stop_the_task(self):
+        ids = self.four()
+        made = self.create(*self.decided(ids))
+        self.cli("task", "delegate", made["id"])
+        self.withdraw(ids[3])
+        self.cli("task", "deliver", made["id"], str(self.dest))
+        shown = j.show(made["id"])
+        self.assertTrue(shown["valid"])
+        self.assertIn("does not stop", shown["note"])
+
+    def test_sources_take_their_place_among_the_three(self):
+        offers = [self.note(f"Oferta de lámpara extra {i}", "fact") for i in range(3)]
+        self.consult()
+        sources = [x for i in offers for x in ("--source", i)]
+        self.assertEqual(self.create(*sources, rc=3)["left_unbound"]["ids"], [self.preference])
+        made = self.create(*sources, *self.decided([self.preference]))
+        self.assertNotIn("bound", made)
+        self.assertEqual(made["unbound"], {"count": 1, "ids": [self.preference]})
+        packet = self.cli("task", "delegate", made["id"])["package"]
+        self.assertEqual(packet["references"], offers)
+
+    def test_a_task_fully_bound_says_nothing_about_the_limit(self):
+        self.consult()
+        made = self.create(*self.decided([self.preference]))
+        for out in (made, j.show(made["id"])):
+            self.assertFalse({"unbound", "bound_in_full", "note"} & set(out))
+
+    def test_a_lesson_is_not_quoted_after_an_unbound_one_is_withdrawn(self):
+        ids = self.four()
+        goal = "Choose a lamp: La lámpara, preferencia número 2"
+        made = self.create(*self.decided(ids), goal=goal)
+        self.deliver(made["id"])
+        digest = j.load(made["id"])["delivery"]["sha256"]
+        j.review(made["id"], digest, "someone", ["c1=L1 one offer"])
+        self.withdraw(ids[3])
+        out = self.cli("memory", "pending")
+        self.assertNotIn("número 2", encode(out).decode())
 
     # C6
     def test_a_bound_note_grants_nothing(self):
@@ -256,7 +327,7 @@ class Case:
             args = [r["ref"] for r in rows]
             made = j.create("meeting-agreements", GOAL, ["One offer"], decided_by=args)
             j.delegate(made["id"])
-        self.assertEqual(len(made["bound"]), len(ids) + 1)
+        self.assertEqual((len(made["bound"]), made["unbound"]["count"]), (3, len(ids) - 2))
         self.assertLessEqual(max(asked), 3)
 
     # C5, up to the delivery, for the two ways of binding
@@ -294,16 +365,6 @@ class Case:
         (home() / "consulted.json").write_text("{")
         made = self.create("--source", self.preference, "--decided-by", "none")
         self.assertEqual(self.bound(made["id"]), [self.preference])
-
-    def test_a_set_is_said_whenever_the_package_carries_one(self):
-        offers = [self.note(f"Oferta de lámpara extra {i}", "fact") for i in range(3)]
-        self.consult()
-        ref = self.create(rc=3)["would_bind"][0]["ref"]
-        args = [x for i in offers for x in ("--source", i)]
-        made = self.create(*args, "--decided-by", ref)
-        self.assertIn("one set", made.get("note", ""))
-        packet = self.cli("task", "delegate", made["id"])["package"]
-        self.assertTrue(packet["references"][-1].startswith("set-"))
 
     # Lessons of a task that quotes the criterion
     def reviewed(self):
