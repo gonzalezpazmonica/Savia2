@@ -702,22 +702,18 @@ def public(cfg, op, args):
         queries, limit = args["queries"], args["limit"]
         if not queries or len(queries) > MOST_STEPS or len(queries) * limit > MOST_ROWS:
             return None
-        steps = [
-            {
-                "op": q[0],
-                "query": q[1],
-                "limit": limit,
-                "text": True,
-                **(q[2] if len(q) > 2 else {}),
-            }
-            for q in queries
-        ]
+        steps = searches(queries, limit)
         need(all(s["op"] in ("search", "find") for s in steps), "Operation not enabled.")
         answers, warnings = read_steps(cfg, steps)
     except Stop as e:
         if "LIMIT_EXCEEDED" in str(e):
             return None
         raise
+    return gathered(answers), warnings
+
+
+def gathered(answers):
+    """What several searches of `cortex read` found, as the adapter gives it."""
     records = {}
     for step in answers:
         for hit in step["hits"]:
@@ -725,7 +721,15 @@ def public(cfg, op, args):
     found = [
         {"ids": [h["record_id"] for h in s["hits"]], "truncated": s["truncated"]} for s in answers
     ]
-    return {"records": list(records.values()), "found": found}, warnings
+    return {"records": list(records.values()), "found": found}
+
+
+def searches(queries, limit):
+    """The steps of `cortex read` for several searches, each with its text."""
+    return [
+        {"op": q[0], "query": q[1], "limit": limit, "text": True, **(q[2] if len(q) > 2 else {})}
+        for q in queries
+    ]
 
 
 def standing(cfg, idents):
@@ -755,6 +759,8 @@ def start(cfg, args):
 
     The sources come from the first page of `list`; a note further on arrives without one, except
     in the shared memory, where every note says who saved it.
+
+    With `also`, searches and their limit, they go in the same request and come back in `also`.
     """
     step = {
         "op": "start",
@@ -769,7 +775,10 @@ def start(cfg, args):
         # The state of the backups is another command, and another start of Node: only for a
         # database that can be near its limit, and asked meanwhile.
         backups = aside.submit(invoke, cfg, "status", {}) if size >= SMALL else None
-        (first, listed), warnings = read_steps(cfg, [step, {"op": "list", "limit": PAGE}])
+        queries, limit = args.get("also", ((), 0))
+        found = searches(queries, limit)
+        answers, warnings = read_steps(cfg, [*found, step, {"op": "list", "limit": PAGE}])
+        *found, first, listed = answers
         notes, rest = list(first["notes"]), first["rest"]
         while rest:
             (page,), _ = read_steps(cfg, [rest])
@@ -794,6 +803,8 @@ def start(cfg, args):
             entry.update(source_ref=told_by(me, known), version=known["version"])
         out.append(entry)
     out = {"records": out, "other_projects": first["other_projects"]}
+    if "also" in args:
+        out["also"] = gathered(found)
     return dict(out, capacity=status.get("backup")), list(dict.fromkeys([*warnings, *more]))
 
 

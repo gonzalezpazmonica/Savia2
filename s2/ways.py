@@ -193,16 +193,72 @@ def quietly(work, *args):
 
 
 def known(intent):
+    """What the memory knows of it, and what is still open about that."""
     found = quietly(memory.recall, intent, 3) or {}
     rows = found.get("notes", []) if found.get("matched") else []
-    return [{"id": n["id"], "text": n["text"][:200]} for n in rows if "[tool:" not in n["text"]][:3]
+    rows = [n for n in rows if "[tool:" not in n["text"]]
+    if "context" not in found:
+        return [{"id": n["id"], "text": n["text"][:200]} for n in rows][:3], None
+    out = []
+    for c in found.get("claims", []):
+        sources = [s["id"] for origin in c["supported_by"] for s in origin["notes"]]
+        row = {"id": c["id"], "text": c["claim"][:200], "supported_by": sources}
+        if c.get("depends_on"):
+            row["depends_on"] = [d["id"] for d in c["depends_on"]]
+        if c.get("disputed_by"):
+            row["disputed_by"] = c["disputed_by"]
+        out.append(row)
+    # All that the packet gave, and the first that only the words or the start brought.
+    packet = [n for n in rows if "found_by" not in n]
+    for n in packet + [n for n in rows if n.get("found_by") == "search"][:3]:
+        out.append({"id": n["id"], "text": n["text"][:200]})
+    for p in found.get("pending", []):
+        if p.get("text") and found.get("matched"):
+            out.append({"id": p["id"], "text": p["text"][:200], "status": p["status"]})
+    return out, unsettled(found)
+
+
+def unsettled(found):
+    """The state of the context when it is not sufficient: every objection in force with what it
+    disputes, whether or not its words fitted, and the claims that lack support.
+    """
+    state, reasons = found["context"]["state"], found["context"]["reasons"]
+    if state == "sufficient" or reasons == ["nothing_relevant"]:
+        return None
+    against = [
+        {"id": o["id"], "disputes": o["disputes"], "text": o["text"][:200]}
+        for o in found.get("objections", [])
+    ]
+    against += [
+        {"id": o["objection"], "disputes": o["disputes"]}
+        for o in found.get("disputes_left_out", [])
+    ]
+    for o in against:
+        o["signal"] = (
+            f"There is an objection in force ({o['id']}) about {', '.join(o['disputes'])}. "
+            f"./savia memory read {o['id']}"
+        )
+    told = {
+        "state": state,
+        "reasons": reasons,
+        "objections": against,
+        "unsupported": [g["id"] for g in found.get("gaps", [])],
+        "conflicts": [
+            {"id": x["id"], "conflict": x["conflict"]}
+            for k in ("claims", "notes", "objections")
+            for x in found.get(k, [])
+            if x.get("conflict")
+        ],
+    }
+    return {k: v for k, v in told.items() if v}
 
 
 def how(intent, said=None):
     """Every way in reach, cheapest first. No model takes part."""
     intent = line(intent, 300)
     asked, project = terms(intent), projects.active()
-    out = {"known": known(intent)}
+    rows, open_ = known(intent)
+    out = {"known": rows, "unsettled": open_}
     catalogue = kept.offered()
     out["tools"] = own(asked, project, catalogue)[:4]
     if not out["tools"]:
@@ -227,6 +283,8 @@ def how(intent, said=None):
             if h["id"] not in close
         ]
     out["next"] = advice(out)
+    if open_:
+        out["next"] += " What is known is not settled: see unsettled before relying on it."
     return {k: v for k, v in out.items() if v}
 
 
