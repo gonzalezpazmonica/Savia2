@@ -17,9 +17,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from test_fields import EDITION, Projected
+from test_fields import EDITION, Projected, concluded
 from test_memory import needs_node
-from test_savia import must, saved, yes
+from test_savia import HANG, must, saved, yes
 
 from s2 import brains, cli, components, consent, contracts, projects, proposals, setup, start
 from s2 import memory as mem
@@ -116,6 +116,19 @@ class Told(Base):
             self.assertIn(words, first["label"])
         self.assertIn("own", [o["value"] for o in rest])
         self.assertFalse([o for o in rest if "recommended" in o["label"]])
+
+    def test_c4_nor_what_was_concluded_from_a_note_of_the_shared_memory(self):
+        """It is not exported, but its cascade is noted all the same."""
+        phrase = "The spare key is in the blue jar"
+        self.default()
+        setup.answer("memory", "default")
+        rows = [
+            {"text": t, "source": "t"} for t in ("A jar", "[fact][shared][fact][fact] " + phrase)
+        ]
+        source, drawn = (r["record_id"] for r in saved(rows)["observe"])
+        concluded(ct.configuration(), source, drawn)
+        must(mem.change([], source, 1, "wrong"))
+        self.assertFalse(yes(mem.remember([{"text": phrase, "source": "u"}]))["verified"])
 
     def test_c1_without_one_it_is_offered_to_create_it(self):
         first, *rest = self.options()
@@ -491,7 +504,7 @@ class Where(New):
         told = self.begun()["default_memory"]
         before = tree(self.main), tree(home() / "cortex")
         done = subprocess.run(
-            ["bash", "-c", told["join"]], capture_output=True, text=True, timeout=60
+            ["bash", "-c", told["join"]], capture_output=True, text=True, timeout=HANG
         )
         self.assertEqual(done.returncode, 0, done.stderr[-300:])
         self.assertIn("1", done.stdout)

@@ -14,7 +14,7 @@ The first saving is not to ask a model what a program can answer. [Tools first](
 | Short outputs, and none read twice | [Automatic in Claude Code](TOOLS.md#read-less) |
 | Fewer tools of the client | Four that Savia2 does not use are left out: 15 KB less in every turn. [How to bring them back](../SECURITY.md#what-the-client-asks-you) |
 | Short project instructions | `wc -wc CLAUDE.md`, only part of what Claude receives |
-| Discovery on demand | More than 4,000 methods, none registered in the client. `cap search` returns five short lines |
+| Discovery on demand | More than 11,000 methods, none registered in the client. `cap search` returns five short lines |
 | Freedom of method | Compare `task delegate ID --free` with the same assignment including the guide |
 | Recoverable context | `task package ID` recovers the assignment without copying a conversation |
 | One budget | One assignment by default, two at most with a grounded correction |

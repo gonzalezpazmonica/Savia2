@@ -10,7 +10,7 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-from test_savia import Fresh, must, saved
+from test_savia import HANG, Fresh, must, saved
 
 from s2 import memory as mem
 from s2 import setup, start
@@ -144,7 +144,7 @@ class RealDatabase(Fresh):
         cmd = [*ct.node(), str(ct.LOCAL), str(repo / "src"), *ct.paths(self.cfg), "search"]
         args = b'{"query":"kettle","limit":3}'
         env = ct.environment(self.cfg)
-        done = subprocess.run(cmd, input=args, env=env, capture_output=True, timeout=60)
+        done = subprocess.run(cmd, input=args, env=env, capture_output=True, timeout=HANG)
         self.assertEqual((done.returncode, done.stdout), (1, b""))
         self.cfg["repo"] = str(repo)
         return done.stderr, self.reason()

@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from test_memory import needs_node
 from test_open_catalog import Clone, card
-from test_savia import Fresh, must, saved
+from test_savia import HANG, Fresh, must, saved
 
 from s2 import brief, kept, projects, setup, start, ways
 from s2 import jobs as j
@@ -20,6 +20,12 @@ ROWS = """#!/usr/bin/env python3
 import csv, sys
 print(sum(1 for _ in csv.reader(open(sys.argv[1]))) - 1)
 """
+
+
+def alive(pid):
+    """Whether a process still runs. One that ended and waits to be reaped does not."""
+    done = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, timeout=HANG)
+    return done.stdout.strip()[:1] not in (b"", b"Z")
 
 
 class Bench(Fresh):
@@ -132,14 +138,21 @@ class Kept(Bench):
 
     def test_a_tool_that_does_not_end_is_cut_with_its_children(self):
         self.keep(
-            '#!/bin/sh\n[ -n "$1" ] || (sleep 2; touch late) & sleep ${1:-9}\n',
+            '#!/bin/sh\n[ -n "$1" ] || { (sleep 20; touch late) & echo $! > child; }\n'
+            "sleep ${1:-60}\n",
             "slow",
             "Wait",
             sample=["0"],
         )
         with patch.object(kept, "SECONDS", 1), self.assertRaises(subprocess.TimeoutExpired):
             kept.use("slow")
-        time.sleep(1.8)
+        # Look once the child is gone: killed with its parent, or ended after writing.
+        if (self.repo / "child").exists():
+            child = int((self.repo / "child").read_text())
+            end = time.monotonic() + HANG
+            while alive(child) and time.monotonic() < end:
+                time.sleep(0.01)
+            self.assertFalse(alive(child))
         self.assertFalse((self.repo / "late").exists())
 
     def test_projects_do_not_share_unless_asked(self):

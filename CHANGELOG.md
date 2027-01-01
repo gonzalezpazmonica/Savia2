@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.8.0 · 2026-12-30
+
+**One memory for your programs, history for your notes and a full improvement cycle.**
+
+### Added
+
+- One memory for all your programs: with an edition of Cortex that has `cortex where`, `./savia setup` offers your default memory first, or to create it, and `memory add NAME --shared` connects it. It is for work data only: every connected program can read all of it. Savia2 signs its notes there with its own identity, shows which program saved the others, and never copies or recovers that memory.
+- With a Cortex that keeps history, correcting a note keeps what it said before, and one note can replace up to twenty (`memory correct --also ID=VERSION`). Each proposal says whether the old text is kept or erased, and a withdrawal says how many earlier versions are erased with it.
+- `memory read ID --history` shows what a note said before, when Cortex keeps it. It is never shown without the option. The history of a withdrawn note says that it was withdrawn.
+- With a Cortex that keeps kind and project as fields, a new note is saved with a clean text. The rehearsal of the engine decides it; the built-in Cortex and a folder of Markdown keep the labels as before.
+- Notes that other programs saved in the same memory come at the start: those of the project and those of no project. The start says how many older notes still carry their project in the text, and `./savia memory recall '[labels]'` proposes to move them, up to four at a time, each with your yes.
+- `./savia cap plan GOAL --job "field: job" --done-when "…"` shows, for one to four jobs, the candidates of the open catalogue, where each one comes from and which jobs are left without one. It activates and chooses nothing. [What a goal could use](docs/TOOLS.md#see-what-a-goal-could-use)
+- `./savia cap choose`, `cap check` and `cap outcome` close the cycle: one candidate, or none, for one job of a plan; the finish line; and how it went, in your word. Nothing changes without your ✓ under the exact text, which only Claude Code can record for now; it does not stop [whoever can already write in your profile](SECURITY.md#what-it-does-not-stop). `cap show ID --plan PLAN` tells the catalogue that a chosen method was read, and the trail says so, or says `unconfirmed` when the catalogue does not show it as read. [Choose, check and note how it went](docs/TOOLS.md#choose-check-and-note-how-it-went)
+
+### Changed
+
+- Who already has a space of its own keeps it. The start says that there is also a default one and gives the Cortex command that shows what joining them would do. Savia2 does not run it.
+- A new engine does not copy the default memory, nor a connected folder that could be it, and says so.
+- A withdrawn phrase is recognised under another project or class, however many labels were typed in front of it, with the built-in Cortex too and after `component rollback cortex`. Withdrawing a note also keeps out what its earlier versions said, and what a program had concluded from it, which Cortex withdraws with it.
+- An edition of Cortex read through its MCP server keeps the codes of its errors, still starts with `start`, searches the project and finds the kept tools of a project. An edition adopted before `cortex read` is told to be rehearsed again.
+- No number decides for the answers of `cortex read` and `cortex where` either: what they hold does.
+- `./savia call catalog evolve` is refused, with or without `--write`: that tool can change the state of the catalogue. To run another tool of the catalogue that declares that it writes, `call catalog` asks for `--write`; loading a method is one with the catalogue of 29 December 2026.
+- Loading a method, with `cap show` or `call catalog load_capability`, no longer marks it as read in any project of the catalogue, and `call catalog` refuses a `project`. With temporary files inside a repository, `cap plan` no longer takes the state of that repository for its own.
+
+## 0.7.1 · 2026-12-30
+
+**Update if you follow the newest Cortex.** 0.7.0 refuses its edition of 29 December and goes on with the one in use, because it compared two version numbers that changed.
+
+- Savia2 no longer looks at the version of the export of Cortex, nor at that of its MCP answers. What they do is rehearsed before adopting an edition.
+- Copies keep what a note said before Cortex corrected it, and recovering one brings it back as history. The rehearsal checks it.
+- When recovering, a note that was corrected after the copy is hidden, not erased as if it had been withdrawn. If it was withdrawn later, the withdrawal prevails.
+- Savia is no longer public. Nothing here links to it: the built-in methods link to the same texts in the Open Capability Catalog, and the automatic tests stopped downloading Savia Vaults. Whoever has it checks it with `tests/probe_real.py --vaults`.
+
 ## 0.7.0 · 2026-12-29
 
 **Savia2 no longer saves on its own.** It proposes, you see the exact text and you approve it, one fact per note. [How it works](docs/MEMORY.md#from-saying-it-to-saving-it) · [Coming from 0.6](docs/MEMORY.md#coming-from-06)
@@ -38,7 +71,7 @@
 
 ## 0.6.0 · 2026-12-26
 
-What depended on the model remembering an instruction is now decided by programs, without tokens. It comes from studying what was worth bringing from [Savia](https://github.com/gonzalezpazmonica/savia); its methods were already in the catalogue.
+What depended on the model remembering an instruction is now decided by programs, without tokens. It comes from studying what was worth bringing from Savia; its methods were already in the catalogue.
 
 ### Added
 
