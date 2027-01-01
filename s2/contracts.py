@@ -348,9 +348,14 @@ def packet(answer):
                     for group in item["support"]:
                         need(type(group["group"]) in (str, type(None)), NOT_CONTEXT)
                         strings += [s[k] for s in group["sources"] for k in ("id", "source_ref")]
-                # A rule without support is never one in force.
+                # A rule without support is never one in force: it has the origins that it asks
+                # for, each stated and with its notes, whatever its state says.
                 if section == "claims":
-                    need(item["state"] == "current" and item["support"], NOT_CONTEXT)
+                    support = item["support"]
+                    stated = sum(group["group"] is not None for group in support)
+                    enough = 1 <= item["threshold"] <= item["support_groups"] <= stated
+                    need(item["state"] == "current" and enough, NOT_CONTEXT)
+                    need(all(group["sources"] for group in support), NOT_CONTEXT)
                 if section == "pending":
                     need(item["state"] in ("condition_not_met", "due"), NOT_CONTEXT)
                     need(type(item["first_line"]) in (str, type(None)), NOT_CONTEXT)
