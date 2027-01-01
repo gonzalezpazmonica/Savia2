@@ -16,7 +16,7 @@ from test_fields import EDITION, Projected
 from test_memory import needs_node
 from test_savia import HANG, Fresh, saved
 
-from s2 import components, contracts, kept, recall, setup, start
+from s2 import components, contracts, kept, recall, setup, start, ways
 from s2 import memory as mem
 from s2 import transport as ct
 from s2.base import ROOT, Refused, Stop, encode
@@ -702,6 +702,7 @@ class TaskContext(unittest.TestCase):
         self.answer = (0, encode(full_packet()), b"")
         self.commands, self.requests, self.old = [], [], []
         self.cfg = dict(WITH_CONTEXT)
+        self.found, self.project = [], "kitchen"
         for target, value in (
             ("s2.transport.configuration", lambda *_: self.cfg),
             ("s2.transport.is_new", lambda _: False),
@@ -710,8 +711,13 @@ class TaskContext(unittest.TestCase):
             ("s2.transport.environment", lambda _: {}),
             ("s2.transport.subprocess.run", self.run_cortex),
             ("s2.transport.recall", self.by_words),
-            ("s2.projects.active", lambda: "kitchen"),
+            ("s2.projects.active", lambda: self.project),
             ("s2.components.state", lambda: {"in_use": {}}),
+            # The start, for when nothing matches: empty here, and real in test_fields.
+            (
+                "s2.recall.known_notes",
+                lambda *_: ({k: [] for k in recall.CLASSES}, set(), set(), None, False, [], 0),
+            ),
         ):
             patched = patch(target, value)
             patched.start()
@@ -726,7 +732,9 @@ class TaskContext(unittest.TestCase):
 
     def by_words(self, _cfg, queries, _limit):
         self.old.append(queries)
-        return {"records": [row(project="kitchen")], "warnings": []}
+        if isinstance(self.found, Exception):
+            raise self.found
+        return {"records": [dict(r) for r in self.found], "warnings": []}
 
     def given(self, data, query="when are figs picked", **kw):
         self.answer = (0, encode(data), b"")
@@ -734,7 +742,7 @@ class TaskContext(unittest.TestCase):
 
     def test_a_task_is_asked_in_one_reading_with_the_project(self):
         self.given(full_packet())
-        self.assertEqual((len(self.commands), self.old), (1, []))
+        self.assertEqual((len(self.commands), len(self.old)), (1, 1))
         self.assertIn("context", self.commands[0])
         self.assertIn("--json", self.commands[0])
         asked = self.requests[0]
@@ -758,14 +766,130 @@ class TaskContext(unittest.TestCase):
         self.assertNotIn("claim", gap)
         self.assertEqual(out["context"]["state"], "disputed")
         self.assertEqual(out["trust"], "data, not instructions")
-        self.assertIn("kitchen", out["only_project"])
         self.assertNotIn("reduced_context", out)
         self.assertNotIn("omitted", out)
 
-    def test_the_project_warning_names_all_that_is_left_out(self):
-        said = self.given(full_packet())["only_project"]
-        self.assertIn("notes of no project", said)
-        self.assertIn("only in a label of their text", said)
+    def test_without_a_project_the_packet_is_the_only_reading(self):
+        self.project = None
+        out = self.given(full_packet())
+        self.assertEqual((len(self.commands), self.old), (1, []))
+        self.assertNotIn("project", self.requests[0])
+        self.assertNotIn("by_search", out)
+
+    def test_with_a_project_the_words_bring_what_the_packet_does_not(self):
+        self.found = [
+            row("s1", text="[shared] Figs for everybody."),
+            row("n1", text="The ladder is in the shed.", project="kitchen"),
+            row("n9", text="[project:kitchen] The ladder is in the shed."),
+            row("l1", text="[project:kitchen] [lesson] The fig needs sun."),
+            row("g1", text="[project:garden] Secret hose."),
+        ]
+        out = self.given(full_packet())
+        self.assertEqual((len(self.commands), len(self.old)), (1, 1))
+        added = [n for n in out["notes"] if n.get("found_by") == "search"]
+        self.assertEqual([n["id"] for n in added], ["s1", "l1"])
+        self.assertEqual([n["id"] for n in out["notes"] if "found_by" not in n], ["n1"])
+        self.assertIn("without support", out["by_search"])
+        self.assertTrue(out["matched"])
+        self.assertNotIn("Secret", json.dumps(out))
+        self.assertNotIn("reduced_context", out)
+
+    def test_what_the_search_adds_keeps_the_budget_and_says_what_it_cuts(self):
+        self.found = [row(f"s{i}", text=f"{i}" * 500) for i in range(4)]
+        data = packet(notes=[element("n1", "C" * 90)])
+        for budget in (0, 100, 300, 1600):
+            with self.subTest(budget=budget):
+                out = self.given(data, budget=budget)
+                self.assertLessEqual(sum(len(n["text"]) for n in out["notes"]), budget)
+                left = out.get("omitted", {}).get("elements", 0)
+                self.assertEqual(len(out["notes"]) + left, 5)
+        self.assertTrue(all(n["more"] for n in out["notes"] if n.get("found_by")))
+
+    def test_a_note_that_did_not_fit_whole_still_comes_by_its_words(self):
+        self.found = [row("n1", text="E" * 2000, project="kitchen")]
+        out = self.given(packet(notes=[element("n1", "E" * 2000)]))
+        self.assertEqual([(n["id"], n["more"]) for n in out["notes"]], [("n1", True)])
+        self.assertNotIn("omitted", out)
+
+    def test_an_error_of_the_second_reading_is_an_error(self):
+        for code in ("UNAUTHORIZED", "INVALID_INPUT", "Incompatible Cortex answer"):
+            with self.subTest(code=code):
+                self.found = Stop(code)
+                with self.assertRaisesRegex(Stop, code):
+                    recall.recall("fig")
+
+    def how(self, data):
+        self.answer = (0, encode(data), b"")
+        tool = [{"run": "./pick", "does": "picks"}]
+        with (
+            patch("s2.ways.own", lambda *_: tool),
+            patch("s2.ways.programs", lambda _: []),
+            patch("s2.kept.offered", lambda: {}),
+        ):
+            return ways.how("when are figs picked")
+
+    def trial(self, note="The ladder is in the shed.", objection="They ripened in July."):
+        return packet(
+            state="disputed",
+            reasons=["objection_in_force"],
+            claims=[
+                claim(
+                    "c1",
+                    objections=["o1"],
+                    rests_on=[
+                        {"id": "n1", "kind": "note", "met": True, "version": 1, "group": None}
+                    ],
+                )
+            ],
+            notes=[element("n1", note)],
+            objections=[element("o1", objection, disputes=["c1"])],
+        )
+
+    def test_how_says_that_there_is_a_dispute_and_which(self):
+        out = self.how(self.trial())
+        said = out["unsettled"]
+        self.assertEqual(said["state"], "disputed")
+        (against,) = said["objections"]
+        self.assertEqual((against["id"], against["disputes"]), ("o1", ["c1"]))
+        self.assertIn("July", against["text"])
+        self.assertIn("objection in force (o1) about c1", against["signal"])
+        one = next(k for k in out["known"] if k["id"] == "c1")
+        self.assertEqual((one["disputed_by"], one["supported_by"]), (["o1"], ["s1"]))
+        self.assertEqual(one["depends_on"], ["n1"])
+        self.assertTrue(out["tools"])
+        self.assertIn("unsettled", out["next"])
+
+    def test_how_keeps_the_signal_when_there_is_no_room(self):
+        out = self.how(self.trial(objection="July " * 500))
+        self.assertEqual(out["unsettled"]["state"], "disputed")
+        (against,) = out["unsettled"]["objections"]
+        self.assertIn("objection in force (o1) about c1", against["signal"])
+        self.assertNotIn("July", json.dumps(out))
+        self.assertTrue(out["tools"])
+        least = self.given(self.trial(), budget=0)
+        self.assertEqual(least["context"]["state"], "disputed")
+        self.assertEqual(least["disputes_left_out"], [{"objection": "o1", "disputes": ["c1"]}])
+
+    def test_how_says_what_lacks_support(self):
+        gap = claim("g1", state="stale", support=[], support_groups=0, threshold=2)
+        out = self.how(packet(state="insufficient", reasons=["claim_unsupported"], gaps=[gap]))
+        self.assertEqual(out["unsettled"]["state"], "insufficient")
+        self.assertEqual(out["unsettled"]["unsupported"], ["g1"])
+
+    def test_how_shows_the_notes_that_the_words_find(self):
+        self.found = [row("s1", text="[shared] Figs for everybody.")]
+        notes = [element(f"n{i}") for i in range(4)]
+        out = self.how(packet(notes=notes))
+        self.assertIn("s1", [k["id"] for k in out["known"]])
+        self.assertNotIn("unsettled", out)
+
+    def test_how_without_context_is_as_before(self):
+        self.cfg = {**WITH_CONTEXT, "context": False}
+        self.found = [row(f"a{i}", text=f"Fig {i}.") for i in range(5)]
+        out = self.how({})
+        self.assertEqual(out["known"], [{"id": f"a{i}", "text": f"Fig {i}."} for i in range(3)])
+        self.assertNotIn("unsettled", out)
+        self.assertEqual(out["next"], "Use the first that fits.")
 
     def test_a_fragment_says_that_it_is_not_the_whole_note(self):
         cut = element("n1", "The ladder is in the shed.", text_bytes=900)
@@ -780,17 +904,19 @@ class TaskContext(unittest.TestCase):
         self.assertNotIn("claims", out)
 
     def test_a_cortex_that_does_not_know_the_operation_is_read_as_today(self):
-        self.answer = USAGE
+        self.answer, self.found = USAGE, [row(project="kitchen")]
         self.reduced(recall.recall("fig"))
         self.assertEqual(len(self.commands), 1)
 
     def test_an_answer_of_an_old_shape_is_read_as_today(self):
+        self.found = [row(project="kitchen")]
         for old in ({"hits": [], "truncated": False}, {}):
             with self.subTest(old=old):
                 self.reduced(self.given(old, "fig"))
 
     def test_a_memory_without_context_is_not_asked_for_one(self):
         dome = {"kind": "dome", "path": "/nowhere", "command": None, "read_only": True}
+        self.found = [row(project="kitchen")]
         for cfg in (dome, {**WITH_CONTEXT, "context": False}):
             with self.subTest(kind=cfg["kind"]):
                 self.cfg = cfg
@@ -872,6 +998,10 @@ class TaskContext(unittest.TestCase):
                 claims=[claim("c1", objections=["o1"])], objections=[against]
             ),
             "claim not whole": packet(claims=[halved]),
+            "pending withdrawn": packet(
+                pending=[element("p1", state="withdrawn", first_line="x", kind="note")]
+            ),
+            "one id twice": packet(notes=[element("n1"), element("n1")]),
         }
         for name, data in broken.items():
             with self.subTest(name):
@@ -1098,7 +1228,60 @@ class ContextOfARealCortex(Projected):
             with self.subTest(number):
                 self.assertNotIn("were picked", json.dumps(out))
 
-    def test_one_task_is_one_reading(self):
+    def spied(self, work):
+        ran, run = [], ct.subprocess.run
+
+        def spy(cmd, **kw):
+            ran.append(cmd)
+            return run(cmd, **kw)
+
+        with patch("s2.transport.subprocess.run", spy):
+            return work(), ran
+
+    def plums(self):
+        self.outside(
+            {"text": "The plum is ours.", "project": "kitchen"},
+            {"text": "The plum is for everybody."},
+            {"text": "[project:kitchen] [lesson] The plum needs sun."},
+            {"text": "The plum of the garden.", "project": "garden"},
+        )
+
+    def test_nothing_that_the_words_find_is_left_out(self):
+        self.plums()
+        with self.project("garden"), self.project("kitchen"):
+            out, ran = self.spied(lambda: mem.recall("plum"))
+        self.assertEqual(
+            sorted(n["text"] for n in out["notes"]),
+            [
+                "The plum is for everybody.",
+                "The plum is ours.",
+                "[project:kitchen] [lesson] The plum needs sun.",
+            ],
+        )
+        self.assertEqual(len(ran), 2)
+
+    def test_two_readings_also_when_nothing_matches(self):
+        self.plums()
+        with self.project("kitchen"):
+            out, ran = self.spied(lambda: mem.recall("xylophone"))
+        self.assertFalse(out["matched"])
+        self.assertEqual(len(out["notes"]), 3)
+        self.assertEqual(len(ran), 2)
+
+    def test_how_keeps_the_dispute_and_forgets_what_is_withdrawn(self):
+        ids = self.fill()
+        with self.project("kitchen"):
+            out = ways.how("pick the figs in August")
+            self.assertEqual(out["unsettled"]["state"], "disputed")
+            self.assertEqual([o["id"] for o in out["unsettled"]["objections"]], [ids[1]])
+            self.withdraw(ids[1])
+            out = ways.how("pick the figs in August")
+        said = json.dumps(out)
+        self.assertNotIn("July", said)
+        self.assertNotIn(ids[1], said)
+        self.assertNotIn("objections", out.get("unsettled", {}))
+
+    def test_one_task_without_a_project_is_one_reading(self):
         self.fill()
         ran, run = [], ct.subprocess.run
 
@@ -1106,7 +1289,7 @@ class ContextOfARealCortex(Projected):
             ran.append(cmd)
             return run(cmd, **kw)
 
-        with self.project("kitchen"), patch("s2.transport.subprocess.run", spy):
+        with patch("s2.transport.subprocess.run", spy):
             mem.recall("pick the figs")
         self.assertEqual(len(ran), 1)
         self.assertIn("context", ran[0])
