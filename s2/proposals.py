@@ -340,7 +340,9 @@ def guide(recs):
 
 
 def answer(recs, texts=()):
-    return {"proposals": [shown(r, dict(texts)) for r in recs], "next": guide(recs)}
+    rows = [shown(r, dict(texts)) for r in recs]
+    withhold(rows)
+    return {"proposals": rows, "next": guide(recs)}
 
 
 def shown(rec, texts):
@@ -385,6 +387,18 @@ def waiting():
     return [{k: r[k] for k in keys} for r in stored()[0]]
 
 
+def withhold(rows):
+    """A review lesson whose task used a withdrawn note is not quoted, nor offered for a yes."""
+    told = [{"source_ref": r["source"], "text": r["text"]} for r in rows if "text" in r]
+    lost = recall.lost_sources(told, waiting=True)
+    for row in rows:
+        if row.get("source") in lost:
+            row.pop("digest", None)
+            row.update(text=recall.LOST, blocked=recall.LOST + " Reject it.")
+            if "replaces" in row:
+                row["replaces"] = {**row["replaces"], "text": recall.LOST}
+
+
 def pending():
     """What waits for the person, since when, with its exact text and its digest."""
     gather()
@@ -406,6 +420,7 @@ def pending():
                 down.add(rec["memory"])
                 why = memory.reason_of(e)
         rows.append({**shown(rec, texts), **({"blocked": why} if why else {})})
+    withhold(rows)
     out = {"proposals": rows}
     if rows:
         out["next"] = guide(recs)
@@ -436,6 +451,11 @@ def approve(pairs):
                 and hmac.compare_digest(memory.fingerprint(rec).encode(), digest.encode()),
                 f"{ident} is not what was approved. Show it again with ./savia memory pending.",
             )
+            # A digest seen before the withdrawal must not write the old criterion back. A lesson
+            # of a task whose fact was withdrawn is still saved, and not quoted.
+            said = [{"source_ref": n["source"], "text": n["text"]} for n in rec["notes"]]
+            lost = recall.lost_sources(said, criteria=True)
+            need(not lost, f"{recall.LOST} Reject {ident}.")
             rec.pop("refused", None)
             if not checked:
                 rec = consent.declared(rec)

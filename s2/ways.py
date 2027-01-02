@@ -10,8 +10,9 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from . import catalog, kept, memory, projects, variants
+from . import basis, catalog, kept, memory, projects, variants
 from .base import Stop, line
+from .recall import note_class
 
 # Program, what it solves and how it is usually called. Only those installed are offered.
 PROGRAMS = """
@@ -201,13 +202,23 @@ def attempt(unread, name, work, *args):
 MARKED = re.compile(r"\[(tool|variant):")
 
 
-def known(intent, unread):
-    """What the memory knows of it, and what is still open about that."""
-    found = attempt(unread, "memory", memory.recall, intent, 3) or {}
+def known(intent, said, unread):
+    """What the memory knows of the intent or, failing that, of the words of the person, and what
+    is still open about that. Without a context packet, criteria first.
+    """
+    found = {}
+    for asked in filter(None, (intent, said)):
+        answer = attempt(unread, "memory", memory.recall, asked, 3) or {}
+        if answer.get("matched"):
+            found = answer
+            break
+        found = found or answer
     rows = found.get("notes", []) if found.get("matched") else []
     rows = [n for n in rows if not MARKED.search(n["text"])]
     if "context" not in found:
-        return [{"id": n["id"], "text": n["text"][:200]} for n in rows][:3], None
+        rows = sorted(rows, key=lambda n: note_class(n) not in basis.CRITERIA)[:3]
+        basis.noted(rows)
+        return [{"id": n["id"], "text": n["text"][:200]} for n in rows], None
     out = []
     for c in found.get("claims", []):
         sources = [s["id"] for origin in c["supported_by"] for s in origin["notes"]]
@@ -219,7 +230,10 @@ def known(intent, unread):
         out.append(row)
     # All that the packet gave, and the first that only the words or the start brought.
     packet = [n for n in rows if "found_by" not in n]
-    for n in packet + [n for n in rows if n.get("found_by") == "search"][:3]:
+    told = packet + [n for n in rows if n.get("found_by") == "search"][:3]
+    # What is shown counts as read, the objections in force too.
+    basis.noted(told + found.get("objections", []), packet=True)
+    for n in told:
         out.append({"id": n["id"], "text": n["text"][:200]})
     for p in found.get("pending", []):
         if p.get("text") and found.get("matched") and not MARKED.search(p["text"]):
@@ -273,7 +287,7 @@ def how(intent, said=None, scope=()):
         return variants.choose(intent, variants.pairs(scope))
     asked, project = terms(intent), projects.active()
     unread = {}
-    rows, open_ = known(intent, unread)
+    rows, open_ = known(intent, said, unread)
     out = {"known": rows, "unsettled": open_}
     catalogue = kept.offered()
     out["tools"] = own(asked, project, catalogue)[:4]

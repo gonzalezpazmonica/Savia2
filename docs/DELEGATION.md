@@ -14,6 +14,40 @@ The CLI issues the assignment. Claude Code can pass it with Agent to `s2-executo
 
 A mandate here allows a draft or a proposed patch. It gives no permission to apply it, deploy or change a policy, even if the method describes those steps. To edit code, use an executor with write tools only when that effect was requested, and in a bounded working copy. Test changes to Cortex with a synthetic database, away from the engine that manages active memory.
 
+## The criteria that decided the choice
+
+Reading a note and creating a mandate are two commands. Savia2 joins them. `how`, `memory recall` and `memory read` note which preferences and decisions they showed: their identifiers, never their text. A reading counts for 24 hours and its row is removed at the first reading after that. `how` shows three notes at most, criteria first: only those count as read. The next `task create` of that project and memory shows them and creates nothing yet (`created: false`, exit code 3):
+
+```bash
+./savia memory recall 'lamp'
+./savia task create meeting-agreements 'Choose a lamp' --criterion 'One offer'
+# would_bind: [{ref: "r1a2b3c4", class: "preference", version: 1, applies_to: "all", text: …}]
+./savia task create meeting-agreements 'Choose a lamp' --criterion 'One offer' --decided-by r1a2b3c4
+```
+
+Give `--decided-by` once for each one that decided the choice, or `--decided-by none` if none did. Only those are bound, with identifier, version and scope. Facts are never bound. A preference or decision given with `--source` is bound too, read before or not. Being bound grants nothing: it does not widen the effect of the mandate.
+
+When a bound criterion is corrected or withdrawn, the task can no longer be assigned, delivered or reviewed. `task show` then gives only its state, its files and its references, without goal, criteria or proofs, and asks what matters to the person now. The same holds for the review lessons of that task when the note is withdrawn. If a criterion changed between reading it and creating, `task create` says so (`changed_since_read`) until you read the memory again. The facts stay readable, and a new task with `--decided-by none` compares them alone.
+
+### Three references at most
+
+A mandate carries three references at most, `--source` and bound criteria together. Savia2 fills them in this order: first what you gave with `--source`, then the criteria in the order of your `--decided-by`. Name first the ones that weigh most.
+
+If more criteria decided the choice, the rest stay unbound and the task is not fully bound:
+
+- Before creating anything, `left_unbound` counts and names those that would stay out if all of them decided, named as listed.
+- The answer of `task create` and `task show` give `bound_in_full: false` and, under `unbound`, how many there are and their identifiers.
+- Correcting or withdrawing one of them does not stop the task: it can still be assigned, delivered and reviewed, and it may still say what that criterion said. Check it yourself. A review lesson of the task is not quoted once one of them is withdrawn: not when `task review` or a check proposes it, not in `memory pending`, `recall` or `read`, and an approval with a digest seen before is refused. `memory impact` and `memory maintenance` name the tasks that left it unbound (`unbound_in`, `review_unbound`).
+
+Holding more of them through one reference would need Cortex to resolve a set of notes. Its contract cannot today.
+
+What this does not cover:
+
+- The notes shown at the start of a session do not count as a reading. Read them with `memory recall`, or give `--source`.
+- A task made without reading the memory behaves as before.
+- `--decided-by none` is the word of whoever creates the task. Savia2 does not read the delivery to contradict it.
+- What is read through `call memory` is not noted.
+
 ## Full rehearsal without a model
 
 A fixed answer plays both roles. It shows what is recorded and proves nothing about an executor's quality. It uses a temporary profile.

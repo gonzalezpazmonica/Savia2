@@ -46,6 +46,8 @@ READS = ("get", "search", "find", "recall")
 MORE = ("start", "history")
 # The limits of one request of `cortex read`, and the largest `start` it gives.
 MOST_STEPS, MOST_ROWS, MOST_IDS, PAGE, START_BYTES = 32, 2000, 500, 500, 4 * 1024 * 1024
+# How many notes are asked for at once when there may be any number of them.
+PART = 50
 # A database smaller than this cannot be near the limit of a backup: 80 % of 4096 records or of
 # 8 MiB. Each record takes more than 160 bytes of it.
 SMALL = 512 * 1024
@@ -924,6 +926,16 @@ def through_mcp(cfg, op, args):
         else:
             out = one(op, args)
         return out, list(warnings)
+
+
+def by_parts(cfg, idents):
+    """`records` of any number of notes: each may take up to 64 KB of one answer."""
+    rows, warnings = [], []
+    for i in range(0, len(idents), PART):
+        found, w = records(cfg, idents[i : i + PART])
+        rows += found
+        warnings += [x for x in w if x not in warnings]
+    return rows, warnings
 
 
 def records(cfg, idents):

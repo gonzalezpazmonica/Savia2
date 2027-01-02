@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
 
-from . import brains, brief, catalog, kept, memory, projects, proposals, variants, ways
+from . import basis, brains, brief, catalog, kept, memory, projects, proposals, variants, ways
 from . import transport as ct
 from .base import (
     Damaged,
@@ -27,6 +27,16 @@ from .base import (
 )
 
 PACKET = 6144
+# Said when a bound criterion no longer stands. It asks, and repeats nothing of the old one.
+ASK = "Ask the person: what matters to you now for this choice?"
+CHANGED = "A criterion this task rests on has changed. " + ASK
+UNBOUND = (
+    "Not fully bound: a mandate carries three references at most. Correcting or withdrawing a "
+    "criterion left unbound does not stop this task."
+)
+FACTS = "The facts stay readable. To compare them alone, create a new task with --decided-by none."
+# All that is shown of such a task. Any free text of it may derive from the old criterion.
+IN_SIGHT = ("id", "project", "state", "until", "inputs", "sources", "bound")
 FIELDS = ("id", "state", "until", "capability", "sources", "inputs", "criteria", "events")
 
 
@@ -118,7 +128,31 @@ def variant_holds(ident):
     return now
 
 
+def rests_on(job):
+    """Every note the task depends on: its direct references and its bound criteria."""
+    return job["sources"] + job.get("bound", [])
+
+
+def unbound(job):
+    """What the views of a task say about the criteria it could not carry: identifiers only."""
+    ids = [u["id"] for u in job.get("unbound", [])]
+    if not ids:
+        return {}
+    return {"unbound": {"count": len(ids), "ids": ids}, "bound_in_full": False, "note": UNBOUND}
+
+
+def standing(job):
+    """Each bound criterion is still as it was. A task without them has nothing to check."""
+    bound = job.get("bound")
+    if bound:
+        with brains.using(job["memory"]):
+            now = memory.revalidated([b["id"] for b in bound], CHANGED)
+        was = [{k: v for k, v in b.items() if k != "applies_to"} for b in bound]
+        need(was == now, CHANGED)
+
+
 def guard(job, check_output=True):
+    standing(job)
     current = capability_guard(job["capability"])
     for item in job["inputs"]:
         need(artifact(item["file"]) == item["sha256"], "An input has changed. Rethink the task.")
@@ -159,6 +193,7 @@ def create(
     because=None,
     variant=None,
     scope=None,
+    decided_by=(),
 ):
     need(
         1 <= minutes <= 1440 and budget in (1, 2),
@@ -188,6 +223,13 @@ def create(
         rec = catalog.resolve(cap, text=True)
         cap = rec["card"]["id"]
         need(rec["card"]["mode"] == "judgement", "Use compute for the deterministic method.")
+        sources = memory.references(refs)
+        chosen, view = basis.decide(decided_by, refs)
+        if view:
+            return view
+        chosen, left = basis.split(chosen, refs)
+        bound = memory.revalidated([c["id"] for c in chosen], CHANGED) if chosen else []
+        domain = memory.space(ct.configuration()) if left else None
         job = {
             "id": "t-" + uuid4().hex[:16],
             "project": projects.active(),
@@ -204,7 +246,7 @@ def create(
                 "generation": catalog.generation(cap),
                 "method": freeze(rec["guide"]),
             },
-            "sources": memory.references(refs),
+            "sources": sources,
             "variant": used and {k: used[k] for k in variants.HELD},
             "inputs": [file_rec(i) for i in inputs],
             "until": (datetime.now(timezone.utc) + timedelta(minutes=minutes)).isoformat(
@@ -215,7 +257,23 @@ def create(
             "attempts": 0,
             "events": [],
         }
-        return record(job, "ready")
+        # Neither grants anything: a bound note is only one more thing that can stop the task.
+        if bound:
+            job["bound"] = [{**b, "applies_to": c["applies_to"]} for b, c in zip(bound, chosen)]
+        if left:
+            job["unbound"] = [{"id": c["id"], "scope": domain} for c in left]
+        out = record(job, "ready")
+        if bound:
+            out["bound"] = [
+                {k: b[k] for k in ("id", "version", "applies_to")} for b in job["bound"]
+            ]
+        return {**out, **unbound(job)}
+
+
+def carried(job):
+    """The references of the package: notes the memory resolves, three at most."""
+    direct = [r["id"] for r in job["sources"]]
+    return direct + [b["id"] for b in job.get("bound", []) if b["id"] not in direct]
 
 
 def packet_for(job, variant):
@@ -224,7 +282,7 @@ def packet_for(job, variant):
         k: job[k] for k in "id goal criteria effect until producer attempts change inputs".split()
     }
     packet["capability"] = {k: cap[k] for k in ("id", "version", "origin", "digest")}
-    packet["references"] = [r["id"] for r in job["sources"]]
+    packet["references"] = carried(job)
     if variant:
         packet["variant"] = {k: variant[k] for k in ("id", "tool", "digest", "scope", "settings")}
     packet["instruction"] = (
@@ -403,6 +461,18 @@ def cancel(ident, reason):
 
 def show(ident):
     job = load(ident)
+    try:
+        standing(job)
+    except (Stop, ValueError, OSError, KeyError, subprocess.TimeoutExpired) as exc:
+        return {
+            **{k: job[k] for k in IN_SIGHT if k in job},
+            "valid": False,
+            "blocked": str(exc) if isinstance(exc, Stop) else "Revalidation unavailable.",
+            "ask": ASK,
+            "facts": FACTS,
+            **unbound(job),
+        }
+    job = {**job, **unbound(job)}
     if job["state"] == "cancelled":
         return {**job, "valid": False}
     try:
@@ -439,9 +509,16 @@ def impact(ident):
     result = [
         {"task": job["id"], "last_state": job["state"]}
         for job in every()
-        if any(f["id"] == ident and f["scope"] == domain for f in job["sources"])
+        if any(f["id"] == ident and f["scope"] == domain for f in rests_on(job))
     ]
-    return {"dependencies": len(result), "revalidate": result[:10]}
+    left = [
+        job["id"]
+        for job in every()
+        if any(u["id"] == ident and u["scope"] == domain for u in job.get("unbound", []))
+    ]
+    out = {"dependencies": len(result), "revalidate": result[:10]}
+    # They do not stop with it, and may quote it.
+    return {**out, **({"unbound_in": left[:10]} if left else {})}
 
 
 def maintenance():
@@ -463,9 +540,16 @@ def maintenance():
         job["id"]
         for job in every()
         if job["state"] != "cancelled"
-        and any(ref["scope"] == domain and ref["id"] in withdrawn for ref in job["sources"])
+        and any(ref["scope"] == domain and ref["id"] in withdrawn for ref in rests_on(job))
     ]
+    left = sorted(
+        job["id"]
+        for job in every()
+        if job["state"] != "cancelled"
+        and any(u["scope"] == domain and u["id"] in withdrawn for u in job.get("unbound", []))
+    )
     return {
+        **({"review_unbound": left[:10]} if left else {}),
         "memory": status,
         "proposed": len(proposals.waiting()),
         "waiting_to_be_saved": len(list(private(home() / memory.OUTBOX).glob("*.json"))),

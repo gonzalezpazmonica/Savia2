@@ -161,7 +161,7 @@ A criterion that a program can decide does not need a model:
 
 When the file is delivered, the tool receives its path. Exit code 0 passes the criterion and any other refutes the delivery. If the tools decide everything, the task ends there; if not, the reviewer only looks at the rest. Nobody else can sign what a tool decides.
 
-Before paying a model, `task create` looks for a tool of yours, or a task of the project, that may already do the same. If it finds one it stops, and going on needs a reason: `--because "…"`.
+Before paying a model, `task create` looks for a tool of yours, or a task of the project, that may already do the same. If it finds one it stops, and going on needs a reason: `--because "…"`. After reading preferences or decisions from memory, it also asks [which of them decided the choice](DELEGATION.md#the-criteria-that-decided-the-choice).
 
 ## See if it works
 
