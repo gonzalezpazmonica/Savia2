@@ -325,6 +325,7 @@ def apply(entry):
                 if old["text"] and cfg["kind"] != "dome":
                     prev["phrases"] = phrases(cfg, target, old["text"], observations)
                     prev["others"] = others(cfg, target, observations)
+                    prev["concluded"] = concluded(cfg, target, observations)
                 if tool:
                     prev["tool"] = {**tool, "since": old["observed_at"]}
             elif entry.get("attempted") and not again:
@@ -378,7 +379,9 @@ def every_text(cfg):
         if "LIMIT_EXCEEDED" not in str(e):
             raise
         return None
-    return {r["id"]: r["text"] for r in out["records"] if r["text"] is not None}
+    texts = {r["id"]: r["text"] for r in out["records"] if r["text"] is not None}
+    # What a note said before it was corrected comes apart, and leaves with it all the same.
+    return {**texts, **{r["record_id"]: r["text"] for r in out.get("history", ())}}
 
 
 def others(cfg, target, observations):
@@ -392,18 +395,40 @@ def others(cfg, target, observations):
     return {i: seal(cfg, s) for i, s in said.items() if s not in left}
 
 
+def concluded(cfg, target, observations):
+    """The phrases, as digests, of what was concluded from these notes, as the edition tells them.
+    None when it cannot. It counts only where the two readings of note_cascade() do not reach.
+    """
+    try:
+        texts = ct.concluded(cfg, [ident for ident, _ in targets(target)])
+    except Stop:
+        # It does not keep the person from erasing: note_cascade() says what could not be noted.
+        return None
+    if texts is None:
+        return None
+    left = {"", *(phrase(item["text"]) for item in observations)}
+    return sorted(seal(cfg, s) for s in {*map(phrase, texts)} - left)
+
+
 def note_cascade(cfg, prev):
-    """Note the phrases of the notes that are no longer there, and forget the rest."""
+    """Note the phrases of the notes that are no longer there, and forget the rest. What the edition
+    told as concluded counts when the readings cannot be compared, or leave history out.
+    """
     if "others" not in prev:
         return []
     before, found = prev["others"], None
     if before is not None:
         found = every_text(cfg)
+    gone, told = set(), prev.get("concluded")
     if found is not None:
-        for ident in before.keys() - found.keys():
-            save(phrase_file(cfg, before[ident]), {"date": prev["date"]})
+        gone = {before[ident] for ident in before.keys() - found.keys()}
+    if told is not None and (found is None or not cfg.get("history")):
+        gone.update(told)
+    for digest in gone:
+        save(phrase_file(cfg, digest), {"date": prev["date"]})
     del prev["others"]
-    return [] if found is not None else [UNSEEN]
+    prev.pop("concluded", None)
+    return [] if found is not None or told is not None else [UNSEEN]
 
 
 def send(cfg, path, prev, body, withdrawn):
@@ -476,6 +501,16 @@ def foresee(cfg, target, correcting):
         return {"history": True}
     count = ct.standing(cfg, [target["id"]])[0].get("earlier_versions", 0)
     return {"earlier": count} if count else {}
+
+
+def cascade(brain):
+    """What to say of what was concluded from a note that goes: Cortex erases it too."""
+    try:
+        if brains.entry(brain or brains.table()["default"])["kind"] == "dome":
+            return ""
+    except Stop:
+        pass
+    return ". What a program concluded from it is erased too"
 
 
 def foreseen(cfg, target):

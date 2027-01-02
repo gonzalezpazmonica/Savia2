@@ -8,6 +8,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -24,7 +25,7 @@ from test_savia import HANG, must, saved, yes
 from s2 import brains, cli, components, consent, contracts, projects, proposals, setup, start
 from s2 import memory as mem
 from s2 import transport as ct
-from s2.base import Stop, encode, home, sha
+from s2.base import ROOT, Stop, encode, home, sha
 
 THEIRS = {"principal": "person", "namespace": "personal"}
 DATE = "2026-01-05T10:00:00.000Z"
@@ -39,6 +40,57 @@ def tree(folder):
 def observed(text, key, **more):
     row = {"text": text, "source_ref": "other:1", "observed_at": DATE, "idempotency_key": key}
     return {**row, **more}
+
+
+# Another program concludes each note from the one before it. Only the store of Cortex takes a claim.
+CONCLUDE = """
+import {pathToFileURL} from 'node:url'
+import {join} from 'node:path'
+const [src, scope, db, ...ids] = process.argv.slice(1)
+const load = name => import(pathToFileURL(join(src, name+'.ts')).href)
+const {loadIdentity} = await load('identity')
+const {Store} = await load('store')
+const store = new Store(db)
+const support = ids.map((record_id, n) => ({record_id, ...(n && {derived_from: ids[n-1]})}))
+store.execute(loadIdentity(scope).scope, 'claim_add',
+  {statement: 'So it is.', support, idempotency_key: 'claim-' + ids.join()})
+store.close()
+"""
+
+
+def conclude(*ids):
+    """Each note is derived from the one before it, as another program declares it."""
+    cfg = ct.configuration()
+    cmd = [*ct.node(), "--input-type=module", "-e", CONCLUDE, str(Path(cfg["repo"]) / "src")]
+    done = subprocess.run(
+        [*cmd, *ct.paths(cfg), *ids], env=ct.environment(cfg), capture_output=True, timeout=30
+    )
+    if done.returncode:
+        raise AssertionError(done.stderr[-500:])
+
+
+def chain(testcase, source):
+    """Two notes of another program, concluded from `source` and from one another, with more labels
+    than Savia2 asks the memory for.
+    """
+    labels = "[project:x] [fact] [shared] [lesson]"
+    texts = [f"{labels} The jar is full.", f"{labels} The lid is shut."]
+    notes = [observed(t, f"derived{n}") for n, t in enumerate(texts)]
+    body = {"schema_version": 1, "observe": notes, "retire": []}
+    rows = ct.invoke(ct.configuration(), "batch", body)[0]["observe"]
+    conclude(source, *(r["record_id"] for r in rows))
+    return [r["record_id"] for r in rows]
+
+
+def refused_again(testcase, derived):
+    """The notes concluded from the source went with it, and none of their phrases comes back."""
+    for ident in derived:
+        testcase.assertEqual(mem.view(ident)["state"], "withdrawn")
+    for text in ("The jar is full.", "[decision] The lid is shut."):
+        with testcase.subTest(text=text):
+            out = yes(mem.remember([{"text": text, "source": "u"}]))
+            testcase.assertFalse(out["verified"], out)
+            testcase.assertIn("withdrawn", out["reason"].lower())
 
 
 class Base(Projected):
@@ -84,6 +136,27 @@ class Base(Projected):
         ):
             cli.begin(SimpleNamespace(hook=True))
         return out.getvalue()
+
+
+class Published(unittest.TestCase):
+    """What SECURITY.md has to say of the default memory."""
+
+    def test_security_says_that_creating_it_runs_the_installer_and_who_reads_it(self):
+        said = " ".join((ROOT / "SECURITY.md").read_text(encoding="utf-8").split())
+        for words in (
+            "`scripts/install_local.sh`",
+            "does not download them",
+            "Every program connected to the default memory can read all of it",
+            "work data only",
+        ):
+            self.assertIn(words, said)
+
+    def test_c4_no_page_says_that_an_edition_read_by_its_server_cannot_tell(self):
+        for name in ("SECURITY.md", "docs/MEMORY.md"):
+            said = " ".join((ROOT / name).read_text(encoding="utf-8").split())
+            with self.subTest(name):
+                self.assertNotIn("which cannot tell what was concluded", said)
+                self.assertIn("asks the edition", said)
 
 
 @needs_node
@@ -418,6 +491,18 @@ class WithoutHistory(Base):
             mem.change(new, one, 1, "Together", [(two, 1)])
         self.assertEqual(proposals.stored()[0], [])
 
+    def test_c4_what_goes_in_cascade_does_not_come_back_after_a_correction(self):
+        ident = self.note()
+        derived = chain(self, ident)
+        must(mem.change([{"text": "The fig is dry.", "source": "t"}], ident, 1, "It dried"))
+        refused_again(self, derived)
+
+    def test_c4_what_goes_in_cascade_does_not_come_back_after_a_withdrawal(self):
+        ident = self.note()
+        derived = chain(self, ident)
+        must(mem.change([], ident, 1, "wrong"))
+        refused_again(self, derived)
+
     def test_c4_the_digest_of_a_correction_is_the_one_it_always_had(self):
         ident = self.note()
         mem.change([{"text": "The fig is dry.", "source": "t"}], ident, 1, "It dried")
@@ -674,6 +759,30 @@ class Corrections(New):
                 self.assertIn("concluded from it is withdrawn", asked["old_text"])
                 self.assertEqual("came from another" in asked["old_text"], bool(also))
 
+    def test_c4_what_goes_in_cascade_does_not_come_back_after_a_correction(self):
+        (old,) = self.notes("The fig is ripe.")
+        derived = chain(self, old)
+        must(mem.change([{"text": "The fig is dry.", "source": "t"}], old, 1, "It dried"))
+        refused_again(self, derived)
+        # What the source said stays as its history, and can be said again.
+        self.assertTrue(
+            yes(mem.remember([{"text": "The fig is ripe.", "source": "u"}]))["verified"]
+        )
+
+    def test_c4_what_goes_in_cascade_does_not_come_back_after_a_withdrawal(self):
+        (old,) = self.notes("The fig is ripe.")
+        derived = chain(self, old)
+        must(mem.change([], old, 1, "wrong"))
+        refused_again(self, derived)
+
+    def test_c4_nor_what_an_earlier_version_of_a_conclusion_said(self):
+        (old,) = self.notes("The fig is ripe.")
+        jar, lid = chain(self, old)
+        must(mem.change([{"text": "The jar is empty.", "source": "t"}], jar, 1, "Used"))
+        must(mem.change([], old, 1, "wrong"))
+        out = yes(mem.remember([{"text": "The jar is full.", "source": "u"}]))
+        self.assertFalse(out["verified"], out)
+
     def test_c4_an_old_version_is_not_called_withdrawn(self):
         (old,) = self.notes("The fig is ripe.")
         new = must(mem.change([{"text": "The fig is dry.", "source": "t"}], old, 1, "It dried"))
@@ -882,6 +991,250 @@ class Corrections(New):
         mem.restore()
         said = self.said(new["observe"][0]["record_id"])
         self.assertEqual(said[0], ("replaced", "The fig is ripe."))
+
+
+ADAPTER = (ROOT / "tools/local-read.mjs").read_text()
+# What the adapter takes from inside an edition, beyond the public door of its store. Read from the
+# adapter itself: what it starts to use later is altered here too.
+INSIDE = sorted(
+    {m[1] for m in re.finditer(r"\b(?:claims|history|marks)\??\.(\w+)", ADAPTER) if m[1] != "ts"}
+    | set(re.findall(r"\bstore\.(\w+)", ADAPTER)) - {"execute", "close", "db"}
+)
+
+
+@needs_node
+@needs_history
+class Cascade(New):
+    """An edition that changes inside is not adopted as if it still told what leaves with a note."""
+
+    def altered(self, label, change):
+        copy = self.root / label
+        shutil.copytree(self.edition, copy, ignore=shutil.ignore_patterns("node_modules"))
+        change(copy / "src")
+        return copy
+
+    def renamed(self, old, new, modules=False):
+        """The same edition with one of its names changed wherever it is said."""
+
+        def change(src):
+            for path in src.glob("*.ts"):
+                code = path.read_text()
+                if modules:
+                    code = code.replace(f"/{old}.ts", f"/{new}.ts")
+                else:
+                    code = re.sub(rf"\b{old}\b", new, code)
+                path.write_text(code)
+            if modules:
+                (src / f"{old}.ts").rename(src / f"{new}.ts")
+
+        return self.altered(f"{old}-{new}", change)
+
+    def tells(self, repo):
+        """Whether all that a withdrawal would erase with a note is still said, asked apart from
+        the rehearsal: a conclusion, what it said before, and a conclusion from that one.
+        """
+        base = self.root / f"base-{repo.name}"
+        base.mkdir(mode=0o700)
+        cfg = ct.synthetic(base, str(repo))
+        (base / "scope.json").write_bytes(encode(THEIRS))
+        ct.invoke(cfg, "init", {})
+
+        def note(text, **more):
+            body = {"schema_version": 1, "observe": [observed(text, text, **more)], "retire": []}
+            return ct.invoke(cfg, "batch", body)[0]["observe"][0]["record_id"]
+
+        source, old = note("The fig is ripe."), note("The jar was full.")
+        jar = note("The jar is full.", replaces=[{"record_id": old, "expected_version": 1}])
+        lid = note("The lid is shut.")
+        cmd = [*ct.node(), "--input-type=module", "-e", CONCLUDE, str(repo / "src")]
+        support = [source, jar, lid]
+        done = subprocess.run(
+            [*cmd, *ct.paths(cfg), *support],
+            env=ct.environment(cfg),
+            capture_output=True,
+            timeout=600,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr[-500:])
+        said = sorted(ct.concluded(cfg, [source]))
+        self.assertEqual(said, ["The jar is full.", "The jar was full.", "The lid is shut."])
+
+    def refused(self, repo):
+        with self.assertRaises(Stop):
+            contracts.cortex(str(repo))
+
+    def test_c9_the_edition_as_it_is_is_adopted_and_tells(self):
+        self.assertFalse(contracts.cortex(str(self.edition))["mcp"])
+        self.tells(self.edition)
+
+    def test_c9_without_the_module_of_claims_it_is_not_adopted(self):
+        self.refused(self.renamed("claims", "conclusions", modules=True))
+
+    def test_c9_without_the_module_of_history_it_is_not_adopted(self):
+        self.refused(self.renamed("history", "past", modules=True))
+
+    def test_c9_when_a_conclusion_cannot_be_made_to_check_it_is_not_adopted(self):
+        self.refused(self.renamed("claim_add", "claim_new"))
+
+    def test_c9_whatever_changes_inside_it_is_refused_or_it_still_tells(self):
+        self.assertIn("descendants", INSIDE)
+        self.assertIn("withdrawnBefore", INSIDE)
+        for name in INSIDE:
+            with self.subTest(name=name):
+                repo = self.renamed(name, name + "Moved")
+                try:
+                    found = contracts.cortex(str(repo))
+                except Stop:
+                    continue
+                # Read through its server, the proposal says that it cannot tell.
+                if not found["mcp"]:
+                    self.tells(repo)
+                    asked = {"queries": [], "limit": 1, "withdrawn": ["The fig is ripe."]}
+                    cfg = ct.synthetic(self.root / f"base-{repo.name}", str(repo))
+                    self.assertEqual(ct.invoke(cfg, "recall", asked)[0]["withdrawn"], [False])
+
+    def test_c9_without_the_module_the_adapter_does_not_answer_that_nothing_was_concluded(self):
+        copy = self.renamed("claims", "conclusions", modules=True)
+        base = self.root / "base"
+        base.mkdir(mode=0o700)
+        cfg = ct.synthetic(base, str(copy))
+        (base / "scope.json").write_bytes(encode(THEIRS))
+        ct.invoke(cfg, "init", {})
+        notes = [observed("The fig is ripe.", "a"), observed("The jar is full.", "b")]
+        rows = ct.invoke(cfg, "batch", {"schema_version": 1, "observe": notes, "retire": []})[0]
+        ids = [r["record_id"] for r in rows["observe"]]
+        self.assertEqual(ct.concluded(cfg, ids[:1]), [])
+        cmd = [*ct.node(), "--input-type=module", "-e", CONCLUDE, str(copy / "src")]
+        subprocess.run([*cmd, *ct.paths(cfg), *ids], env=ct.environment(cfg), check=True)
+        with self.assertRaises(Stop):
+            ct.concluded(cfg, ids[:1])
+
+
+class Saying(New):
+    def setUp(self):
+        super().setUp()
+        setup.answer("memory", "own")
+
+    def test_c4_a_withdrawal_says_that_what_was_concluded_goes_too(self):
+        (ident,) = self.notes("The fig is ripe.")
+        (asked,) = mem.change([], ident, 1, "wrong")["proposals"]
+        self.assertIn("concluded from it", asked["old_text"])
+
+
+@contextlib.contextmanager
+def over_limit(after=0):
+    """The memory is over the limit of one reading, once it has been read whole `after` times."""
+    real, asked = ct.run, []
+
+    def run(cfg, cmd, *args, **more):
+        if "export" in cmd:
+            asked.append(cmd)
+            if len(asked) > after:
+                raise Stop("Cortex · LIMIT_EXCEEDED")
+        return real(cfg, cmd, *args, **more)
+
+    with patch("s2.transport.run", side_effect=run):
+        yield
+
+
+class Noted(New):
+    """What the reading of the memory before and after does not note, and Savia2 still does."""
+
+    def setUp(self):
+        super().setUp()
+        setup.answer("memory", "own")
+        (self.old,) = self.notes("The fig is ripe.")
+
+    def used(self, **how):
+        components.update_state(lambda d: d["in_use"].update(cortex={**self.entry, **how}))
+
+    @contextlib.contextmanager
+    def server(self):
+        """An edition read through its server. The copy has no packages for one: the adapter and
+        the commands of Cortex answer for it.
+        """
+        self.used(mcp=True, read=False, history=False)
+
+        def answered(cfg, op, args):
+            return ct.invoke({**cfg, "mcp": False}, op, args)
+
+        with patch("s2.transport.through_mcp", side_effect=answered):
+            yield
+
+    def withdraw(self):
+        return must(mem.change([], self.old, 1, "wrong"))
+
+    def over_the_limit(self, new):
+        derived = chain(self, self.old)
+        with over_limit():
+            done = must(mem.change(new, self.old, 1, "wrong"))
+        self.assertNotIn(mem.UNSEEN, done["warnings"])
+        refused_again(self, derived)
+
+    def test_c5_over_the_limit_of_one_reading_a_withdrawal_asks_the_edition(self):
+        self.over_the_limit([])
+
+    def test_c5_over_the_limit_of_one_reading_a_correction_asks_the_edition(self):
+        self.over_the_limit([{"text": "The fig is dry.", "source": "t"}])
+
+    def test_c5_also_when_the_correction_itself_takes_it_over_the_limit(self):
+        derived = chain(self, self.old)
+        with over_limit(after=1):
+            done = must(
+                mem.change([{"text": "The fig is dry.", "source": "t"}], self.old, 1, "New")
+            )
+        self.assertNotIn(mem.UNSEEN, done["warnings"])
+        refused_again(self, derived)
+
+    def test_c5_over_the_limit_it_holds_when_the_answer_was_lost(self):
+        derived = chain(self, self.old)
+        real = ct.invoke
+
+        def lost(cfg, op, args):
+            out = real(cfg, op, args)
+            if op == "batch":
+                raise Stop("Cortex · UNAVAILABLE")
+            return out
+
+        with over_limit():
+            with patch("s2.transport.invoke", side_effect=lost):
+                self.assertTrue(yes(mem.change([], self.old, 1, "wrong"))["queued"])
+            mem.flush()
+        refused_again(self, derived)
+
+    def test_c5_an_earlier_version_is_noted_when_the_reading_leaves_history_out(self):
+        jar, _ = chain(self, self.old)
+        must(mem.change([{"text": "The jar is empty.", "source": "t"}], jar, 1, "Used"))
+        # An edition that keeps history, rehearsed before Savia2 asked for it.
+        self.used(history=False)
+        self.withdraw()
+        out = yes(mem.remember([{"text": "The jar is full.", "source": "u"}]))
+        self.assertFalse(out["verified"], out)
+
+    def test_c4_an_edition_read_by_its_server_notes_it_and_does_not_say_otherwise(self):
+        derived = chain(self, self.old)
+        with self.server():
+            asked = mem.change([], self.old, 1, "wrong")
+            said = asked["proposals"][0]["old_text"]
+            self.assertIn("concluded from it is erased", said)
+            self.assertNotIn("cannot tell", said)
+            done = must(asked)
+            self.assertNotIn(mem.UNSEEN, done["warnings"])
+            refused_again(self, derived)
+
+    def test_c4_when_nothing_can_tell_what_was_concluded_it_is_said(self):
+        chain(self, self.old)
+        with self.server(), over_limit():
+            self.assertIn(mem.UNSEEN, self.withdraw()["warnings"])
+
+    def test_c5_an_edition_that_stops_answering_does_not_block_a_withdrawal(self):
+        derived = chain(self, self.old)
+        with patch("s2.transport.concluded", side_effect=Stop("Cortex · UNAVAILABLE")):
+            self.assertNotIn(mem.UNSEEN, self.withdraw()["warnings"])
+            refused_again(self, derived)
+            (other,) = self.notes("The pear is ripe.")
+            with over_limit():
+                done = must(mem.change([], other, 1, "wrong"))
+            self.assertIn(mem.UNSEEN, done["warnings"])
 
 
 if __name__ == "__main__":

@@ -5,6 +5,7 @@ These checks are the whole coupling. A component may change anything else.
 
 import os
 import subprocess
+from contextlib import closing
 from pathlib import Path
 
 from . import components, copies, open_catalog
@@ -77,11 +78,12 @@ def cortex(repo):
         )
         if not cfg["mcp"]:
             # The adapter works this out with the marks of the edition. A wrong answer would let a
-            # withdrawn phrase come back; None says that it cannot tell.
+            # withdrawn phrase come back, and so would no answer at all.
             asked = {"queries": [], "limit": 1}
             asked["withdrawn"] = ["The kettle is red.", "The parsley is green."]
             told = ct.invoke(cfg, "recall", asked)[0]["withdrawn"]
-            need(told in (None, [True, False]), "it tells wrongly what was withdrawn")
+            need(told is not None, "it does not tell what was withdrawn")
+            need(told == [True, False], "it tells wrongly what was withdrawn")
         need(not ct.invoke(cfg, "search", {"query": "kettle", "limit": 3})[0]["hits"], "search")
         corrected = correcting(cfg)
         bundle = ct.invoke(cfg, "export", {"history": True})[0]
@@ -91,12 +93,75 @@ def cortex(repo):
         for kept in (bundle, ct.invoke(apart, "export", {"history": True})[0]):
             said = BEFORE.encode() in copies.dump(kept)
             need(said, "a copy loses what a note said before it was corrected")
+        # After the copies: a text that they lose is missed here too, and they say it better.
+        if not cfg["mcp"]:
+            concluding(str(repo))
         found = not cfg["mcp"] and fields(str(repo))
         same = public(str(repo), cfg["mcp"], found)
         out = {"mcp": cfg["mcp"], "tools": tools(lambda: ct.server(cfg)), "fields": found}
         # Both are used together with the fields and with `cortex read`.
         kept, told = (same and found and gain(str(repo)) for gain in (history, where))
         return {**out, "read": same, "history": kept, "where": told}
+
+
+# Only the store of Cortex takes a claim: its commands offer none.
+CONCLUDE = """
+import {pathToFileURL} from 'node:url'
+import {join} from 'node:path'
+const [src, scope, db, ...ids] = process.argv.slice(1)
+const load = name => import(pathToFileURL(join(src, name+'.ts')).href)
+const {loadIdentity} = await load('identity')
+const {Store} = await load('store')
+const store = new Store(db)
+const support = ids.map((record_id, n) => ({record_id, ...(n && {derived_from: ids[n-1]})}))
+store.execute(loadIdentity(scope).scope, 'claim_add',
+  {statement: 'So it is.', support, idempotency_key: 'rehearsal'})
+store.close()
+"""
+
+
+def concluding(repo):
+    """Whether all that leaves with a note because it was concluded from it can be told: at any
+    depth, with what each conclusion said before. Without it, what was withdrawn would come back.
+    Asked of the adapter, for when a memory cannot be compared before and after. Not of an edition
+    read through its server.
+    """
+    with components.sandbox() as tmp:
+        cfg = ct.synthetic(tmp, repo)
+        (tmp / "scope.json").write_bytes(encode({"principal": "rehearsal", "namespace": "test"}))
+        ct.invoke(cfg, "init", {})
+
+        def noted(text, *replaced):
+            sent = batch([text])
+            if replaced:
+                sent["observe"][0]["replaces"] = [
+                    {"record_id": i, "expected_version": 1} for i in replaced
+                ]
+            return ct.invoke(cfg, "batch", sent)[0]["observe"][0]["record_id"]
+
+        source, jar, lid = (noted(t) for t in ("The fig is ripe.", "The jar was full.", "A lid."))
+        texts = ["A lid."]
+        try:
+            jar = noted("The jar is full.", jar)
+            texts += ["The jar is full.", "The jar was full."]
+        except Stop as e:
+            # An edition without history: a note has no earlier text to lose.
+            need("INVALID_INPUT" in str(e), f"a note cannot be corrected. {e}")
+            texts += ["The jar was full."]
+        cmd = [*ct.node(), "--input-type=module", "-e", CONCLUDE, str(Path(repo) / "src")]
+        done = subprocess.run(
+            [*cmd, *ct.paths(cfg), source, jar, lid],
+            env=ct.environment(cfg),
+            capture_output=True,
+            timeout=18,
+        )
+        if done.returncode:
+            # An edition that holds no claims concludes nothing.
+            with closing(ct.connect(Path(ct.paths(cfg)[1]), "ro")) as con:
+                held = con.execute("SELECT 1 FROM sqlite_schema WHERE name LIKE '%claim%'")
+                need(not held.fetchone(), "it cannot be checked what is concluded from a note")
+            return
+        need(sorted(ct.concluded(cfg, [source])) == sorted(texts), "it does not tell conclusions")
 
 
 def where(repo):

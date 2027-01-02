@@ -902,6 +902,16 @@ def through_mcp(cfg, op, args):
         return out, list(warnings)
 
 
+def concluded(cfg, idents):
+    """Every text that leaves with these notes because it was concluded from them. An edition that
+    is read through its MCP server cannot tell: None.
+    """
+    if cfg["mcp"]:
+        return None
+    cmd = [str(LOCAL), str(Path(cfg["repo"]) / "src"), *paths(cfg), "concluded"]
+    return run(cfg, cmd, list(idents))[0]
+
+
 def records(cfg, idents):
     """Several records in one start, in the order asked."""
     rows, w = invoke(cfg, "get", [{"record_id": i} for i in idents])

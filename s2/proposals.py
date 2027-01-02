@@ -370,7 +370,8 @@ def shown(rec, texts):
         if target.get("also"):
             out["replaces"]["also"] = target["also"]
         kept = KEPT_SEVERAL if target.get("also") else KEPT
-        out["old_text"] = kept if target.get("history") else ERASED
+        gone = ERASED + memory.cascade(rec["memory"])
+        out["old_text"] = kept if target.get("history") else gone
         if rec["operation"] == "withdraw":
             out["earlier_versions_erased"] = target.get("earlier", 0)
         if found is None:

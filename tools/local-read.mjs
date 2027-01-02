@@ -15,7 +15,7 @@ try {
   const marks = await load('marks').catch(() => ({}))
   const who = loadIdentity(scope)
   if (isExpired(who)) throw {code:'IDENTITY_EXPIRED'}
-  if (!['get','search','find','recall'].includes(action)) throw {code:'INVALID_INPUT'}
+  if (!['get','search','find','recall','concluded'].includes(action)) throw {code:'INVALID_INPUT'}
   const args = JSON.parse(readFileSync(0,'utf8'))
   const store = new Store(db, true)
   try {
@@ -117,7 +117,29 @@ try {
       }
       return answer
     }
-    const result = action === 'recall' ? recall() :
+    // `concluded`: every text that Cortex erases when these notes leave, besides their own: what was
+    // concluded from them, at any depth, and what those conclusions said before. The store does not
+    // give them, so its own modules are asked. An edition without claims concludes nothing.
+    const concluded = async ids => {
+      const claims = await load('claims').catch(() => null)
+      if (!claims) {
+        // Not finding the module is not the same as nothing concluded: the database may hold some.
+        if (store.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='claim_refs'").get() &&
+            store.db.prepare('SELECT 1 FROM claim_refs WHERE derived_from IS NOT NULL').get()) {
+          throw {code:'UNAVAILABLE'}
+        }
+        return []
+      }
+      if (!claims.hasClaims(store.db)) return []
+      const history = await load('history').catch(() => null)
+      const {namespace} = who.scope
+      const below = claims.descendants(store.db, namespace, ids, Infinity)
+      const before = history ? history.replacedBy(store.db, namespace, below) : []
+      return [...new Set([...below, ...before])].filter(id => !ids.includes(id))
+        .map(record_id => run('get', {record_id}).text ?? history?.textOf(store.db, namespace, record_id))
+        .filter(text => typeof text === 'string')
+    }
+    const result = action === 'recall' ? recall() : action === 'concluded' ? await concluded(args) :
       action === 'get' ? args.map(get) : run(action, args)
     process.stdout.write(JSON.stringify(result)+'\n')
     for (const w of store.warnings) process.stderr.write(JSON.stringify(w)+'\n')
