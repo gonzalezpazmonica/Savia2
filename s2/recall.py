@@ -903,57 +903,68 @@ def from_start(cfg, project, listed, limit, budget, read=None):
 
 
 # What stays of a record that is not quoted: what identifies it, and nothing that a task wrote.
-IDENTIFIES = ("id", "record_id", "claim_id", "version", "source_ref", "observed_at")
+IDENTIFIES = ("id", "record_id", "claim_id", "path", "version", "source_ref", "observed_at")
 IDENTIFIES += ("recorded_at", "kind")
 
 
-def rests_on_any(value, lost):
-    """Whether one object of an answer comes from a lost source: its own, or that of what supports
-    it. A sentence may stand beside its support, not inside it: a claim says its statement there.
-    What only speaks against it does not count, as in `element`.
-    """
-    if value.get("source_ref") in lost:
-        return True
-    support = value.get("support")
-    todo = [support]
+def parts(value):
+    """Every object inside an answer, itself included."""
+    todo = [value]
     while todo:
         item = todo.pop()
         if type(item) is dict:
-            if item.get("source_ref") in lost:
-                return True
+            yield item
             todo += item.values()
         elif type(item) is list:
             todo += item
-    return False
+
+
+def sources_of(value, noted):
+    """The sources one object of an answer says are its own: as a record of Cortex, as a note read
+    from a dome, or by the name of a note that Savia2 wrote there (`noted`).
+    """
+    front, path = value.get("frontmatter"), value.get("path")
+    found = [value.get("source_ref")]
+    found.append(front.get("source") if type(front) is dict else None)
+    found.append(noted.get(path) if type(path) is str else None)
+    return [s for s in found if type(s) is str]
+
+
+def noted_sources(paths):
+    """The source of each of these notes, if Savia2 wrote it in the dome in use. The server of a dome
+    names a note it found without saying whose it is.
+    """
+    ours = [p for p in paths if dome.ident_of(p) != p]
+    if not ours:
+        return {}
+    cfg = ct.configuration()
+    if cfg["kind"] != "dome":
+        return {}
+    with dome.opened(cfg) as d:
+        return {p: dome.record(d, dome.ident_of(p))["source_ref"] for p in ours}
 
 
 def withheld(answer):
     """An answer of the memory's own server, whatever its shape, without the words of the lessons
-    that every other reading leaves out.
+    that every other reading leaves out. An object falls with its own source or with one that
+    supports it: a claim says its statement beside its support, not inside it. What only speaks
+    against it does not count, as in `element`.
     """
-    refs = set()
-
-    def gather(value):
-        if type(value) is dict:
-            ref = value.get("source_ref")
-            if type(ref) is str and ref.startswith("savia2:"):
-                refs.add(ref)
-            value = list(value.values())
-        if type(value) is list:
-            for item in value:
-                gather(item)
+    everything = list(parts(answer))
+    noted = noted_sources({x["path"] for x in everything if type(x.get("path")) is str})
+    refs = {s for x in everything for s in sources_of(x, noted) if s.startswith("savia2:")}
+    lost = lost_sources([{"source_ref": r, "text": "[method:"} for r in refs]) if refs else set()
 
     def left(value):
         if type(value) is list:
             return [left(item) for item in value]
         if type(value) is not dict:
             return value
-        if rests_on_any(value, lost):
+        behind = [value, *parts(value.get("support"))]
+        if any(lost.intersection(sources_of(x, noted)) for x in behind):
             return {**{k: value[k] for k in IDENTIFIES if k in value}, "text": LOST}
         return {k: left(v) for k, v in value.items()}
 
-    gather(answer)
-    lost = lost_sources([{"source_ref": r, "text": "[method:"} for r in refs]) if refs else set()
     return left(answer) if lost else answer
 
 
