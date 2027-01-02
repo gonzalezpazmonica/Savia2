@@ -618,6 +618,18 @@ class Together:
 
 
 class Dome(Together, Fresh):
+    def test_a_new_edition_of_a_tool_takes_the_kept_outputs_with_it(self):
+        script = self.root / "sorter"
+        kept.keep("spare", script, "Sort zebraold offers", sample=["a"])
+        card = self.said("tool", "show", "spare")
+        filler = "".join(f"row {n} of a long listing, nothing to see\n" for n in range(60))
+        piped = self.answer_of("brief", raw=f"{card}\n{filler}".encode())["whole"]["id"]
+        find = ("brief", piped, "--find", "zebraold")
+        self.assertIn("zebraold", self.said(*find))
+        kept.keep("spare", script, "Sort new offers", sample=["a"])
+        self.assertNotIn("zebraold", self.said("memory", "recall"))
+        self.assertNotIn("Sort zebraold", self.said(*find))
+
     refuses = ("backup", "restore", "history of", "call of")  # a folder has no server
 
     def choose(self):
