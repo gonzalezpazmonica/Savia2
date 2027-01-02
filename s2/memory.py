@@ -330,12 +330,11 @@ def apply(entry):
                 )
                 if old["text"] is not None and not card:
                     foreseen(cfg, target)
+                # Before it is sent: cut afterwards, nothing would come back for them.
+                brief.drop_kept()
                 # Once withdrawn the text is gone, and a second try still has to know the tool.
                 # A newer edition from `tool keep` settles what waits by itself.
                 edition = card and observations
-                if not edition:
-                    # Before it is sent: cut afterwards, nothing would come back for them.
-                    brief.drop_kept()
                 tool = None
                 if old["text"] and not edition:
                     tool = kept.card_of(old["text"], old.get("project"))
