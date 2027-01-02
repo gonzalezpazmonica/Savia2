@@ -15,6 +15,7 @@ import tempfile
 import unittest
 from collections import defaultdict
 from pathlib import Path
+from unittest.mock import patch
 
 import test_upgrade
 from test_fields import EDITION
@@ -22,9 +23,10 @@ from test_memory import needs_node
 from test_public_read import needs_public
 from test_savia import HANG, Fresh, must
 
-from s2 import cli, components, kept, projects, setup, variants
+from s2 import cli, components, kept, projects, recall, setup, variants
 from s2 import jobs as j
 from s2 import memory as mem
+from s2 import transport as ct
 from s2.base import ROOT, encode, parse
 
 TOOL = '#!/bin/sh\necho "chosen $*"\n'
@@ -52,6 +54,19 @@ REFUSED = {
     "deliver": "the story already delivered it",
     "correct also": "one note at a time without history",
     "reconcile the stale correction": "its note was withdrawn",
+}
+
+# What every read tool of the memory's own server is asked in the walk. A tool that the edition
+# offers and is not here fails the test of that edition.
+CALLS = {
+    "cortex_status": lambda x: {},
+    "cortex_search": lambda x: {"query": "lamp", "limit": 5},
+    "cortex_find": lambda x: {"query": WORDS, "limit": 5},
+    "cortex_get": lambda x: {"record_id": x["lesson"]},
+    "cortex_history": lambda x: {"record_id": x["lesson"]},
+    "cortex_usable": lambda x: {"record_id": x["lesson"], "expected_version": 1},
+    "cortex_context": lambda x: {"intent": WORDS},
+    "cortex_explain": lambda x: {"claim_id": x["claim"]},
 }
 
 
@@ -99,8 +114,7 @@ def walks(x, after=False):
         ("gate of a question", ("memory", "gate")),
         ("approve the lesson", ("memory", "approve", x["offer"], "--digest", x["offered"])),
         ("reject", ("memory", "reject", x["spare"])),
-        ("call of the memory", ("call", "memory", x["reader"], "--write")),
-        ("call of the memory for the lesson", ("call", "memory", x["getter"], "--write")),
+        *((f"call of {tool}", ("call", "memory", tool, "--write")) for tool in CALLS),
         (
             "method",
             ("cap", "show", METHOD, "--arguments", "a", "--start", "0", "--length", "20000"),
@@ -214,10 +228,9 @@ def walks(x, after=False):
         "gate of an agent": b'{"tool_input": {"subagent_type": "s2-executor"}}',
         "brief of a pipe": b"All good",
         "tool use": b"x",
-        "call of the memory": b'{"query": "lamp", "limit": 5}',
         "start for a client": b"{}",
     }
-    inputs["call of the memory for the lesson"] = encode({"record_id": x["lesson"]})
+    inputs |= {f"call of {tool}": encode(asked(x)) for tool, asked in CALLS.items()}
     for kind in ("preference", "fact", "variant", "constraint"):
         inputs[f"correct the {kind}"] = b"Corrected words"
     return [(label, args, inputs.get(label, b"")) for label, args in listed]
@@ -459,7 +472,7 @@ class Together:
         x |= {"refuted": refuted, "ready": ready, "date": "2026-01-05T10:00:00.000Z"}
         x |= {"root": str(self.root), "file": str(self.dest), "script": str(self.root / "sorter")}
         x["tool"] = self.answer("tool", "show", "sorter")["digest"]
-        x["reader"], x["getter"] = self.reader, self.getter
+        x["claim"] = self.claim(lesson)
         # Kept outputs: what a person reads through ./savia brief, as it was then.
         for name in ("preference", "fact", "variant", "constraint", "lesson"):
             ident = lesson if name == "lesson" else self.ids[name]
@@ -481,6 +494,10 @@ class Together:
         copy = self.answer("memory", "backup")
         x["copy"] = Path(copy["file"]).name if "file" in copy else "none.zip"
         self.x = x
+
+    def claim(self, lesson):
+        """A claim that rests on the lesson, where the memory keeps claims."""
+        return "c-none"
 
     def repository(self):
         path = self.root / "repo"
@@ -535,6 +552,10 @@ class Together:
         for mark in MARKS[kind]:
             # Otherwise its absence afterwards would say nothing.
             self.assertIn(mark, before, mark)
+        if self.x["claim"] != "c-none" and kind in ("preference", "fact"):
+            # The sentence of the claim has to come out of these before it can be missed.
+            for tool in ("cortex_explain", "cortex_context"):
+                self.assertIn("Buy the lamp", told[f"call of {tool}"], tool)
         # Nor would that of a kept output that never held the note.
         self.assertIn(MARKS[kind][0], told[f"kept output of the {kind}"])
         # Once after the walk, and once on the state as the story left it: a task that the walk
@@ -597,7 +618,6 @@ class Together:
 
 
 class Dome(Together, Fresh):
-    reader, getter = "dome_read", "dome_read"
     refuses = ("backup", "restore", "history of", "call of")  # a folder has no server
 
     def choose(self):
@@ -607,7 +627,6 @@ class Dome(Together, Fresh):
 
 @needs_node
 class Cortex(Together, Fresh):
-    reader, getter = "cortex_search", "cortex_get"
     refuses = ("history of", "call of")  # the built-in one has no server
 
     def choose(self):
@@ -618,7 +637,6 @@ class Cortex(Together, Fresh):
 class Latest(Together, Fresh):
     """A Cortex with history, task context and a server of its own."""
 
-    reader, getter = "cortex_search", "cortex_get"
     # No test tool may lack what this edition has.
     refuses = ("no command",)
 
@@ -626,6 +644,87 @@ class Latest(Together, Fresh):
         components.use("cortex", repo=EDITION)
         setup.answer("memory", "own")
         os.environ.pop("SAVIA2_BRIEF", None)
+
+    def claim(self, lesson):
+        cfg = ct.configuration()
+        body = {
+            "statement": "Buy the lamp of zebrapreference and zebrafact.",
+            "threshold": 1,
+            "support": [{"record_id": lesson, "group": "g0"}],
+            "contradiction": [],
+            "idempotency_key": "lamp",
+        }
+        cli_ts = str(Path(EDITION) / "src/cli.ts")
+        done = subprocess.run(
+            [*ct.node(), cli_ts, "claims", "add", *ct.paths(cfg), "--json"],
+            input=encode(body),
+            capture_output=True,
+            env=ct.environment(cfg),
+            timeout=HANG,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr[-400:])
+        return parse(done.stdout)["claim_id"]
+
+    def test_every_read_tool_of_its_server_is_walked(self):
+        offered = {t["name"] for t in self.answer("tools", "memory") if t["read_only"]}
+        self.assertEqual(offered, set(CALLS))
+
+
+LOST_SOURCE = "savia2:j-lost"
+SAID = "Buy the lamp of zebrapreference."
+
+
+def source(ident="n-1", ref=LOST_SOURCE):
+    return {"id": ident, "version": 1, "source_ref": ref, "observed_at": "2026-01-05"}
+
+
+# How each read tool of the server would tell of a lesson that lost its source, and of what rests
+# on it. Whatever else is beside it has to stay.
+ANSWERS = {
+    "cortex_status": {"records": 3, "status": "ready"},
+    "cortex_search": {"hits": [{**source(), "untrusted_first_line": SAID}]},
+    "cortex_find": {"hits": [{**source(), "untrusted_first_line": SAID}]},
+    "cortex_get": {"record_id": "n-1", "source_ref": LOST_SOURCE, "text": SAID},
+    "cortex_history": {"versions": [{"record_id": "n-1", "source_ref": LOST_SOURCE, "text": SAID}]},
+    "cortex_usable": {"record_id": "n-1", "usable": True},
+    "cortex_context": {
+        "claims": [
+            {
+                **source("c-1", "cortex:claim"),
+                "fragments": [{"text": SAID, "start_byte": 0, "end_byte": 30}],
+                "support": [{"group": "g0", "sources": [source()]}],
+            }
+        ],
+        "notes": [{**source("n-2", "test"), "first_line": "Lamps have shades."}],
+    },
+    "cortex_explain": {
+        "claim": {"claim_id": "c-1", "statement": SAID, "support": [source()], "state": "current"}
+    },
+}
+
+
+class Withheld(unittest.TestCase):
+    """What `call memory` leaves out, on answers of every read tool. It needs no Cortex."""
+
+    def test_every_read_tool_has_an_answer_here(self):
+        self.assertEqual(set(ANSWERS), set(CALLS))
+
+    def test_no_answer_repeats_what_rests_on_a_lost_source(self):
+        with patch.object(recall, "lost_sources", return_value={LOST_SOURCE}):
+            for tool, answer in ANSWERS.items():
+                with self.subTest(tool):
+                    out = str(recall.withheld({"data": answer}))
+                    self.assertNotIn("zebrapreference", out)
+            out = recall.withheld(ANSWERS["cortex_context"])
+        self.assertEqual(out["notes"], ANSWERS["cortex_context"]["notes"])
+        self.assertEqual(out["claims"][0]["id"], "c-1")
+
+    def test_what_only_speaks_against_a_claim_does_not_silence_it(self):
+        claim = {"claim_id": "c-2", "statement": "Lamps have shades."}
+        claim |= {"support": [source("n-2", "test")], "contradiction": [source()]}
+        with patch.object(recall, "lost_sources", return_value={LOST_SOURCE}):
+            out = recall.withheld({"claim": claim})
+        self.assertEqual(out["claim"]["statement"], "Lamps have shades.")
 
 
 @needs_node
