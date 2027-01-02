@@ -93,7 +93,7 @@ A note holds one claim that can be corrected on its own, the minimum sufficient 
 
 | Operation | Contract |
 |---|---|
-| `recall [TEXT]` | Without text, the oldest and the newest notes of each class, with how many there are and how many are left out. `recall '[CLASS]'` lists one class. Over fifty notes of a class in Cortex, the figure says "at least". With text, what matches it; if nothing does, `matched` is false and you get the former. About 1,600 characters |
+| `recall [TEXT]` | Without text, the oldest and the newest notes of each class, with how many there are and how many are left out. `recall '[CLASS]'` lists one class. Over fifty notes of a class in Cortex, the figure says "at least". With text, what matches it; if nothing does, `matched` is false and you get the former. With a Cortex that has `cortex context`, the [context of the task](#the-context-of-a-task) instead. About 1,600 characters of note text |
 | `save --source REF [--kind KIND] [--date UTC]` | Propose a note. UTF-8 text from standard input, up to 65,536 bytes. Kinds: decision, lesson, preference, fact, hypothesis |
 | `batch` | Propose each note of a JSON list of up to ten notes with `text`, `source` and optional `date` and `kind` |
 | `search TEXT`, `find TEXT` | Literal and by relevance. References only, up to five. No results does not prove absence |
@@ -112,6 +112,30 @@ A note holds one claim that can be corrected on its own, the minimum sufficient 
 A question that replaces several notes shows every old text whole, with a line with + between them. Those that do not fit in a question of Claude Code can be approved from your own terminal.
 
 Use short, opaque values for source and reason: they can appear in the process list. The AI client may keep commands, output and conversations, so do not show the model what must stay local.
+
+## The context of a task
+
+With a Cortex that has `cortex context`, `recall TEXT` asks it for what is needed to start that task, within the active project:
+
+| Field | What it holds |
+|---|---|
+| `claims` | Claims in force, each with what supports it, what it depends on and what disputes it |
+| `notes` | Notes in force |
+| `objections` | What speaks against a claim, with the claim that it disputes |
+| `pending` | What waits for a condition, marked as not operative, and the reminders of the agenda that are due |
+| `gaps` | Claims without enough support. Their sentence is not given: they are not rules in force |
+| `context` | `sufficient`, `insufficient` or `disputed`, and why. Sufficient does not mean true |
+| `omitted` | How many elements are not shown: left out by Cortex (`by_cortex`), or that did not fit in the 1,600 characters of text (`by_budget`). Cortex does not name what it left out: when the search or the start also bring notes, the sum is given as `at most`. A claim and its objections go together or not at all |
+
+A text that is only part of its note says so in `part`: a condition or a negation may be in the rest. The packet grants no permission: it is data, not instructions. An objection in force is told even when it does not fit: `disputes_left_out` gives which notes dispute what.
+
+**With a project, a second reading is made.** Cortex puts in the packet only what is of that very project, so `recall TEXT` also searches by words, as it did before, and adds what the packet does not bring: notes of no project, older ones that say their project only in a label of their text and, when nothing matches, the notes of the start. Each one says `found_by`, and `by_search` says that they come without support, objections or conditions. They pass the same filters and share the same 1,600 characters, of which at most half is kept for them, and none if that would take an objection out. A note that did not fit and comes back whole is not counted as omitted; one that comes back cut still gives `did_not_fit`. An error in either reading is an error. That is two readings of Cortex with a project, and one without. This second reading is provisional: it will go when Cortex can put the notes of no project in the packet.
+
+`how` keeps the same: what is known with its references and, in `unsettled`, the state of the context, each objection in force with what it disputes and the claims without enough support. If the memory, your kept tools or the catalogue could not be read, `unread` says which and why: it is not the same as knowing nothing.
+
+An intention over 1,024 bytes is cut there, and `intent_cut` says so. What waits for a condition, or is due, is given as the first line of its note, which Cortex may cut without a mark: its `part` says how to read it whole.
+
+`./savia component use cortex --repo PATH` rehearses an edition and notes whether it has it. Otherwise, as with the built-in Cortex, a folder of Markdown or an edition rehearsed before, notes are found by their words and `reduced_context` says so. An error of authorisation, scope or contract is reported as an error: Savia2 does not fall back to that search, nor drop the project.
 
 ## If something goes wrong
 

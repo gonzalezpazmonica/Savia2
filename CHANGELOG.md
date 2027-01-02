@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `./savia memory recall TEXT`, with a Cortex that has `cortex context`, gives the context of the task instead of cut notes: claims with their support and what they depend on, objections beside what they dispute, what waits for a condition marked as not operative, and claims without enough support marked as such. Within a project it also searches by words, as before, for what the packet does not bring (notes of no project, older labelled ones, the start when nothing matches): two readings of Cortex, and one without a project. `omitted` counts what is really not shown. `how` keeps the state, each objection in force with what it disputes and the references it rests on, and says in `unread` what it could not read. [The context of a task](docs/MEMORY.md#the-context-of-a-task)
+
+### Changed
+
+- With the built-in Cortex, a folder of Markdown or an edition without `cortex context`, `recall TEXT` works as before and says `reduced_context`. An edition adopted before is told to be rehearsed again.
+
 ## 0.8.0 · 2026-12-30
 
 **One memory for your programs, history for your notes and a full improvement cycle.**
