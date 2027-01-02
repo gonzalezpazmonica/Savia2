@@ -52,7 +52,6 @@ REFUSED = {
     "deliver": "the story already delivered it",
     "correct also": "one note at a time without history",
     "reconcile the stale correction": "its note was withdrawn",
-    "call of the memory": "the built-in Cortex and a folder have no server",
 }
 
 
@@ -597,7 +596,7 @@ class Together:
 
 class Dome(Together, Fresh):
     reader = "dome_read"
-    refuses = ("backup", "restore", "history of")
+    refuses = ("backup", "restore", "history of", "call of")  # a folder has no server
 
     def choose(self):
         (self.root / "dome").mkdir()
@@ -607,7 +606,7 @@ class Dome(Together, Fresh):
 @needs_node
 class Cortex(Together, Fresh):
     reader = "cortex_search"
-    refuses = ("history of",)
+    refuses = ("history of", "call of")  # the built-in one has no server
 
     def choose(self):
         setup.answer("memory", "own")
