@@ -40,6 +40,11 @@ MARKS = {
     "variant": ("zebraevidence", "zebrasetting", "Zebrainvalid"),
 }
 WORDS = "lamp offer offline calls evening week"
+# The ways out that the first version of this test walked: they alone have to tell each mark before
+# the withdrawal, so that a proposal or a kept output cannot stand in for them.
+FIRST = ("start", "how", "variant run", "recall", "read of", "history of the lesson", "pending")
+FIRST += ("maintenance", "method", "open tasks", "new task", "impact of", "show of", "delegate")
+FIRST += ("deliver", "review")
 # Refusals that any memory gives: the walk asks for something that does not apply.
 REFUSED = {
     "bring of nothing": "no open catalogue",
@@ -96,7 +101,10 @@ def walks(x, after=False):
         ("approve the lesson", ("memory", "approve", x["offer"], "--digest", x["offered"])),
         ("reject", ("memory", "reject", x["spare"])),
         ("call of the memory", ("call", "memory", x["reader"], "--write")),
-        ("method", ("cap", "show", METHOD, "--arguments", "a", "--start", "0", "--length", "9000")),
+        (
+            "method",
+            ("cap", "show", METHOD, "--arguments", "a", "--start", "0", "--length", "20000"),
+        ),
         ("open tasks", ("task", "open", "--limit", "5")),
         ("new task", ("task", "create", METHOD, "Choose a lamp", "--criterion", "One")),
         (
@@ -131,7 +139,6 @@ def walks(x, after=False):
             "tool recover",
             ("tool", "recover", "sorter", "--digest", x["tool"], "--where", x["root"]),
         ),
-        ("tool drop", ("tool", "drop", "spare", "--reason", "Unused")),
         ("bring of nothing", ("tool", "bring", "sorter", "--digest", x["tool"])),
     ]
     for kind in ("preference", "fact", "variant", "constraint"):
@@ -186,6 +193,8 @@ def walks(x, after=False):
         ),
         ("deliver the assigned one", ("task", "deliver", x["assigned"], x["file"])),
         ("cancel", ("task", "cancel", x["assigned"], "--reason", "Unused")),
+        # Last: it withdraws a card, and with it go the kept outputs.
+        ("tool drop", ("tool", "drop", "spare", "--reason", "Unused")),
     ]
     if after:
         # Before the withdrawal it would replace the note that is about to be withdrawn.
@@ -521,7 +530,7 @@ class Together:
         self.story()
         copy = self.snapshot()
         told = self.outputs(kind)
-        before = "".join(told.values())
+        before = "".join(v for k, v in told.items() if k.startswith(FIRST))
         for mark in MARKS[kind]:
             # Otherwise its absence afterwards would say nothing.
             self.assertIn(mark, before, mark)

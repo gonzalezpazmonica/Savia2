@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
-from . import brains, components, projects
+from . import brains, brief, components, projects
 from . import transport as ct
 from .base import (
     Damaged,
@@ -332,6 +332,9 @@ def apply(entry):
                 # Once withdrawn the text is gone, and a second try still has to know the tool.
                 # A newer edition from `tool keep` settles what waits by itself.
                 edition = card and observations
+                if not edition:
+                    # Before it is sent: cut afterwards, nothing would come back for them.
+                    brief.drop_kept()
                 tool = None
                 if old["text"] and not edition:
                     tool = kept.card_of(old["text"], old.get("project"))

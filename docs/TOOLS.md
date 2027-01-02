@@ -141,7 +141,7 @@ In Claude Code this happens by itself, before the model reads anything and witho
 
 - **A long output arrives reduced.** From 6,000 characters, a command leaves in the conversation its errors, its end and its start, up to 3,000 characters, with line numbers and what is missing. A command whose purpose is to read a text, such as `cat` or `git diff`, is not reduced.
 - **The same output is not read twice.** If a command prints exactly what it printed before in the conversation, one line says so.
-- **Nothing is lost.** The whole output waits in your private profile, and the notice says how to read it: `./savia brief o-1a2b3c4d --find checkout`. The last forty are kept, for up to a day.
+- **Nothing is lost.** The whole output waits in your private profile, and the notice says how to read it: `./savia brief o-1a2b3c4d --find checkout`. The last forty are kept, for up to a day. When Savia2 withdraws or corrects a note, all of them are deleted, because any could repeat it.
 
 Claude Code does not let anyone change the output of a command that **fails**. If it may fail with a long one, and in other clients, use a pipe:
 

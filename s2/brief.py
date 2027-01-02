@@ -66,6 +66,14 @@ def folder():
     return private(home() / "outputs")
 
 
+def drop_kept():
+    """A note is withdrawn or corrected. Any kept output may tell of it, in its own words or in
+    what was made from them, and cut or quoted in ways that cannot be searched for: all go.
+    """
+    for p in folder().glob("o-*.log"):
+        p.unlink(missing_ok=True)
+
+
 def report(raw, limit=SHOWN):
     """The short version for the model. The whole one waits in a private file."""
     text = raw.decode("utf-8", "replace")
@@ -195,7 +203,11 @@ def piped():
 def look(ident, find=None, start=None):
     need(re.fullmatch(r"o-[0-9a-f]{8}", ident), "Invalid reference.")
     path = folder() / (ident + ".log")
-    need(path.is_file(), "That output is no longer kept. Only the last forty are, for a day.")
+    need(
+        path.is_file(),
+        "That output is no longer kept. Only the last forty are, for a day, and none from before "
+        "a withdrawal or a correction.",
+    )
     rows = path.read_text(encoding="utf-8").split("\n")
     picked = list(enumerate(rows, 1))
     if find is not None:
