@@ -73,7 +73,7 @@ During a task Savia2 takes, on its own, the newest approved variant in force for
 
 Before every use the note is read by its identifier: still in force, same scope key by key, tool at the digest it names. A search only finds it. A scope with no variant goes to review, however similar another one is, and so does a task when the memory cannot say whether a variant is still in force. A note withdrawn on this computer, or approved to be withdrawn or replaced, no longer counts even if the memory still shows it: that goes for the variant, its source and the note of its tool.
 
-A mandate takes a variant with `task create --variant ID --scope KEY=VALUE`, one `--scope` per key: the same check, and its package carries the settings. The mandate keeps only identifiers and digests of the variant; the rest is read from its note when it is needed. A lesson names the evidence: once its variant no longer counts, a lesson that waits for you loses those words, and one already saved is not repeated.
+A mandate takes a variant with `task create --variant ID --scope KEY=VALUE`, one `--scope` per key: the same check, and its package carries the settings. The mandate keeps only identifiers and digests of the variant; the rest is read from its note when it is needed. A lesson names the evidence: once its variant no longer counts, a lesson that waits for you loses those words, and one already saved is not quoted, by `memory read` either. The note itself is not erased: copies and exports still hold it.
 
 What it does not do:
 

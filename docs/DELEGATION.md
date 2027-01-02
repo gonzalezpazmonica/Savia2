@@ -16,7 +16,7 @@ A mandate here allows a draft or a proposed patch. It gives no permission to app
 
 ## The criteria that decided the choice
 
-Reading a note and creating a mandate are two commands. Savia2 joins them. `how`, `memory recall` and `memory read` note which preferences and decisions they showed: their identifiers, never their text. A reading counts for 24 hours and its row is removed at the first reading after that. `how` shows three notes at most, criteria first: only those count as read. The next `task create` of that project and memory shows them and creates nothing yet (`created: false`, exit code 3):
+Reading a note and creating a mandate are two commands. Savia2 joins them. `how`, `memory recall` and `memory read` note which preferences and decisions they showed: their identifiers, never their text. A reading counts for 24 hours and its row is removed at the first reading after that. Without a context packet, `how` shows three notes at most, criteria first: only those count as read. With [the context of a task](MEMORY.md#the-context-of-a-task), the notes and objections that `how` or `recall` show count as read; the packet does not say their class, so it is asked when the task is made, and if one of them was withdrawn meanwhile, `task create` says that a note read before, which may be a criterion, has changed. The next `task create` of that project and memory shows them and creates nothing yet (`created: false`, exit code 3):
 
 ```bash
 ./savia memory recall 'lamp'
@@ -97,7 +97,7 @@ Do not write why, and do not ask. The reason is not part of the constraint. A no
 
 While one of the people named has a current constraint, `task review` does not answer `reviewed`. It answers `unresolved_constraint`, with `viable` false and the reference of each constraint. The evidence is kept and `criteria_met` is reported apart: meeting the criteria and being viable are two things. `task show` says the same, also of a task reviewed before the constraint was saved. A refuted delivery stays refuted and carries the signal too.
 
-What else tells of the task says it as well. The lesson of its review, read by `memory recall`, `how`, `start`, `cap show` or `memory read`, or still waiting in `memory pending`, carries `unresolved_constraint` with the reference and never the text, or `constraints_not_checked` if they cannot be asked. It is asked each time and only for tasks kept on this computer. `start` and `task open` list a held task as `unresolved_constraint`, and `memory impact` gives it as its last state.
+What else tells of the task says it as well. The lesson of its review, read by `memory recall`, `how`, `start`, `cap show` or `memory read`, or still waiting in `memory pending`, also inside the context of a task, carries `unresolved_constraint` with the reference and never the text, or `constraints_not_checked` if they cannot be asked. It is asked each time and only for tasks kept on this computer. `start` and `task open` list a held task as `unresolved_constraint`, and `memory impact` gives it as its last state.
 
 - The text of the constraint and whom it is about are shown only where `memory recall` would show the note: the memory of the task in use, and a note of the active project or shared. Elsewhere only the reference appears.
 - When it no longer holds, [withdraw or correct the note](MEMORY.md). Then review the same delivery again. If your tools decide every criterion, deliver the file again.
@@ -105,6 +105,8 @@ What else tells of the task says it as well. The lesson of its review, read by `
 - The signal gives and removes no permission: a review never authorises publishing. It does not stop you from looking for another solution: refute with `--failure`, also when your tools decided every criterion, or create another task.
 - If the memory cannot be read, a task that names people is neither passed nor refuted.
 - If there are more constraint notes than one search reaches, the memory is read in full. Where it cannot be, and none of a person named is found, nothing is passed.
+
+One task can use all of it: a [variant](ORGANIC.md#variants-a-lasting-change-you-approve), the criteria that decided the choice, direct sources and the people it affects. Each is checked on its own. A task whose bound criterion changed shows no free text, and `task show` still gives the constraints of those it names. A variant and what it rests on do not count towards the three references.
 
 ## When to continue and when to stop
 
