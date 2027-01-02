@@ -25,7 +25,7 @@ from test_savia import HANG, Fresh, must
 from s2 import cli, components, kept, projects, setup, variants
 from s2 import jobs as j
 from s2 import memory as mem
-from s2.base import ROOT, parse
+from s2.base import ROOT, encode, parse
 
 TOOL = '#!/bin/sh\necho "chosen $*"\n'
 SCOPE = ["--scope", "origin=north", "--scope", "format=v1"]
@@ -100,6 +100,7 @@ def walks(x, after=False):
         ("approve the lesson", ("memory", "approve", x["offer"], "--digest", x["offered"])),
         ("reject", ("memory", "reject", x["spare"])),
         ("call of the memory", ("call", "memory", x["reader"], "--write")),
+        ("call of the memory for the lesson", ("call", "memory", x["getter"], "--write")),
         (
             "method",
             ("cap", "show", METHOD, "--arguments", "a", "--start", "0", "--length", "20000"),
@@ -216,6 +217,7 @@ def walks(x, after=False):
         "call of the memory": b'{"query": "lamp", "limit": 5}',
         "start for a client": b"{}",
     }
+    inputs["call of the memory for the lesson"] = encode({"record_id": x["lesson"]})
     for kind in ("preference", "fact", "variant", "constraint"):
         inputs[f"correct the {kind}"] = b"Corrected words"
     return [(label, args, inputs.get(label, b"")) for label, args in listed]
@@ -457,7 +459,7 @@ class Together:
         x |= {"refuted": refuted, "ready": ready, "date": "2026-01-05T10:00:00.000Z"}
         x |= {"root": str(self.root), "file": str(self.dest), "script": str(self.root / "sorter")}
         x["tool"] = self.answer("tool", "show", "sorter")["digest"]
-        x["reader"] = self.reader
+        x["reader"], x["getter"] = self.reader, self.getter
         # Kept outputs: what a person reads through ./savia brief, as it was then.
         for name in ("preference", "fact", "variant", "constraint", "lesson"):
             ident = lesson if name == "lesson" else self.ids[name]
@@ -595,7 +597,7 @@ class Together:
 
 
 class Dome(Together, Fresh):
-    reader = "dome_read"
+    reader, getter = "dome_read", "dome_read"
     refuses = ("backup", "restore", "history of", "call of")  # a folder has no server
 
     def choose(self):
@@ -605,7 +607,7 @@ class Dome(Together, Fresh):
 
 @needs_node
 class Cortex(Together, Fresh):
-    reader = "cortex_search"
+    reader, getter = "cortex_search", "cortex_get"
     refuses = ("history of", "call of")  # the built-in one has no server
 
     def choose(self):
@@ -616,7 +618,7 @@ class Cortex(Together, Fresh):
 class Latest(Together, Fresh):
     """A Cortex with history, task context and a server of its own."""
 
-    reader = "cortex_search"
+    reader, getter = "cortex_search", "cortex_get"
     # No test tool may lack what this edition has.
     refuses = ("no command",)
 
