@@ -161,8 +161,21 @@ class Together:
         self.assertIn("withdrawn", self.said("memory", "read", self.ids[kind]))
         for where, out in self.outputs().items():
             for mark in MARKS[kind]:
-                # The goal is the words of the person who asked, not those of the note.
-                self.assertNotIn(mark, out.replace(GOAL, ""), where)
+                # The goal names the preference: no way out may repeat it either.
+                self.assertNotIn(mark, out, where)
+
+    def test_a_variant_is_never_a_criterion(self):
+        """It says which tool serves a scope. It would also take one of the three references."""
+        self.said("memory", "recall")
+        self.assertIn("zebraevidence", self.said("memory", "read", self.ids["variant"]))
+        args = ["task", "create", METHOD, "Choose a lamp", "--criterion", "One", "--because", "x"]
+        offered = [row["text"] for row in self.answer(*args)["would_bind"]]
+        self.assertEqual(offered, ["Lamps work offline, zebrapreference"])
+        # Nor when it is given as a source: it stays one, and is not bound as a criterion.
+        made = self.answer(*args, "--source", self.ids["variant"], "--decided-by", "none")
+        shown = self.answer("task", "show", made["id"])
+        self.assertEqual([s["id"] for s in shown["sources"]], [self.ids["variant"]])
+        self.assertEqual(shown.get("bound", []), [])
 
     def test_a_withdrawn_preference_is_said_nowhere(self):
         self.withdrawn("preference")

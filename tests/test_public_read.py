@@ -6,17 +6,20 @@ its `start` step to run the rest.
 
 import contextlib
 import json
+import os
 import shutil
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from test_fields import EDITION, Projected
 from test_memory import needs_node
 from test_savia import HANG, Fresh, saved
 
-from s2 import components, contracts, kept, recall, setup, start, ways
+from s2 import basis, cli, components, contracts, kept, recall, setup, start, ways
 from s2 import memory as mem
 from s2 import transport as ct
 from s2.base import ROOT, Refused, Stop, encode, parse
@@ -965,6 +968,35 @@ class TaskContext(unittest.TestCase):
             objections=[element("o1", objection, disputes=["c1"])],
         )
 
+    def noted(self, work):
+        """The notes that a command leaves as read, in a profile of its own."""
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"SAVIA2_HOME": tmp}):
+            work()
+            return {row["id"] for row in basis.record()}
+
+    def test_the_notes_that_a_command_tells_of_count_as_read(self):
+        """A criterion that is not noted is not offered when a task is made."""
+        # Which notes each part of a packet tells the words of: a claim those behind it, and what
+        # lacks support none, as its sentence is not said.
+        told = {"claims": {"s1"}, "notes": {"n1"}, "objections": {"o1"}, "pending": {"p1"}}
+        told["gaps"] = set()
+        self.assertEqual(set(told), set(contracts.PACKET), "a new part says which notes it tells")
+        data = full_packet()
+        behind = [{"group": "g", "sources": [{"id": "s9", "source_ref": "far"}]}]
+        data["gaps"][0]["support"] = behind
+        recall_ = SimpleNamespace(query="when are figs picked", limit=5)
+        ways_ = {
+            "recall": lambda: (setattr(self, "answer", (0, encode(data), b"")), cli.recalling(recall_)),
+            "how": lambda: self.how(data),
+        }
+        for way, work in ways_.items():
+            noted = self.noted(work)
+            for section, ids in told.items():
+                with self.subTest(way=way, section=section):
+                    self.assertLessEqual(ids, noted)
+            with self.subTest(way=way, section="no other"):
+                self.assertEqual(noted, set().union(*told.values()))
+
     def test_how_says_that_there_is_a_dispute_and_which(self):
         out = self.how(self.trial())
         said = out["unsettled"]
@@ -1507,6 +1539,32 @@ class ContextOfARealCortex(Projected):
             ):
                 self.assertNotIn("zebrapreference", json.dumps(self.answer(*args)), args)
             self.assertFalse(self.answer("task", "show", held)["valid"])
+
+    def test_the_criterion_behind_a_claim_is_offered_and_holds_the_task(self):
+        """The words may find the claim and not the note that supports it."""
+        here = {"project": "kitchen"}
+        (preference,) = self.outside(
+            {"text": "Quiet lamps are preferred, zebrapreference.", "kind": "preference", **here}
+        )
+        self.claim("Buy quiet lamps.", [preference])
+        draft = self.root / "draft.txt"
+        draft.write_text("The first lamp offer.\n")
+        create = ["task", "create", "meeting-agreements", "Choose a lamp offer", "--because", "x"]
+        create += ["--criterion", "One offer"]
+        with self.project("kitchen"):
+            for reading in (("memory", "recall", "buy"), ("how", "buy")):
+                with self.subTest(reading=reading[0]):
+                    (ct.home() / basis.FILE).unlink(missing_ok=True)
+                    said = json.dumps(self.answer(*reading))
+                    self.assertIn("Buy quiet lamps.", said)
+                    self.assertNotIn("zebrapreference", said, "only the claim is told")
+                    preview = self.answer(*create)
+                    self.assertIn("would_bind", preview)
+                    (row,) = preview["would_bind"]
+                    self.assertIn("zebrapreference", row["text"])
+            ident = self.answer(*create, "--decided-by", row["ref"])["id"]
+            self.withdrawn_by_the_person(preference)
+            self.assertFalse(self.answer("task", "show", ident)["valid"])
 
     def test_one_task_without_a_project_is_one_reading(self):
         self.fill()
