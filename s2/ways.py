@@ -10,7 +10,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from . import catalog, kept, memory, projects
+from . import catalog, kept, memory, projects, variants
 from .base import Stop, line
 
 # Program, what it solves and how it is usually called. Only those installed are offered.
@@ -197,11 +197,15 @@ def attempt(unread, name, work, *args):
     return None
 
 
+# Notes of tools and of variants are only taken through their own checks.
+MARKED = re.compile(r"\[(tool|variant):")
+
+
 def known(intent, unread):
     """What the memory knows of it, and what is still open about that."""
     found = attempt(unread, "memory", memory.recall, intent, 3) or {}
     rows = found.get("notes", []) if found.get("matched") else []
-    rows = [n for n in rows if "[tool:" not in n["text"]]
+    rows = [n for n in rows if not MARKED.search(n["text"])]
     if "context" not in found:
         return [{"id": n["id"], "text": n["text"][:200]} for n in rows][:3], None
     out = []
@@ -218,7 +222,7 @@ def known(intent, unread):
     for n in packet + [n for n in rows if n.get("found_by") == "search"][:3]:
         out.append({"id": n["id"], "text": n["text"][:200]})
     for p in found.get("pending", []):
-        if p.get("text") and found.get("matched"):
+        if p.get("text") and found.get("matched") and not MARKED.search(p["text"]):
             out.append({"id": p["id"], "text": p["text"][:200], "status": p["status"]})
     return out, unsettled(found)
 
@@ -258,9 +262,15 @@ def unsettled(found):
     return {k: v for k, v in told.items() if v}
 
 
-def how(intent, said=None):
-    """Every way in reach, cheapest first. No model takes part."""
+def how(intent, said=None, scope=()):
+    """Every way in reach, cheapest first. No model takes part.
+
+    With its scope declared, INTENT names a task and only an approved variant of that exact scope
+    serves it: anything else goes to review.
+    """
     intent = line(intent, 300)
+    if scope:
+        return variants.choose(intent, variants.pairs(scope))
     asked, project = terms(intent), projects.active()
     unread = {}
     rows, open_ = known(intent, unread)

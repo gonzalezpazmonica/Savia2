@@ -22,6 +22,7 @@ from . import (
     proposals,
     setup,
     start,
+    variants,
     ways,
 )
 from . import transport as ct
@@ -94,7 +95,7 @@ def approve(a):
         words and len(words) % 3 == 0 and all(w == "--digest" for w in words[1::3]),
         "Give each proposal with its own digest: ID --digest DIGEST.",
     )
-    return proposals.approve(list(zip(words[::3], words[2::3])))
+    return variants.noting(list(zip(words[::3], words[2::3])), proposals.approve)
 
 
 def attach(a):
@@ -575,10 +576,17 @@ def first(branch):
         branch,
         "how",
         "The cheapest way to solve something: known, tool, program, method. No model.",
-        lambda a: ways.how(a.intent, a.said),
+        lambda a: ways.how(a.intent, a.said, a.scope),
     )
     p.add_argument("intent", help="What you want to achieve, in English")
     p.add_argument("--said", help="The person's own words, untranslated: together they find more")
+    p.add_argument(
+        "--scope",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="Scope of the task that INTENT names: only an approved variant of it serves. Repeat it",
+    )
     p = add(
         branch,
         "brief",
@@ -659,6 +667,62 @@ def first(branch):
     p.add_argument("--reason", required=True)
 
 
+def variant(branch):
+    c = sub(add(branch, "variant", "Which kept tool, with which settings, serves a scope."))
+
+    def scoped(p):
+        p.add_argument("task", help="Name of the task, such as sort-parts")
+        p.add_argument(
+            "--scope",
+            action="append",
+            required=True,
+            metavar="KEY=VALUE",
+            help="Repeat it: the scope has to be the same, key by key",
+        )
+        return p
+
+    p = scoped(
+        add(
+            c,
+            "propose",
+            "Propose a variant. It is used once the person approves it.",
+            lambda a: variants.propose(
+                a.task,
+                variants.pairs(a.scope),
+                a.tool,
+                variants.pairs(a.set, "setting"),
+                a.evidence,
+                a.invalid_if,
+                a.source,
+                a.from_note,
+                a.shared,
+            ),
+        )
+    )
+    p.add_argument("--tool", required=True, help="A kept tool, at the edition it has now")
+    p.add_argument("--set", action="append", default=[], metavar="KEY=VALUE")
+    p.add_argument("--evidence", action="append", default=[], help="Opaque reference. Repeat it")
+    p.add_argument("--invalid-if", required=True, help="What would make it wrong")
+    p.add_argument("--source", required=True)
+    p.add_argument("--from", dest="from_note", help="Note it rests on: withdrawn, so is this")
+    p.add_argument("--shared", action="store_true", help="For every project")
+    p = scoped(
+        add(
+            c,
+            "run",
+            "Choose, check and run the variant of a scope. Its arguments go after --.",
+            lambda a: variants.run(
+                a.task,
+                variants.pairs(a.scope),
+                a.args,
+                stdin(1 << 24) if a.input else b"",
+            ),
+        )
+    )
+    p.add_argument("--input", action="store_true", help="Pass it the standard input")
+    p.add_argument("args", nargs="*", help="Always after --")
+
+
 def tasks(branch):
     c = sub(add(branch, "task", "Delegate and review one deliverable with a budget."))
     add(
@@ -681,6 +745,8 @@ def tasks(branch):
             a.attempts,
             a.check,
             a.because,
+            a.variant,
+            variants.pairs(a.scope) or None,
         ),
     )
     p.add_argument("capability", help="Local or from the open catalogue")
@@ -692,6 +758,14 @@ def tasks(branch):
         "--check", action="append", default=[], help="c1=TOOL of yours that decides a criterion"
     )
     p.add_argument("--because", help="Why a tool in reach is not enough")
+    p.add_argument("--variant", help="Variant it works with: checked now and at each step")
+    p.add_argument(
+        "--scope",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="Scope of the task, required with --variant and the same as its own. Repeat it",
+    )
     p.add_argument("--minutes", type=int, default=90)
     p.add_argument("--attempts", type=int, choices=[1, 2], default=1)
 
@@ -767,16 +841,17 @@ def main():
     parts(root)
     workspaces(root)
     tasks(root)
+    variant(root)
     try:
         # A person who types just ./savia gets the assistant, or the state if there is nothing left.
         given, tail = sys.argv[1:], []
-        if "--" in given and "tool" in given[: given.index("--")]:
+        if "--" in given and {"tool", "variant"} & set(given[: given.index("--")]):
             # What follows belongs to the tool, even if it looks like an option of Savia2.
             cut = given.index("--")
             given, tail = given[:cut], given[cut + 1 :]
         args = parser.parse_args(given or (["setup"] if setup.pending() else ["start"]))
         if tail:
-            need(args.action == "use", "Only tool use takes arguments after --.")
+            need(args.action in ("use", "run"), "Only tool use and variant run take them after --.")
             args.args += tail
         if args.project:
             os.environ["SAVIA2_PROJECT"] = args.project

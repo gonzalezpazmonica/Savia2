@@ -45,13 +45,41 @@ If only a part can be transferred, keep that part. Knowing which cases need a sp
 
 ## What Savia2 may change by itself
 
-- **During a task**, it may reorder steps, leave out context that does not help, bring a tool or change executor, within its mandate. That arrangement is discarded when the task ends.
+- **During a task**, it may reorder steps, leave out context that does not help, bring a tool or change executor, within its mandate. That arrangement is discarded when the task ends. What stays on your computer about variants is which identifiers were variants and a digest of the task of each, to tell you later what became of them, and which ones failed.
 - **Between tasks**, it may *propose* a lasting variant, with its scope, the evidence compared, the previous version and the condition that withdraws it. You decide, with an independent check.
 - **If its code has to change**, it may prepare an isolated patch that can be undone.
 
 What it may never do: approve itself, touch the examples set aside for evaluation, grant itself permissions, raise the budget or lower the criterion of acceptance.
 
+These are rules for the assistant, and programs enforce only part of them: the yes where the client runs the hook, the budget of a mandate and the checks before a variant is used. The rest depends on the assistant and on the permissions of your client, as [Memory](MEMORY.md#what-is-guaranteed-and-what-is-not) explains.
+
 Permission to ask a provider, to keep the result, to derive a method from it, to reuse it for someone else and to publish it are five different permissions. Where evidence for one is missing, that use waits.
+
+## Variants: a lasting change you approve
+
+A variant is a note that says: for this task and this scope, use this kept tool at this digest, with these settings, on this evidence, and this would make it wrong. Nothing uses it until you approve that exact text. A review proposes its outcome as a lesson that names the variant used, the exact tool and its evidence, but writing the lesson does not write the variant: somebody has to propose it, and you decide. The program asks for no independent check before that.
+
+```bash
+./savia variant propose sort-parts --tool compare-refs --scope origin=north --scope format=v1 \
+  --set case=ignore --set "ignore=- " --set zeros=count \
+  --evidence ev:12 --invalid-if "North changes its references" --source "review of 2026-12"
+./savia how "sort parts" --scope origin=north --scope format=v1     # the way, and why, in one line
+./savia variant run sort-parts --scope origin=north --scope format=v1 -- ab-001 AB001
+```
+
+`--from ID` names the note it rests on: withdraw that note and the variant goes with it. If that note is a variant, the note it rests on counts too, and so on. The tool receives `--settings=JSON` first and then the arguments after `--`. It exits 0 with its answer and 3 when it cannot decide that input. An exit of 126 or 127, or a signal, means that it could not run: nothing is held against the variant. Anything else means that the combination does not work.
+
+During a task Savia2 takes, on its own, the newest approved variant in force for the exact scope. One that fails is set aside for the one before it that still holds, and why is written down without the data of the task, so that the same words and tool are not tried again.
+
+Before every use the note is read by its identifier: still in force, same scope key by key, tool at the digest it names. A search only finds it. A scope with no variant goes to review, however similar another one is, and so does a task when the memory cannot say whether a variant is still in force. A note withdrawn on this computer, or approved to be withdrawn or replaced, no longer counts even if the memory still shows it: that goes for the variant, its source and the note of its tool.
+
+A mandate takes a variant with `task create --variant ID --scope KEY=VALUE`, one `--scope` per key: the same check, and its package carries the settings. The mandate keeps only identifiers and digests of the variant; the rest is read from its note when it is needed. A lesson names the evidence: once its variant no longer counts, a lesson that waits for you loses those words, and one already saved is not repeated.
+
+What it does not do:
+
+- It does not check that a note was approved through Savia2. A note in that form that another program writes into the same memory counts the same, but it can only choose among tools that you already keep.
+- A rejection stays on this computer. To try again, propose the variant anew with something changed, such as its evidence. The same words from another source are still rejected.
+- It does not decide what a task is, or its scope. Whoever calls declares them.
 
 ## What is there today, and what is not
 
@@ -64,8 +92,8 @@ Savia2 does not claim more than it has been seen to do. See [Verification](VERIF
 | A withdrawn note stops the tool or the conclusion that rested on it | Done |
 | Components improve in their own repositories and are rehearsed before being adopted | Done. [Evolution](EVOLUTION.md) |
 | Comparing the same executor with and without a method, on the same cases | `tools/compare.py`. [Economy](ECONOMY.md) |
-| A lesson that changes the next choice of way, and says in one line why | In progress |
-| A rule checked by its identity, scope, state and version before it is used | In progress, with Cortex |
+| An approved variant changes the next choice of way for its scope, and says in one line why | Done. [Variants](#variants-a-lasting-change-you-approve) |
+| A variant checked by its identifier, scope, state and tool digest before it is used | Done. [Variants](#variants-a-lasting-change-you-approve) |
 | Unseen cases written by someone other than the author of the solution | In progress, first with synthetic data |
 | Results with real models and real recurring work | Not yet |
 
