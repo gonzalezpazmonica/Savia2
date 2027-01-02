@@ -176,6 +176,10 @@ class Together:
         shown = self.answer("task", "show", made["id"])
         self.assertEqual([s["id"] for s in shown["sources"]], [self.ids["variant"]])
         self.assertEqual(shown.get("bound", []), [])
+        # Nor is its withdrawal told as that of a criterion that was read.
+        self.said("memory", "recall")
+        self.withdraw(self.ids["variant"])
+        self.assertNotIn("changed_since_read", self.answer(*args))
 
     def test_a_withdrawn_preference_is_said_nowhere(self):
         self.withdrawn("preference")
