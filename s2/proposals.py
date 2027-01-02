@@ -358,6 +358,8 @@ def shown(rec, texts):
     for note in rec["notes"]:
         out.update(text=note["text"], source=note["source"])
         out["date"] = memory.instant(note["date"]) if note.get("date") else rec["date"]
+        if recall.unmarked(note["text"]):
+            out["warning"] = recall.UNMARKED
     if rec.get("refused"):
         out["refused"] = rec["refused"]
     if rec.get("approved"):
@@ -419,7 +421,12 @@ def pending():
             except Exception as e:  # one memory that fails must not hide the rest
                 down.add(rec["memory"])
                 why = memory.reason_of(e)
-        rows.append({**shown(rec, texts), **({"blocked": why} if why else {})})
+        row = shown(rec, texts)
+        # A lesson still waiting tells of its task as a saved one does.
+        notes = [{**n, "source_ref": n["source"]} for n in rec["notes"]]
+        held = recall.held_back(notes)
+        row.update({"task": signal for signal in held.values()})
+        rows.append({**row, **({"blocked": why} if why else {})})
     withhold(rows)
     out = {"proposals": rows}
     if rows:

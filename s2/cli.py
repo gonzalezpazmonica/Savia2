@@ -760,6 +760,7 @@ def tasks(branch):
             a.variant,
             variants.pairs(a.scope) or None,
             a.decided_by,
+            a.affects,
         ),
     )
     p.add_argument("capability", help="Local or from the open catalogue")
@@ -785,6 +786,13 @@ def tasks(branch):
         default=[],
         metavar="REF",
         help="A criterion read from memory that decided the choice, as the preview names it, or none",
+    )
+    p.add_argument(
+        "--affects",
+        action="append",
+        default=[],
+        metavar="ID",
+        help="Someone the result affects, as an opaque identifier. Repeat it",
     )
     p.add_argument("--minutes", type=int, default=90)
     p.add_argument("--attempts", type=int, choices=[1, 2], default=1)

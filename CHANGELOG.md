@@ -5,6 +5,7 @@
 ### Added
 
 - `./savia memory recall TEXT`, with a Cortex that has `cortex context`, gives the context of the task instead of cut notes: claims with their support and what they depend on, objections beside what they dispute, what waits for a condition marked as not operative, and claims without enough support marked as such. Within a project it also searches by words, as before, for what the packet does not bring (notes of no project, older labelled ones, the start when nothing matches): two readings of Cortex, and one without a project. `omitted` counts what is really not shown. `how` keeps the state, each objection in force with what it disputes and the references it rests on, and says in `unread` what it could not read. [The context of a task](docs/MEMORY.md#the-context-of-a-task)
+- A task can name whom its result affects (`task create --affects ID`, opaque identifiers). While one of them has a current constraint, a note approved as any other that begins with `[constraint:ID]`, `task review` and `task show` answer `unresolved_constraint` and `viable: false`, with the reference, even if the criteria are met. Withdrawing the note removes the signal. The lesson of such a review and the lists of tasks say it too. The reason is never asked or stored. [Whom the result affects](docs/DELEGATION.md#whom-the-result-affects)
 
 ### Changed
 

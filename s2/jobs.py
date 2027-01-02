@@ -141,7 +141,7 @@ def unbound(job):
     return {"unbound": {"count": len(ids), "ids": ids}, "bound_in_full": False, "note": UNBOUND}
 
 
-def standing(job):
+def criteria_hold(job):
     """Each bound criterion is still as it was. A task without them has nothing to check."""
     bound = job.get("bound")
     if bound:
@@ -152,7 +152,7 @@ def standing(job):
 
 
 def guard(job, check_output=True):
-    standing(job)
+    criteria_hold(job)
     current = capability_guard(job["capability"])
     for item in job["inputs"]:
         need(artifact(item["file"]) == item["sha256"], "An input has changed. Rethink the task.")
@@ -181,6 +181,35 @@ def tied(checks, rules):
     return found
 
 
+# The criteria may be met and the result still not be viable for someone it affects.
+HELD = "unresolved_constraint"
+
+
+def affected(people):
+    """Whom the result affects, as the task names them: opaque identifiers, never read from a text."""
+    people = [name(p) for p in people]
+    need(len(people) == len(set(people)) <= 8, "Name up to eight different affected people.")
+    return people
+
+
+def constraints(job):
+    """The current constraints of those the task names. Asked each time: none is kept with the task.
+
+    The text goes only where `memory recall` would show the note now.
+    """
+    if not job.get("affects"):
+        return []
+    here, project = brains.current(), projects.active()
+    with brains.using(job["memory"]):
+        found = memory.constraints(job["affects"], job["project"])
+    return [
+        {"who": who, "reference": row["record_id"], "text": row["text"][:300]}
+        if job["memory"] == here and not memory.foreign(row["text"], project, row.get("project"))
+        else {"reference": row["record_id"], "note": "There is a constraint to resolve."}
+        for who, row in found
+    ]
+
+
 def create(
     cap,
     goal,
@@ -194,6 +223,7 @@ def create(
     variant=None,
     scope=None,
     decided_by=(),
+    affects=(),
 ):
     need(
         1 <= minutes <= 1440 and budget in (1, 2),
@@ -206,6 +236,7 @@ def create(
     rules = [line(c, 280) for c in criteria]
     need(len(rules) == len(set(rules)), "Repeated criteria.")
     rules = {"c" + str(i + 1): c for i, c in enumerate(rules)}
+    people = affected(affects)
     # A model is the last resort: a tool that may do this has to be ruled out in writing.
     rivals = [] if because else ways.before_a_model(line(goal, 500), projects.active())
     need(
@@ -256,6 +287,7 @@ def create(
             "budget": budget,
             "attempts": 0,
             "events": [],
+            **({"affects": people} if people else {}),
         }
         # Neither grants anything: a bound note is only one more thing that can stop the task.
         if bound:
@@ -349,6 +381,7 @@ def deliver(ident, file):
         )
         job["delivery"] = out
         job.pop("proven", None)
+        job.pop("review", None)
         event = {**record(job, "delivered", **out), "sha256": out["sha256"]}
     return {**event, **decided(job)} if job.get("checks") else event
 
@@ -392,8 +425,10 @@ def review(ident, digest, reviewer, proofs, failure=None, tools=False, ran=True)
         need(name(reviewer) != job["producer"], "Producer and reviewer must be different.")
         need(job["delivery"]["sha256"] == digest, "The review belongs to another digest.")
         need(tools or reviewer != CHECKER, "That name belongs to your tools.")
+        # What the tools decided and is held back can still be refuted.
+        decided_all = failure is not None and job.get("review")
         need(
-            tools or not job.get("checks") or job.get("proven"),
+            tools or not job.get("checks") or job.get("proven") or decided_all,
             "A tool still has to decide. Deliver the file again to repeat the check.",
         )
         evidence = dict(job.get("proven") or {})
@@ -411,6 +446,8 @@ def review(ident, digest, reviewer, proofs, failure=None, tools=False, ran=True)
             "Give evidence for each criterion, or document one concrete failure and its proof.",
         )
         guard(job)
+        found = constraints(job)
+        held = bool(found) and failure is None
         job["review"] = {
             "reviewer": reviewer,
             "sha256": digest,
@@ -420,16 +457,23 @@ def review(ident, digest, reviewer, proofs, failure=None, tools=False, ran=True)
             if tools
             else "local statement without independent authentication",
         }
+        # Held back, it stays delivered: it is reviewed again once the constraint is resolved.
+        state = "refuted" if failure else "delivered" if held else "reviewed"
         out = {
-            **record(job, "refuted" if failure else "reviewed", **job["review"]),
+            **record(job, state, **job["review"]),
             "authorises_publication": False,
             "assurance": job["review"]["assurance"],
         }
     # A check that did not run says nothing against the variant.
     if failure and tools and ran and job.get("variant"):
         # Only the identifier of the criterion: what failed may hold data of the task.
-        held = job["variant"]
-        variants.refuse(held["key"], held["id"], "check " + failure.partition(":")[0] + " failed")
+        tried = job["variant"]
+        variants.refuse(tried["key"], tried["id"], "check " + failure.partition(":")[0] + " failed")
+    if found:
+        out.update(viable=False, constraints=found)
+    if held:
+        # No outcome to learn yet.
+        return {**out, "state": HELD, "criteria_met": True}
     out["learned"] = lesson(job, failure, variant)
     return out
 
@@ -462,9 +506,10 @@ def cancel(ident, reason):
 def show(ident):
     job = load(ident)
     try:
-        standing(job)
+        criteria_hold(job)
     except (Stop, ValueError, OSError, KeyError, subprocess.TimeoutExpired) as exc:
         return {
+            **({} if job["state"] == "cancelled" else standing(job)),
             **{k: job[k] for k in IN_SIGHT if k in job},
             "valid": False,
             "blocked": str(exc) if isinstance(exc, Stop) else "Revalidation unavailable.",
@@ -478,16 +523,61 @@ def show(ident):
     try:
         now = variant_holds(ident)
         current = guard(job)
-    except (Stop, ValueError, OSError, KeyError, subprocess.TimeoutExpired) as exc:
-        return {
-            **job,
-            "valid": False,
-            "blocked": str(exc) if isinstance(exc, Stop) else "Revalidation unavailable.",
-        }
+    except UNCHECKED as exc:
+        return signalled(job, {**job, "valid": False, "blocked": why(exc)})
     if now:
         # Read again and in force: it is shown, and not kept.
         job["variant"] = {**job["variant"], **now}
-    return {**job, "valid": True, **({} if current else {"newer_method": True})}
+    return signalled(job, {**job, "valid": True, **({} if current else {"newer_method": True})})
+
+
+UNCHECKED = (Stop, ValueError, OSError, KeyError, subprocess.TimeoutExpired)
+
+
+def why(exc):
+    return str(exc) if isinstance(exc, Stop) else "Revalidation unavailable."
+
+
+def standing(job):
+    """What holds a result back now, for any output that tells of the task: nothing, its
+    constraints, or why they could not be asked.
+    """
+    try:
+        found = constraints(job)
+    except UNCHECKED as exc:
+        return {"viable": False, "blocked": why(exc)}
+    return {"viable": False, "constraints": found} if found else {}
+
+
+def passed(job):
+    """Whether the task was found to meet its criteria."""
+    return job["state"] == "reviewed" or (job["state"] == "delivered" and bool(job.get("review")))
+
+
+def signalled(job, out):
+    """What `task show` says, with the constraints as they are now."""
+    held = standing(job)
+    if "blocked" in held:
+        return {**out, **held, "valid": False, "blocked": out.get("blocked") or held["blocked"]}
+    if held and passed(job):
+        held.update(state=HELD, criteria_met=True)
+    return {**out, **held}
+
+
+def told(job):
+    """The signal for an output that is not the task itself: never the text, never whom."""
+    held = standing(job)
+    if not held:
+        return {}
+    if "blocked" in held:
+        return {"state": "constraints_not_checked", "viable": False}
+    refs = [{"reference": c["reference"]} for c in held["constraints"]]
+    return {"state": HELD, "viable": False, "constraints": refs}
+
+
+def state_of(job):
+    """The state to list: a task that passed and is held back is not listed as if it had not."""
+    return HELD if passed(job) and standing(job) else job["state"]
 
 
 def pending(limit=3):
@@ -497,7 +587,8 @@ def pending(limit=3):
         if project and job.get("project") != project:
             continue
         if job["state"] not in ("cancelled", "reviewed"):
-            out.append({k: job[k] for k in ("id", "project", "state", "until")})
+            row = {k: job[k] for k in ("id", "project", "until")}
+            out.append({**row, "state": state_of(job)})
             if len(out) == limit:
                 break
     return out
@@ -507,16 +598,17 @@ def impact(ident):
     ident = memory.rid(ident)
     domain = memory.space(ct.configuration())
     result = [
-        {"task": job["id"], "last_state": job["state"]}
+        job
         for job in every()
         if any(f["id"] == ident and f["scope"] == domain for f in rests_on(job))
     ]
+    rows = [{"task": job["id"], "last_state": state_of(job)} for job in result[:10]]
     left = [
         job["id"]
         for job in every()
         if any(u["id"] == ident and u["scope"] == domain for u in job.get("unbound", []))
     ]
-    out = {"dependencies": len(result), "revalidate": result[:10]}
+    out = {"dependencies": len(result), "revalidate": rows}
     # They do not stop with it, and may quote it.
     return {**out, **({"unbound_in": left[:10]} if left else {})}
 
