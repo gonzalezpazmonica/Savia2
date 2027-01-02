@@ -902,6 +902,40 @@ def from_start(cfg, project, listed, limit, budget, read=None):
     return {"notes": notes, **out}, budget - sum(len(n["text"]) for n in notes)
 
 
+# What stays of a record that is not quoted: what identifies it, and nothing that a task wrote.
+IDENTIFIES = ("id", "record_id", "version", "source_ref", "observed_at", "recorded_at", "kind")
+
+
+def withheld(answer):
+    """An answer of the memory's own server, whatever its shape, without the words of the lessons
+    that every other reading leaves out.
+    """
+    refs = set()
+
+    def gather(value):
+        if type(value) is dict:
+            ref = value.get("source_ref")
+            if type(ref) is str and ref.startswith("savia2:"):
+                refs.add(ref)
+            value = list(value.values())
+        if type(value) is list:
+            for item in value:
+                gather(item)
+
+    def left(value):
+        if type(value) is list:
+            return [left(item) for item in value]
+        if type(value) is not dict:
+            return value
+        if type(value.get("source_ref")) is str and value["source_ref"] in lost:
+            return {**{k: value[k] for k in IDENTIFIES if k in value}, "text": LOST}
+        return {k: left(v) for k, v in value.items()}
+
+    gather(answer)
+    lost = lost_sources([{"source_ref": r, "text": "[method:"} for r in refs]) if refs else set()
+    return left(answer) if lost else answer
+
+
 # A constraint is a note like any other. After its labels, it says whom it is about with this mark,
 # and then what it prevents. Never why: there is no place for a reason.
 CONSTRAINT = re.compile(

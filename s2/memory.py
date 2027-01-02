@@ -50,6 +50,7 @@ from .recall import rid as rid
 from .recall import search as search
 from .recall import takes_fields as takes_fields
 from .recall import view as view
+from .recall import withheld as withheld
 
 
 def instant(raw=None):

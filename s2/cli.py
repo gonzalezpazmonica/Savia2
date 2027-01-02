@@ -192,6 +192,8 @@ def call(a):
             "correct or withdraw.",
         )
         ok, value = s.call(a.tool, arguments)
+    if a.part == "memory":
+        value = memory.withheld(value)
     return {"ok": ok, "result_without_authority": value}
 
 
