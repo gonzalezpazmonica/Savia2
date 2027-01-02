@@ -69,9 +69,7 @@ def noted(given):
 
 def recalling(a):
     out = memory.recall(a.query, a.limit)
-    # A context packet gives the objections in force apart from the notes.
-    shown = [*out.get("notes", []), *out.get("objections", [])]
-    basis.noted(shown, packet="context" in out)
+    basis.consulted(out)
     return out
 
 

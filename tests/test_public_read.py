@@ -986,7 +986,10 @@ class TaskContext(unittest.TestCase):
         data["gaps"][0]["support"] = behind
         recall_ = SimpleNamespace(query="when are figs picked", limit=5)
         ways_ = {
-            "recall": lambda: (setattr(self, "answer", (0, encode(data), b"")), cli.recalling(recall_)),
+            "recall": lambda: (
+                setattr(self, "answer", (0, encode(data), b"")),
+                cli.recalling(recall_),
+            ),
             "how": lambda: self.how(data),
         }
         for way, work in ways_.items():

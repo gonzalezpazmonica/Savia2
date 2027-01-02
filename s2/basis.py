@@ -2,7 +2,8 @@
 
 Reading a note and creating a mandate are separate commands. This joins them: what `how`,
 `memory recall` and `memory read` show is noted by identifier, never by its text, and `task create`
-asks which of it decided the choice. Only preferences and decisions: a fact is not a criterion.
+asks which of it decided the choice. Only preferences and decisions: a fact is not a criterion, and
+neither is the note of a variant or of a tool.
 Being bound gives a note no authority; the task only stops when it changes.
 """
 
@@ -15,25 +16,45 @@ from .recall import bare, note_class, owner
 
 FILE = "consulted.json"
 CRITERIA = ("preference", "decision")
+# How the notes that say which tool to use begin: they are decisions, and decide no choice.
+CARDS = ("[tool:", "[variant:")
 # How long a reading counts. Nothing read within it is left out: a criterion dropped in silence would
 # not stop the task when it changes.
 HOURS = 24
 
 
-def noted(notes, packet=False):
+def consulted(answer):
+    """Note as read what an answer of `recall`, or what is shown of one, tells. This is the one
+    place that says which notes that is: the notes, the objections and what waits, and those behind
+    each claim. What lacks support is not stated, and a dispute left out says no words.
+    """
+    shown = [n for part in ("notes", "objections", "pending") for n in answer.get(part, [])]
+    behind = [
+        note["id"]
+        for claim in answer.get("claims", [])
+        for origin in claim["supported_by"]
+        for note in origin["notes"]
+    ]
+    noted(shown, packet="context" in answer, behind=behind)
+
+
+def noted(notes, packet=False, behind=()):
     """Remember which criteria were just shown.
 
     A context `packet` does not say the class of its notes. One without it is noted as unsure, and
-    its class is asked when a task is made: a recall does not read the memory once more for it.
+    its class is asked when a task is made: a recall does not read the memory once more for it. The
+    notes `behind` a claim are told by identifier, and are unsure in the same way.
     """
     sure = {}
     for n in notes:
-        if not n.get("text"):
+        if not n.get("text") or bare(n["text"]).startswith(CARDS):
             continue
         if note_class(n) in CRITERIA:
             sure[n["id"]] = True
         elif packet and "found_by" not in n and not n.get("kind") and note_class(n) == "other":
             sure.setdefault(n["id"], False)
+    for ident in behind:
+        sure.setdefault(ident, False)
     here = {"memory": brains.current(), "project": projects.active()}
     new = [
         {"id": i, **here, "at": utc(), **({} if s else {"unsure": True})} for i, s in sure.items()
@@ -113,7 +134,7 @@ def criteria(ids):
     for row in ct.by_parts(ct.configuration(), list(ids))[0]:
         if row["text"] is None:
             gone.append(row["record_id"])
-        elif note_class(row) in CRITERIA:
+        elif note_class(row) in CRITERIA and not bare(row["text"]).startswith(CARDS):
             ident, version = row["record_id"], row["version"]
             found.append(
                 {

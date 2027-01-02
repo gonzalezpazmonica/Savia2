@@ -231,13 +231,17 @@ def known(intent, said, unread):
     # All that the packet gave, and the first that only the words or the start brought.
     packet = [n for n in rows if "found_by" not in n]
     told = packet + [n for n in rows if n.get("found_by") == "search"][:3]
-    # What is shown counts as read, the objections in force too.
-    basis.noted(told + found.get("objections", []), packet=True)
+    waiting = [
+        p
+        for p in found.get("pending", [])
+        if p.get("text") and found.get("matched") and not MARKED.search(p["text"])
+    ]
+    # What is shown counts as read.
+    basis.consulted({**found, "notes": told, "pending": waiting})
     for n in told:
         out.append({"id": n["id"], "text": n["text"][:200]})
-    for p in found.get("pending", []):
-        if p.get("text") and found.get("matched") and not MARKED.search(p["text"]):
-            out.append({"id": p["id"], "text": p["text"][:200], "status": p["status"]})
+    for p in waiting:
+        out.append({"id": p["id"], "text": p["text"][:200], "status": p["status"]})
     return out, unsettled(found)
 
 
