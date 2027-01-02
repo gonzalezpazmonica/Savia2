@@ -670,6 +670,95 @@ class Latest(Together, Fresh):
         self.assertEqual(offered, set(CALLS))
 
 
+# A server of a folder of notes, with the shapes that Savia2 itself asks of one.
+VAULT = """import json, sys
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+from s2 import dome
+
+files = dome.Files({"path": sys.argv[2]})
+
+
+def call(name, a):
+    if name == "vault_write":
+        files.write(a["path"], a["content"])
+        return {"ok": True}
+    if name == "vault_read":
+        found = files.read(a["path"])
+        if found is None:
+            return None
+        fields, text = found
+        return {"frontmatter": fields, "content": text}
+    paths = files.search(a["query"], a["maxResults"], True)
+    return [{"path": p, "snippet": files.read(p)[1]} for p in paths]
+
+
+for row in sys.stdin:
+    m = json.loads(row)
+    if "id" not in m:
+        continue
+    if m["method"] == "initialize":
+        out = {}
+    elif m["method"] == "tools/list":
+        reads = {"readOnlyHint": True}
+        out = {"tools": [{"name": "vault_read", "annotations": reads},
+                         {"name": "vault_search", "annotations": reads},
+                         {"name": "vault_write"}]}
+    else:
+        value = call(m["params"]["name"], m["params"]["arguments"])
+        said = "Note not found" if value is None else json.dumps(value)
+        out = {"content": [{"type": "text", "text": said}], "isError": value is None}
+    print(json.dumps({"jsonrpc": "2.0", "id": m["id"], "result": out}), flush=True)
+"""
+
+
+class Served(Fresh):
+    """A dome behind its own server: `call memory` answers in the shapes of that server."""
+
+    def test_it_does_not_quote_a_lesson_that_lost_its_source(self):
+        folder = self.root / "dome"
+        folder.mkdir()
+        server = self.root / "vault.py"
+        server.write_text(VAULT)
+        command = [sys.executable, "-B", str(server), str(ROOT), str(folder)]
+        ct.attach("main", "dome", True, path=str(folder), command=command)
+        note = mem.remember([{"text": "Lamps work offline", "source": "test", "kind": "fact"}])
+        note = must(note)["observe"][0]["record_id"]
+        args = ("task", "create", METHOD, GOAL, "--criterion", "One offer", "--source", note)
+        ident = self.cli(*args)["id"]
+        self.dest.write_text(DRAFT)
+        self.cli("task", "delegate", ident)
+        digest = self.cli("task", "deliver", ident, str(self.dest))["sha256"]
+        args = ("task", "review", ident, "--sha", digest, "--by", "other", "--proof", "c1=L1.")
+        (row,) = self.cli(*args)["learned"]["proposals"]
+        saved = self.cli("memory", "approve", row["id"], "--digest", row["digest"])
+        lesson = saved["approved"][0]["observe"][0]["record_id"]
+        asked = {
+            "vault_read": {"path": f"savia2/{lesson}.md"},
+            "vault_search": {"query": "zebrapreference", "maxResults": 5},
+        }
+
+        def said(tool):
+            done = subprocess.run(
+                [str(ROOT / "savia"), "call", "memory", tool],
+                input=encode(asked[tool]),
+                capture_output=True,
+                timeout=HANG,
+            )
+            self.assertEqual(done.returncode, 0, done.stderr[-300:])
+            return done.stdout.decode()
+
+        for tool in asked:
+            self.assertIn("zebrapreference", said(tool), tool)
+        ask = self.cli("memory", "withdraw", note, "--version", "1", "--reason", "Gone")
+        (row,) = ask["proposals"]
+        self.cli("memory", "approve", row["id"], "--digest", row["digest"])
+        for tool in asked:
+            with self.subTest(tool):
+                self.assertNotIn("zebrapreference", said(tool))
+
+
 LOST_SOURCE = "savia2:j-lost"
 SAID = "Buy the lamp of zebrapreference."
 
