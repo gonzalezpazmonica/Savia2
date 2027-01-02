@@ -903,7 +903,28 @@ def from_start(cfg, project, listed, limit, budget, read=None):
 
 
 # What stays of a record that is not quoted: what identifies it, and nothing that a task wrote.
-IDENTIFIES = ("id", "record_id", "version", "source_ref", "observed_at", "recorded_at", "kind")
+IDENTIFIES = ("id", "record_id", "claim_id", "version", "source_ref", "observed_at")
+IDENTIFIES += ("recorded_at", "kind")
+
+
+def rests_on_any(value, lost):
+    """Whether one object of an answer comes from a lost source: its own, or that of what supports
+    it. A sentence may stand beside its support, not inside it: a claim says its statement there.
+    What only speaks against it does not count, as in `element`.
+    """
+    if value.get("source_ref") in lost:
+        return True
+    support = value.get("support")
+    todo = [support]
+    while todo:
+        item = todo.pop()
+        if type(item) is dict:
+            if item.get("source_ref") in lost:
+                return True
+            todo += item.values()
+        elif type(item) is list:
+            todo += item
+    return False
 
 
 def withheld(answer):
@@ -927,7 +948,7 @@ def withheld(answer):
             return [left(item) for item in value]
         if type(value) is not dict:
             return value
-        if type(value.get("source_ref")) is str and value["source_ref"] in lost:
+        if rests_on_any(value, lost):
             return {**{k: value[k] for k in IDENTIFIES if k in value}, "text": LOST}
         return {k: left(v) for k, v in value.items()}
 
