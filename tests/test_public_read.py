@@ -19,7 +19,7 @@ from test_savia import HANG, Fresh, saved
 from s2 import components, contracts, kept, recall, setup, start, ways
 from s2 import memory as mem
 from s2 import transport as ct
-from s2.base import ROOT, Refused, Stop, encode
+from s2.base import ROOT, Refused, Stop, encode, parse
 
 PUBLIC = bool(EDITION) and (Path(EDITION) / "src/start.ts").is_file()
 needs_public = unittest.skipUnless(PUBLIC, "SAVIA2_TEST_CORTEX is not a Cortex with `cortex read`")
@@ -1430,6 +1430,83 @@ class ContextOfARealCortex(Projected):
         self.assertNotIn("July", said)
         self.assertNotIn(ids[1], said)
         self.assertNotIn("objections", out.get("unsettled", {}))
+
+    def answer(self, *args):
+        """One public command of this profile and project, whatever its result."""
+        done = subprocess.run([str(ROOT / "savia"), *args], capture_output=True, timeout=HANG)
+        return parse(done.stdout or done.stderr)
+
+    def withdrawn_by_the_person(self, ident):
+        (asked,) = self.answer("memory", "withdraw", ident, "--version", "1", "--reason", "Gone")[
+            "proposals"
+        ]
+        self.assertTrue(
+            self.answer("memory", "approve", asked["id"], "--digest", asked["digest"])["verified"]
+        )
+
+    def test_bound_criteria_and_constraints_with_the_context_of_the_task(self):
+        """From end to end, by the public commands, with everything the packet gives."""
+        self.fill()
+        here = {"project": "kitchen"}
+        preference, fact = self.outside(
+            {"text": "Lamps work offline, zebrapreference.", "kind": "preference", **here},
+            {"text": "The lamp offer lasts a week.", "kind": "fact", **here},
+        )
+        draft = self.root / "draft.txt"
+        draft.write_text("The first lamp offer.\n")
+        create = ["task", "create", "meeting-agreements", "Choose a lamp offer", "--because", "x"]
+        create += ["--criterion", "One offer", "--source", fact, "--affects", "p-b"]
+
+        def reviewed():
+            ident = self.answer(*create, "--decided-by", ref)["id"]
+            self.answer("task", "delegate", ident)
+            digest = self.answer("task", "deliver", ident, str(draft))["sha256"]
+            given = ["--sha", digest, "--by", "other", "--proof", "c1=Line 1."]
+            return ident, self.answer("task", "review", ident, *given)
+
+        with self.project("kitchen"):
+            self.assertIn("claims", self.answer("memory", "recall", "pick the figs in August"))
+            context = self.answer("memory", "recall", "lamps work offline")
+            self.assertIn("context", context)
+            (given,) = [n for n in context["notes"] if "zebrapreference" in n["text"]]
+            self.assertNotIn("found_by", given, "it comes in the packet")
+            self.assertNotIn("kind", given)
+            # The packet does not say the class of its notes: the preference is offered anyway.
+            preview = self.answer(*create)
+            (ref,) = [r["ref"] for r in preview["would_bind"] if "zebrapreference" in r["text"]]
+            self.assertEqual(len(preview["would_bind"]), 1, "a fact is never a criterion")
+            ident, out = reviewed()
+            (row,) = out["learned"]["proposals"]
+            self.answer("memory", "approve", row["id"], "--digest", row["digest"])
+            (constraint,) = self.outside(
+                {"text": "[constraint:p-b] No evening calls.", "project": "kitchen"}
+            )
+            held, out = reviewed()
+            self.assertEqual(
+                (out["state"], out["constraints"][0]["reference"]),
+                ("unresolved_constraint", constraint),
+            )
+            shown = self.answer("task", "show", held)
+            self.assertEqual([b["id"] for b in shown["bound"]], [preference])
+            self.assertFalse(shown["viable"])
+            # The lesson that the context gives says that its task is held, as every way out does.
+            for args in (("memory", "recall", "offer review passed"), ("how", "lamp offer review")):
+                said = json.dumps(self.answer(*args))
+                self.assertIn("unresolved_constraint, not viable", said, args)
+            self.withdrawn_by_the_person(preference)
+            for args in (
+                ("memory", "recall", "lamps that work offline"),
+                ("memory", "recall", "offer review passed"),
+                ("how", "lamps that work offline"),
+                ("memory", "pending"),
+                ("start",),
+                ("task", "show", held),
+                ("task", "show", ident),
+                ("memory", "impact", preference),
+                create,
+            ):
+                self.assertNotIn("zebrapreference", json.dumps(self.answer(*args)), args)
+            self.assertFalse(self.answer("task", "show", held)["valid"])
 
     def test_one_task_without_a_project_is_one_reading(self):
         self.fill()
