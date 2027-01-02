@@ -839,7 +839,8 @@ def tasks(branch):
     )
 
 
-def main():
+def grammar():
+    """Every public command, with its options. The tests take their inventory from here."""
     parser = Parser(
         prog="./savia",
         description="Savia2 · judgement, capabilities and memory under your direction.",
@@ -868,6 +869,11 @@ def main():
     workspaces(root)
     tasks(root)
     variant(root)
+    return parser
+
+
+def main():
+    parser = grammar()
     try:
         # A person who types just ./savia gets the assistant, or the state if there is nothing left.
         given, tail = sys.argv[1:], []

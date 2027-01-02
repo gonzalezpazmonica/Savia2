@@ -4,18 +4,26 @@ Every person, note and date is invented. One choice uses all of them at once. Th
 is withdrawn and every way out that tells of notes or tasks is walked: none may say its words.
 """
 
+import argparse
 import io
+import os
+import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 import unittest
+from collections import defaultdict
+from pathlib import Path
 
 import test_upgrade
+from test_fields import EDITION
 from test_memory import needs_node
+from test_public_read import needs_public
 from test_savia import HANG, Fresh, must
 
+from s2 import cli, components, kept, projects, setup, variants
 from s2 import jobs as j
-from s2 import kept, setup, variants
 from s2 import memory as mem
 from s2.base import ROOT, parse
 
@@ -31,6 +39,317 @@ MARKS = {
     "constraint": ("zebraimpediment",),
     "variant": ("zebraevidence", "zebrasetting", "Zebrainvalid"),
 }
+WORDS = "lamp offer offline calls evening week"
+# Refusals that any memory gives: the walk asks for something that does not apply.
+REFUSED = {
+    "bring of nothing": "no open catalogue",
+    "new task": "a tool may do it and no reason is given",
+    "deliver": "the story already delivered it",
+    "correct also": "one note at a time without history",
+    "reconcile the stale correction": "its note was withdrawn",
+    "call of the memory": "the built-in Cortex and a folder have no server",
+}
+
+
+def walks(x, after=False):
+    """(label, arguments, standard input) of each public command that can tell of notes or tasks.
+
+    `x` holds what the story made. The inventory is taken from these lines and from the lists below.
+    """
+    held, digest = x["held"], x["digest"]
+    listed = [
+        ("start", ("start",)),
+        ("start for a client", ("start", "--hook")),
+        ("start of a project", ("--project", "lamps", "start")),
+        ("doctor", ("doctor",)),
+        ("setup", ("setup",)),
+        ("economy", ("economy",)),
+        ("how", ("how", WORDS, "--said", WORDS)),
+        ("how with its scope", ("how", "sort lamps", *SCOPE)),
+        ("backup", ("memory", "backup")),
+        ("restore", ("memory", "restore", x["copy"])),
+        ("variant run", ("variant", "run", "sort-lamps", *SCOPE, "--", "x")),
+        ("variant run of input", ("variant", "run", "sort-lamps", *SCOPE, "--input", "--", "x")),
+        (
+            "variant propose",
+            (
+                *("variant", "propose", "stack-lamps", *SCOPE, "--tool", "sorter", "--shared"),
+                *("--set", "tag=a", "--evidence", "ev:a", "--invalid-if", "It changes."),
+                *("--source", "test", "--from", x["fact"]),
+            ),
+        ),
+        ("recall of words", ("memory", "recall", WORDS)),
+        ("recall", ("memory", "recall", "--limit", "10")),
+        ("recall of lessons", ("memory", "recall", "[lesson]")),
+        ("recall of a project", ("--project", "lamps", "memory", "recall", WORDS)),
+        ("search", ("memory", "search", "lamp", "--limit", "5")),
+        ("find", ("memory", "find", "lamp", "--limit", "5")),
+        ("read of the lesson", ("memory", "read", x["lesson"])),
+        ("history of the lesson", ("memory", "read", x["lesson"], "--history")),
+        ("pending", ("memory", "pending")),
+        ("maintenance", ("memory", "maintenance")),
+        ("receipts", ("memory", "history", "--limit", "5")),
+        ("flush", ("memory", "flush")),
+        ("save", ("memory", "save", "--source", "test", "--kind", "fact", "--date", x["date"])),
+        ("batch", ("memory", "batch")),
+        ("gate of a question", ("memory", "gate")),
+        ("approve the lesson", ("memory", "approve", x["offer"], "--digest", x["offered"])),
+        ("reject", ("memory", "reject", x["spare"])),
+        ("call of the memory", ("call", "memory", x["reader"], "--write")),
+        ("method", ("cap", "show", METHOD, "--arguments", "a", "--start", "0", "--length", "9000")),
+        ("open tasks", ("task", "open", "--limit", "5")),
+        ("new task", ("task", "create", METHOD, "Choose a lamp", "--criterion", "One")),
+        (
+            "new task with every option",
+            (
+                *("task", "create", METHOD, "Choose a lamp", "--criterion", "One", *SCOPE),
+                *("--source", x["fact"], "--variant", x["variant"], "--affects", "p-b"),
+                *("--input", x["file"], "--check", "c1=sorter", "--because", "x"),
+                *("--decided-by", "none", "--minutes", "30", "--attempts", "2"),
+            ),
+        ),
+        (
+            "preview of a task",
+            ("task", "create", METHOD, "Choose a lamp", "--criterion", "One", "--because", "x"),
+        ),
+        ("gate of an agent", ("task", "gate")),
+        ("brief of a pipe", ("brief",)),
+        ("tool list", ("tool", "list")),
+        ("tool show", ("tool", "show", "sorter")),
+        (
+            "tool use",
+            ("tool", "use", "sorter", "--write", "--where", x["root"], "--input", "--", "a"),
+        ),
+        (
+            "tool keep",
+            (
+                *("tool", "keep", "spare", x["script"], "--does", "Sort spare offers", "--shared"),
+                *("--changes", "--sample=a", "--where", x["root"]),
+            ),
+        ),
+        (
+            "tool recover",
+            ("tool", "recover", "sorter", "--digest", x["tool"], "--where", x["root"]),
+        ),
+        ("tool drop", ("tool", "drop", "spare", "--reason", "Unused")),
+        ("bring of nothing", ("tool", "bring", "sorter", "--digest", x["tool"])),
+    ]
+    for kind in ("preference", "fact", "variant", "constraint"):
+        ident = x[kind]
+        listed += [
+            (f"read of the {kind}", ("memory", "read", ident)),
+            (
+                f"history of the {kind}",
+                ("memory", "read", ident, "--history", "--start", "0", "--length", "4000"),
+            ),
+            (f"impact of the {kind}", ("memory", "impact", ident)),
+            (
+                f"correct the {kind}",
+                ("memory", "correct", ident, "--version", "1", "--reason", "Walked")
+                + ("--source", "test", "--kind", "fact", "--date", x["date"]),
+            ),
+            (
+                f"withdraw the {kind}",
+                ("memory", "withdraw", ident, "--version", "1", "--reason", "Walked"),
+            ),
+        ]
+    listed.append(
+        (
+            "correct also",
+            ("memory", "correct", x["fact"], "--version", "1", "--reason", "Walked")
+            + ("--also", x["preference"] + "=1", "--source", "test"),
+        )
+    )
+    for name in ("preference", "fact", "variant", "constraint", "lesson"):
+        listed += [
+            (f"kept output of the {name}", ("brief", x["kept " + name])),
+            (
+                f"search in the kept output of the {name}",
+                ("brief", x["kept " + name], "--find", "zebra", "--start", "1"),
+            ),
+        ]
+    for name in ("ready", "held", "waiting", "assigned", "refuted"):
+        listed.append((f"show of the {name} task", ("task", "show", x[name])))
+    listed += [
+        ("delegate", ("task", "delegate", x["ready"])),
+        (
+            "delegate again",
+            ("task", "delegate", x["refuted"], "--change", "Check", "--to", "other", "--free"),
+        ),
+        ("package", ("task", "package", x["assigned"])),
+        ("deliver", ("task", "deliver", held, x["file"])),
+        ("review", ("task", "review", held, "--sha", digest, "--by", "other", "--proof", "c1=L1.")),
+        (
+            "refute",
+            ("task", "review", held, "--sha", digest, "--by", "other", "--proof", "c1=L1.")
+            + ("--failure", "No"),
+        ),
+        ("deliver the assigned one", ("task", "deliver", x["assigned"], x["file"])),
+        ("cancel", ("task", "cancel", x["assigned"], "--reason", "Unused")),
+    ]
+    if after:
+        # Before the withdrawal it would replace the note that is about to be withdrawn.
+        listed.append(
+            (
+                "reconcile the stale correction",
+                ("memory", "approve", x["stale"], "--digest", x["seen"]),
+            )
+        )
+    inputs = {
+        "variant run of input": b"x",
+        "save": b"Lamps come in boxes",
+        "correct also": b"Corrected words",
+        "batch": b'[{"text": "Lamps have shades", "source": "test"}]',
+        "gate of a question": b'{"tool_name": "AskUserQuestion", "hook_event_name": "PreToolUse",'
+        b' "tool_use_id": "u", "tool_input": {"questions": []}}',
+        "gate of an agent": b'{"tool_input": {"subagent_type": "s2-executor"}}',
+        "brief of a pipe": b"All good",
+        "tool use": b"x",
+        "call of the memory": b'{"query": "lamp", "limit": 5}',
+        "start for a client": b"{}",
+    }
+    for kind in ("preference", "fact", "variant", "constraint"):
+        inputs[f"correct the {kind}"] = b"Corrected words"
+    return [(label, args, inputs.get(label, b"")) for label, args in listed]
+
+
+# Commands that the walk leaves out, each with why it cannot tell the text of a note or a task.
+NOT_TOLD = "Reads and writes the configuration of memories and projects, never a record."
+CATALOGUE = "Reads the guides and plans of the catalogue, and what its caller types; no memory."
+COMPONENT = "Manages the editions of the components; it opens no memory."
+EXCLUDED_COMMANDS = {
+    "compute": "Computes a view of the JSON its caller hands in; it reads nothing kept.",
+    "demo": "Runs in a profile of its own with made-up data, never in the person's.",
+    "open": "Replaces itself with the client and prints nothing of its own.",
+    "tools": "Names and describes the tools of a server, never a record.",
+    "memory status": NOT_TOLD,
+    "memory init": NOT_TOLD,
+    "memory list": NOT_TOLD,
+    "memory add": NOT_TOLD,
+    "memory use": NOT_TOLD,
+    "memory remove": NOT_TOLD,
+    "project list": NOT_TOLD,
+    "project add": NOT_TOLD,
+    "project remove": NOT_TOLD,
+    **{
+        f"cap {verb}": CATALOGUE
+        for verb in (
+            *("list", "search", "map", "plan", "choose", "check", "outcome"),
+            *("inspect", "install", "retire", "restore", "export", "history", "grade"),
+        )
+    },
+    **{
+        f"component {verb}": COMPONENT
+        for verb in ("status", "update", "use", "rollback", "drop", "policy")
+    },
+}
+# The same for the options and arguments of the walked commands that no line above gives.
+EXCLUDED_OPTIONS = {
+    ("", "--version"): "Prints the version of Savia2 and stops.",
+    ("setup", "step"): "Chooses what to configure; the answer is the progress of the setup.",
+    ("setup", "value"): "The value of that step; the answer is the progress of the setup.",
+    ("brief", "--hook"): "Only reduces the output that the client hands in.",
+    ("cap show", "--plan"): "Tells the catalogue that a method of a plan was read.",
+}
+
+
+def leaves(parser, path=()):
+    """Each public command with its parser, as the program declares them. Aliases count once."""
+    groups = [a for a in parser._actions if isinstance(a, argparse._SubParsersAction)]
+    if not groups or parser.get_default("handler"):
+        yield " ".join(path), parser
+    for group in groups:
+        seen = []
+        for name, child in group.choices.items():
+            if child not in seen:
+                seen.append(child)
+                yield from leaves(child, (*path, name))
+
+
+def options(parser):
+    """The options and arguments of one command, by name."""
+    skipped = (argparse._SubParsersAction, argparse._HelpAction)
+    return {
+        (a.option_strings[-1] if a.option_strings else a.dest): a
+        for a in parser._actions
+        if not isinstance(a, skipped)
+    }
+
+
+def used(parser, argv):
+    """(command, its options) that one line of the walk gives."""
+    own = argv[: argv.index("--")] if "--" in argv else argv
+    root, path, node = [], [], parser
+    for word in own:
+        groups = [a for a in node._actions if isinstance(a, argparse._SubParsersAction)]
+        if groups and word in groups[0].choices:
+            path.append(word)
+            node = groups[0].choices[word]
+        elif not path and word.startswith("--"):
+            root.append(word)
+    command = " ".join(path)
+    rest = own[own.index(path[-1]) + 1 :]
+    given = {
+        name
+        for name, a in options(node).items()
+        if set(a.option_strings) & {w.partition("=")[0] for w in rest}
+    }
+    parsed = parser.parse_args(own)
+    for name, action in options(node).items():
+        value = getattr(parsed, action.dest, None)
+        if not action.option_strings and value not in (None, [], "", action.default):
+            given.add(name)
+    if "--" in argv:
+        given.add("args")
+    return command, given, set(root)
+
+
+def unsorted(parser):
+    """What the parser declares and the walk does not sort, and what is listed and is not there."""
+    x = defaultdict(lambda: "n-1", {"digest": "0" * 64, "date": "2026-01-05T10:00:00.000Z"})
+    walked, given = set(), {}
+    for _, args, _ in walks(x, after=True):
+        command, names, root = used(parser, list(args))
+        walked.add(command)
+        given.setdefault(command, set()).update(names)
+        given.setdefault("", set()).update(root)
+    found = dict(leaves(parser))
+    declared = {(c, n) for c in walked for n in options(found[c])}
+    declared |= {("", n) for n in options(parser)}
+    gave = {(c, n) for c, names in given.items() for n in names}
+    return {
+        "commands in no group": sorted(set(found) - walked - set(EXCLUDED_COMMANDS)),
+        "commands in both": sorted(walked & set(EXCLUDED_COMMANDS)),
+        "excluded commands that are gone": sorted(set(EXCLUDED_COMMANDS) - set(found)),
+        "options in no group": sorted(declared - gave - set(EXCLUDED_OPTIONS)),
+        "options in both": sorted(gave & set(EXCLUDED_OPTIONS)),
+        "excluded options that are gone": sorted(set(EXCLUDED_OPTIONS) - declared),
+    }
+
+
+class Inventory(unittest.TestCase):
+    """The public commands and their options, taken from the program, are all sorted."""
+
+    def test_every_command_and_option_is_walked_or_excluded_with_a_reason(self):
+        self.assertEqual({k: v for k, v in unsorted(cli.grammar()).items() if v}, {})
+
+    def test_a_new_command_or_option_is_noticed(self):
+        parser = cli.grammar()
+        commands = dict(leaves(parser))
+        group = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
+        cli.add(group, "invented", "A command that nobody sorted.", print)
+        commands["memory read"].add_argument("--invented")
+        commands["task show"].add_argument("invented", nargs="?")
+        found = unsorted(parser)
+        self.assertEqual(found["commands in no group"], ["invented"])
+        self.assertEqual(
+            found["options in no group"],
+            [("memory read", "--invented"), ("task show", "invented")],
+        )
+
+    def test_every_exclusion_says_why_in_one_line(self):
+        for why in (*EXCLUDED_COMMANDS.values(), *EXCLUDED_OPTIONS.values()):
+            self.assertTrue(why.strip() and "\n" not in why and len(why) < 100, why)
 
 
 class Together:
@@ -76,6 +395,7 @@ class Together:
             [str(ROOT / "savia"), *args], capture_output=True, timeout=HANG, input=raw
         )
         self.assertNotIn(b"Traceback", done.stderr, args)
+        self.code = done.returncode
         return (done.stdout + done.stderr).decode("utf-8", "replace")
 
     def answer(self, *args):
@@ -108,61 +428,116 @@ class Together:
         self.assertTrue(done["verified"])
 
     def story(self):
-        """A lesson saved, another waiting, a task held back and one ready."""
+        """A lesson saved, another waiting, tasks at each step, and what may be told later."""
+        projects.add("lamps", [self.repository()])
         _, _, first = self.reviewed()
         (row,) = first["learned"]["proposals"]
         saved = self.answer("memory", "approve", row["id"], "--digest", row["digest"])
-        self.lesson = saved["approved"][0]["observe"][0]["record_id"]
-        self.waiting = self.reviewed()[0]
+        lesson = saved["approved"][0]["observe"][0]["record_id"]
+        waiting, _, second = self.reviewed()
+        (offer,) = second["learned"]["proposals"]
         held = self.task()
         self.answer("task", "delegate", held)
-        self.held = (held, self.answer("task", "deliver", held, str(self.dest))["sha256"])
+        digest = self.answer("task", "deliver", held, str(self.dest))["sha256"]
+        assigned = self.task()
+        self.answer("task", "delegate", assigned)
+        refuted = self.two_attempts()
         self.constrain()
-        self.ready = self.task()
-
-    def outputs(self):
-        held, digest = self.held
-        words = "lamp offer offline calls evening week"
-        every = {
-            "start": ("start",),
-            "how": ("how", words, "--said", words),
-            "how with its scope": ("how", "sort lamps", *SCOPE),
-            "variant run": ("variant", "run", "sort-lamps", *SCOPE, "--", "x"),
-            "recall of words": ("memory", "recall", words),
-            "recall": ("memory", "recall"),
-            "recall of lessons": ("memory", "recall", "[lesson]"),
-            "read of the lesson": ("memory", "read", self.lesson),
-            "history of the lesson": ("memory", "read", self.lesson, "--history"),
-            "pending": ("memory", "pending"),
-            "maintenance": ("memory", "maintenance"),
-            "method": ("cap", "show", METHOD),
-            "open tasks": ("task", "open"),
-            "new task": ("task", "create", METHOD, "Choose a lamp", "--criterion", "One"),
-        }
+        ready = self.task()
+        x = {**self.ids, "lesson": lesson, "offer": offer["id"], "offered": offer["digest"]}
+        x |= {"waiting": waiting, "held": held, "digest": digest, "assigned": assigned}
+        x |= {"refuted": refuted, "ready": ready, "date": "2026-01-05T10:00:00.000Z"}
+        x |= {"root": str(self.root), "file": str(self.dest), "script": str(self.root / "sorter")}
+        x["tool"] = self.answer("tool", "show", "sorter")["digest"]
+        x["reader"] = self.reader
+        # Kept outputs: what a person reads through ./savia brief, as it was then.
+        for name in ("preference", "fact", "variant", "constraint", "lesson"):
+            ident = lesson if name == "lesson" else self.ids[name]
+            whole = self.said("memory", "read", ident)
+            text = parse(whole.encode())["untrusted_text"]
+            filler = "".join(f"row {n} of a long listing, nothing to see\n" for n in range(60))
+            piped = self.answer_of("brief", raw=f"{text}\n{whole}{filler}".encode())
+            x["kept " + name] = piped["whole"]["id"]
+        spare = self.answer_of("memory", "save", "--source", "test", raw=b"A spare note")
+        x["spare"] = spare["proposals"][0]["id"]
         for kind, ident in self.ids.items():
-            every[f"read of the {kind}"] = ("memory", "read", ident)
-            every[f"impact of the {kind}"] = ("memory", "impact", ident)
-        for name, ident in (("ready", self.ready), ("held", held), ("reviewed", self.waiting)):
-            every[f"show of the {name} task"] = ("task", "show", ident)
-        every["delegate"] = ("task", "delegate", self.ready)
-        every["deliver"] = ("task", "deliver", held, str(self.dest))
-        every["review"] = (
-            *("task", "review", held, "--sha", digest, "--by", "other", "--proof", "c1=L1."),
-        )
-        return {where: self.said(*args) for where, args in every.items()}
+            args = ("memory", "correct", ident, "--version", "1", "--reason", "Before")
+            out = self.answer_of(*args, "--source", "test", raw=b"Corrected words")
+            x["stale " + kind], x["seen " + kind] = (
+                out["proposals"][0]["id"],
+                out["proposals"][0]["digest"],
+            )
+        # A copy made while every note stood.
+        copy = self.answer("memory", "backup")
+        x["copy"] = Path(copy["file"]).name if "file" in copy else "none.zip"
+        self.x = x
+
+    def repository(self):
+        path = self.root / "repo"
+        path.mkdir()
+        return path
+
+    def answer_of(self, *args, raw=b""):
+        return parse(self.said(*args, raw=raw).encode())
+
+    def two_attempts(self):
+        """A task whose first attempt was refuted and which may be assigned again."""
+        args = ["task", "create", METHOD, "Choose a lamp", "--criterion", "One", "--because", "x"]
+        ident = self.answer(*args, "--decided-by", "none", "--attempts", "2")["id"]
+        self.answer("task", "delegate", ident)
+        digest = self.answer("task", "deliver", ident, str(self.dest))["sha256"]
+        args = ["task", "review", ident, "--sha", digest, "--by", "other", "--proof", "c1=L1."]
+        self.answer(*args, "--failure", "No")
+        return ident
+
+    def outputs(self, kind, after=False):
+        """What every line of the walk says. Before the withdrawal, each one has to get through."""
+        x = {**self.x, "stale": self.x["stale " + kind], "seen": self.x["seen " + kind]}
+        said, stuck = {}, []
+        for where, args, raw in walks(x, after):
+            said[where] = self.said(*args, raw=raw)
+            if not after and where not in REFUSED and not where.startswith(self.refuses):
+                if self.code not in (0, 3):
+                    stuck.append((where, said[where][:200]))
+        self.assertEqual(stuck, [])
+        return said
+
+    def snapshot(self):
+        held = tempfile.TemporaryDirectory(prefix="savia2 held ")
+        self.addCleanup(held.cleanup)
+        copy = Path(held.name) / "all"
+        shutil.copytree(self.root, copy, symlinks=True)
+        return copy
+
+    def put_back(self, copy):
+        for path in self.root.iterdir():
+            if path.is_dir() and not path.is_symlink():
+                shutil.rmtree(path)
+            else:
+                path.unlink()
+        shutil.copytree(copy, self.root, symlinks=True, dirs_exist_ok=True)
 
     def withdrawn(self, kind):
         self.story()
-        before = "".join(self.outputs().values())
+        copy = self.snapshot()
+        told = self.outputs(kind)
+        before = "".join(told.values())
         for mark in MARKS[kind]:
             # Otherwise its absence afterwards would say nothing.
             self.assertIn(mark, before, mark)
-        self.withdraw(self.ids[kind])
-        self.assertIn("withdrawn", self.said("memory", "read", self.ids[kind]))
-        for where, out in self.outputs().items():
-            for mark in MARKS[kind]:
-                # The goal names the preference: no way out may repeat it either.
-                self.assertNotIn(mark, out, where)
+        # Nor would that of a kept output that never held the note.
+        self.assertIn(MARKS[kind][0], told[f"kept output of the {kind}"])
+        # Once after the walk, and once on the state as the story left it: a task that the walk
+        # moved on would refuse the same step, and say nothing.
+        for again in (False, True):
+            if again:
+                self.put_back(copy)
+            self.withdraw(self.ids[kind])
+            self.assertIn("withdrawn", self.said("memory", "read", self.ids[kind]))
+            for where, out in self.outputs(kind, after=True).items():
+                for mark in MARKS[kind]:
+                    # The goal names the preference: no way out may repeat it either.
+                    self.assertNotIn(mark, out, (where, again))
 
     def test_a_variant_is_never_a_criterion(self):
         """It says which tool serves a scope. It would also take one of the three references."""
@@ -212,6 +587,9 @@ class Together:
 
 
 class Dome(Together, Fresh):
+    reader = "dome_read"
+    refuses = ("backup", "restore", "history of")
+
     def choose(self):
         (self.root / "dome").mkdir()
         setup.answer("memory", f"dome:{self.root / 'dome'}")
@@ -219,8 +597,25 @@ class Dome(Together, Fresh):
 
 @needs_node
 class Cortex(Together, Fresh):
+    reader = "cortex_search"
+    refuses = ("history of",)
+
     def choose(self):
         setup.answer("memory", "own")
+
+
+@needs_public
+class Latest(Together, Fresh):
+    """A Cortex with history, task context and a server of its own."""
+
+    reader = "cortex_search"
+    # No test tool may lack what this edition has.
+    refuses = ("no command",)
+
+    def choose(self):
+        components.use("cortex", repo=EDITION)
+        setup.answer("memory", "own")
+        os.environ.pop("SAVIA2_BRIEF", None)
 
 
 @needs_node
