@@ -86,6 +86,8 @@ def walks(x, after=False):
         ("how", ("how", WORDS, "--said", WORDS)),
         ("how with its scope", ("how", "sort lamps", *SCOPE)),
         ("backup", ("memory", "backup")),
+        # Before the restore, which keeps no claim.
+        *((f"call of {tool}", ("call", "memory", tool, "--write")) for tool in CALLS),
         ("restore", ("memory", "restore", x["copy"])),
         ("variant run", ("variant", "run", "sort-lamps", *SCOPE, "--", "x")),
         ("variant run of input", ("variant", "run", "sort-lamps", *SCOPE, "--input", "--", "x")),
@@ -114,7 +116,10 @@ def walks(x, after=False):
         ("gate of a question", ("memory", "gate")),
         ("approve the lesson", ("memory", "approve", x["offer"], "--digest", x["offered"])),
         ("reject", ("memory", "reject", x["spare"])),
-        *((f"call of {tool}", ("call", "memory", tool, "--write")) for tool in CALLS),
+        *(
+            (f"call of {tool} after a restore", ("call", "memory", tool, "--write"))
+            for tool in CALLS
+        ),
         (
             "method",
             ("cap", "show", METHOD, "--arguments", "a", "--start", "0", "--length", "20000"),
@@ -230,7 +235,8 @@ def walks(x, after=False):
         "tool use": b"x",
         "start for a client": b"{}",
     }
-    inputs |= {f"call of {tool}": encode(asked(x)) for tool, asked in CALLS.items()}
+    for tool, asked in CALLS.items():
+        inputs[f"call of {tool}"] = inputs[f"call of {tool} after a restore"] = encode(asked(x))
     for kind in ("preference", "fact", "variant", "constraint"):
         inputs[f"correct the {kind}"] = b"Corrected words"
     return [(label, args, inputs.get(label, b"")) for label, args in listed]
@@ -565,7 +571,11 @@ class Together:
                 self.put_back(copy)
             self.withdraw(self.ids[kind])
             self.assertIn("withdrawn", self.said("memory", "read", self.ids[kind]))
-            for where, out in self.outputs(kind, after=True).items():
+            told = self.outputs(kind, after=True)
+            if again and self.x["claim"] != "c-none" and kind in ("preference", "fact"):
+                # The claim is still served: its sentence is missing because it was withheld.
+                self.assertIn(recall.LOST, told["call of cortex_explain"])
+            for where, out in told.items():
                 for mark in MARKS[kind]:
                     # The goal names the preference: no way out may repeat it either.
                     self.assertNotIn(mark, out, (where, again))
