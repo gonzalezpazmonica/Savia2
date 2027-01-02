@@ -20,7 +20,7 @@ The [Open Capability Catalog](https://github.com/gonzalezpazmonica/open-capabili
 | `cap search "TASK" [--said "THEIR WORDS"] [--limit N]` | Local methods first, then the catalogue. Five by default |
 | `cap map [WHERE]` | Domains; then `software`, `software/review` or one Capability |
 | `cap plan GOAL --job "field: job" --done-when "…"` | Candidates for one to four jobs, and the jobs left without one. It activates nothing. [More](TOOLS.md#see-what-a-goal-could-use) |
-| `cap choose PLAN JOB ID`, `cap check PLAN`, `cap outcome PLAN RESULT` | Choose a candidate or `none` with your yes, see the finish line and note how it went. [More](TOOLS.md#choose-check-and-note-how-it-went) |
+| `cap choose PLAN JOB ID`, `cap check PLAN`, `cap outcome PLAN RESULT` or `ID=RESULT …` | Choose a candidate or `none` with your yes, see the finish line and note how it went. [More](TOOLS.md#choose-check-and-note-how-it-went) |
 | `cap show ID [--arguments TEXT]` | One method, with your `experience` of it. Accepts former Savia names, such as `/sprint-status` |
 | `task create ID GOAL --criterion …` | A mandate with that method |
 | `cap retire ID --reason …` | Stop using it here. The catalogue does not change |

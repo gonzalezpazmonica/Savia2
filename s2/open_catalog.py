@@ -306,12 +306,27 @@ def planned(cfg, clean, jobs, names, retired):
 # The rest of the cycle. A plan shown is kept here; its state in the catalogue belongs to an empty
 # folder of its own, so that nothing of the person's repositories moves.
 PLANS, NONE = "evolve", "none"
-# What the person says, and what the catalogue understands. It has no word for "partly".
+# What the person says, and what the catalogue understands. It has no word for "unused" or "partly".
 RESULTS = {
     "worked": ("it worked", "ok"),
     "failed": ("it did not work", "fail"),
+    "blocked": ("something around it did not let it run", "blocked"),
+    "unused": ("it was not used", None),
     "partly": ("partly", None),
 }
+# A method with one of these is not asked about again. Any other state may be sent once more.
+CLOSED = {
+    "counted": "already counted in the catalogue",
+    "already": "the catalogue already had a result",
+    "local": "already noted in Savia2",
+}
+# How a catalogue from before `--of` and `blocked` refuses them. It notes nothing when it does.
+OLDER = re.compile(
+    r"capabilities\.py(?: evolve)?: error: "
+    r"(?:unrecognized arguments: --of=|argument --outcome: invalid choice: 'blocked')"
+)
+TOO_OLD = "this catalogue is older and takes no such result"
+NOTED = re.compile(r"Noted \(person: (?:ok|fail)\) for (.+?)\.(?= From now on|$)")
 ASK = (
     "Nothing has changed. Ask with AskUserQuestion, header the id, one line in their language and "
     "below it only this exact text, with three options starting with ✓ (yes), ✎ (change) and ✗ "
@@ -381,7 +396,9 @@ def agreed(pid, screen, row):
     eid = "e-" + sha(screen.encode())[:8]
     with lock():
         plan = stored(pid)
-        unsettled(plan, row["what"], row.get("job"))
+        # A result is closed method by method, and `outcome` looks at that before this.
+        if row["what"] == "choice":
+            unsettled(plan, "choice", row["job"])
         note = {"text": screen, "source": "catalogue"}
         new = {"id": eid, "date": memory.instant(), "notes": [note], "retire": None}
         # Only the date is taken from the file: the gate must show the text of this very choice.
@@ -522,35 +539,173 @@ def check(pid):
         "jobs": [{"job": r["job"], "choice": picks.get(n, "not chosen")} for n, r in jobs],
         "catalogue_without_authority": said,
         "trail": plan["log"],
-        "result": f"The person says it. Ask them, then ./savia cap outcome {pid} RESULT",
+        "result": f"The person says it. Ask them, then ./savia cap outcome {pid} RESULT, "
+        "or METHOD=RESULT for each one if there are several",
     }
 
 
-def outcome(pid, result):
-    """How it went, in the word of the person."""
-    plan = stored(pid)
-    said, known = RESULTS[result]
-    used = sorted(set(chosen(plan).values()) - {NONE})
-    unsettled(plan, "outcome")
-    counted = bool(used and known)
-    effect = "only Savia2 notes it. The catalogue is not called."
-    if counted:
-        effect = "the catalogue counts it, as seen by a person, for those that were loaded."
-    screen = to_approve(
-        f"Note the result of plan {pid}",
-        ("Goal", plan["goal"]),
-        ("Done when", plan["done_when"]),
-        ("Result", said),
-        ("Methods chosen", ", ".join(used) or "none"),
-        ("Effect", effect),
+def said_of(pid, used, words):
+    """(word, {method: result}) from what the person said. No methods: say whose result it is."""
+    pairs = [w.partition("=") for w in words]
+    if len(pairs) == 1 and not pairs[0][1] and (word := pairs[0][0]) in RESULTS:
+        # One word for several would credit or blame methods that may not have run.
+        several = len(used) > 1 and word in ("worked", "failed")
+        return word, None if several else dict.fromkeys(used, word)
+    said = {m: r for m, eq, r in pairs if eq and m in used and r in RESULTS}
+    need(
+        len(said) == len(pairs),
+        f"Say one of {', '.join(RESULTS)}, or METHOD=RESULT once for each method chosen in "
+        f"plan {pid}.",
     )
-    cfg, project = own_state(connected(), pid) if counted else (None, None)
-    eid, ask = agreed(pid, screen, {"what": "outcome", "result": result})
+    return None, said
+
+
+def noted(plan):
+    """(what became of each method in earlier sends, whether the whole result is closed)."""
+    methods, closed = {}, False
+    for row in plan["log"]:
+        if row["what"] != "outcome":
+            continue
+        if "methods" not in row:  # an earlier version: one result for the whole plan
+            closed = closed or row["state"] != "unconfirmed"
+            continue
+        closed = closed or (not row["methods"] and row["state"] == "done")
+        for method, now in row["methods"].items():
+            if methods.get(method, {}).get("state") not in CLOSED:
+                methods[method] = now
+    return methods, closed
+
+
+def takes_each(cfg, project, method):
+    """Whether this catalogue takes a result for one method. Asked with a check, which moves nothing."""
+    words = ("Nothing was noted.", "nothing was noted")
+    try:
+        evolved(cfg, words, project, "--check", f"--of={method}")
+    except Stop as e:
+        if OLDER.search(str(e)):
+            return False
+        raise
+    return True
+
+
+def sent(cfg, project, method, code, named):
+    """(state, what the catalogue said) for the result of one method. Only its word counts one."""
+    options = [project, f"--outcome={code}", "--witness=person"]
+    options += [f"--of={method}"] if named else []
+    try:
+        answer = evolved(cfg, ("It may or may not be noted.", "not confirmed"), *options)[0]
+    except Stop as e:
+        why = str(e)
+        if OLDER.search(why):
+            return "local", why
+        if "already noted" in why:
+            return "already", why
+        return "refused" if re.search(r"(never|was) loaded", why) else "unconfirmed", why
+    if (m := NOTED.match(answer)) and method in m[1].split(", "):
+        return "counted", answer
+    if code == "blocked" and answer.startswith("Nothing is noted against") and method in answer:
+        return "blocked", answer
+    return "unconfirmed", answer[:200]
+
+
+def outcome(pid, words):
+    """How it went, in the word of the person: one result, or one for each method of the plan."""
+    words = [words] if isinstance(words, str) else words
+    plan = stored(pid)
+    used = sorted(set(chosen(plan).values()) - {NONE})
+    word, said = said_of(pid, used, words)
+    before, closed = noted(plan)
+    done = {m for m in used if before.get(m, {}).get("state") in CLOSED}
+    closed = closed or bool(used) and (done >= set(used) or said is not None and done >= set(said))
+    need(not closed, "This plan already has its outcome for that. Show a new plan to decide again.")
+    if said is None:
+        ways = " ".join(f"{m}=RESULT" for m in used)
+        return {
+            "changed": False,
+            "next": f"Several methods: nothing was sent. Ask the person how each one went "
+            f"({', '.join(RESULTS)}) and run ./savia cap outcome {pid} {ways}. "
+            f"They said: {word}.",
+        }
+    codes = {m: RESULTS[r][1] for m, r in said.items() if m not in done and RESULTS[r][1]}
+    cfg, project, older = None, None, False
+    if codes:
+        cfg, project = own_state(connected(), pid)
+        if len(used) > 1 or "blocked" in codes.values():
+            older = not takes_each(cfg, project, min(codes))
+    # An older catalogue still counts the only method of a plan, which needs no name.
+    send = {m: c for m, c in codes.items() if not older or (len(used) == 1 and c != "blocked")}
+    read_ones = {r["method"] for r in plan["log"] if r["what"] == "loaded" and r["state"] == "done"}
+
+    def effect(method):
+        if method in done:
+            state = before[method]["state"]
+            return f"{CLOSED[state]}: not sent again"
+        if method not in said:
+            return "not said: not counted"
+        text = RESULTS[said[method]][0] + ". "
+        if method not in send:
+            why = f" ({TOO_OLD})" if method in codes else ""
+            return text + f"Catalogue: not sent{why}; noted in Savia2 only"
+        if send[method] == "blocked":
+            return text + "Catalogue: sent as blocked; it counts nothing against it"
+        unread = "" if method in read_ones else "; Savia2 has no record that it was read"
+        return text + f"Catalogue: counted as seen by a person, if it was read{unread}"
+
+    rows = [("Goal", plan["goal"]), ("Done when", plan["done_when"])]
+    rows += [("Result", RESULTS[word][0])] if word else []
+    rows += [(f"Method {m}", effect(m)) for m in used] or [("Methods chosen", "none")]
+    if not send:
+        rows.append(("Effect", "only Savia2 notes it. The catalogue is not called."))
+    else:
+        rows.append(("Effect", "the catalogue gets only the lines that say so."))
+    now = {
+        m: {"result": r, "state": "unconfirmed" if m in send else "local"}
+        for m, r in said.items()
+        if m not in done
+    }
+    entry = {"what": "outcome", "result": word or "per method", "methods": now}
+    eid, ask = agreed(pid, to_approve(f"Note the result of plan {pid}", *rows), entry)
     if ask:
         return ask
-    if not counted:
-        return settle(pid, eid, "done")
-    return moved(pid, eid, cfg, project, f"--outcome={known}", "--witness=person")
+    return deliver(pid, eid, cfg, project, send, now, older, len(used) > 1)
+
+
+def deliver(pid, eid, cfg, project, send, now, older, named):
+    """Send one result for each method, writing down each answer before the next one."""
+
+    def write(state):
+        with lock():
+            plan = stored(pid)
+            row = next(r for r in reversed(plan["log"]) if r.get("ask") == eid)
+            row.update(state=state, methods=now)
+            save(record(pid), plan)
+
+    said = []
+    for method, code in send.items():
+        state, answer = (
+            ("local", "") if older and named else sent(cfg, project, method, code, named)
+        )
+        older = older or (state == "local")
+        now[method] = {**now[method], "state": state, **({"catalogue": answer} if answer else {})}
+        said += [answer] if answer else []
+        write("started")
+    states = {v["state"] for v in now.values()}
+    failed = states & {"refused", "unconfirmed"}
+    state = "done" if not failed else "partial" if states - failed else "unconfirmed"
+    write(state)
+    unsure = f"See ./savia cap check {pid}."
+    if state == "unconfirmed":
+        why = next(v["catalogue"] for v in now.values() if v["state"] in failed)
+        raise Stop(f"{why} Nothing was confirmed. {unsure}")
+    out = {"changed": True, "state": state, "methods": now, "catalogue_without_authority": said}
+    if older:
+        out["note"] = f"Noted in Savia2 only where the catalogue was not sent: {TOO_OLD}."
+    if failed:
+        out["next"] = (
+            "Only what says counted is in the catalogue. To send the rest, run the same command "
+            f"again: nothing is counted twice. {unsure}"
+        )
+    return out
 
 
 def show_map(where=""):
